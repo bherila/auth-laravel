@@ -14,6 +14,8 @@
         </include>
     </source>
     <php>
+        <!-- Test fixtures retain real bcrypt verification at a cheap test-only cost. -->
+        <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="APP_KEY" value="base64:AckfSECXIvnK5r28GVIWUAxmbBSjTsmF1qfknC2L8As="/>
     </php>
 </phpunit>

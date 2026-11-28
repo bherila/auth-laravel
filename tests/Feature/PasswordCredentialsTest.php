@@ -118,9 +118,17 @@ class PasswordCredentialsTest extends TestCase
     public function test_an_accepted_password_is_rehashed_without_signing_in(): void
     {
         $user = $this->user();
-        $user->forceFill(['password' => Hash::make('example-password', ['rounds' => 4])])->save();
-        Hash::driver('bcrypt')->setRounds(5);
+        // Fixture hashes stay cheap, but they must still be real bcrypt hashes:
+        // an incorrect password cannot trigger the rehash even at the test cost.
+        $cost = (int) (getenv('BCRYPT_ROUNDS') ?: 4);
+        $this->assertSame($cost, password_get_info($user->password)['options']['cost']);
+        $before = $user->password;
+        Hash::driver('bcrypt')->setRounds($cost + 1);
         $this->assertTrue(Hash::needsRehash($user->password));
+
+        $refused = app(PasswordCredentials::class)->verify($this->request(), ['email' => $user->email, 'password' => 'incorrect']);
+        $this->assertSame(PasswordCredentialStatus::InvalidCredentials, $refused->status);
+        $this->assertSame($before, $user->fresh()->password);
 
         app(PasswordCredentials::class)->verify($this->request(), ['email' => $user->email, 'password' => 'example-password']);
 
