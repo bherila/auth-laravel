@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.32.3 - 2026-11-30
 
 Test helper fix. `AssertsAgentOAuthContract` no longer probes protected endpoints with a bare
 `[]` body, which `mcp-laravel-bridge` 0.7 (`mcp/sdk` 0.10) refuses as a JSON-RPC batch with 400
