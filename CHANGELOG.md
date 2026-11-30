@@ -4,6 +4,15 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Test helper fix. `AssertsAgentOAuthContract` no longer probes protected endpoints with a bare
+`[]` body, which `mcp-laravel-bridge` 0.7 (`mcp/sdk` 0.10) refuses as a JSON-RPC batch with 400
+before authentication runs. Endpoints with an `mcp` path segment get a valid single
+`initialize` request and other routes get an empty object, so `assertProtectedResourceChallenge`
+sees the 401 challenge on current and older bridges. Applications can drop any test-class
+override of `json()` made to work around this. No application change is required.
+
 ## v0.32.2 - 2026-11-27
 
 Optional assertion-only WebAuthn Related Origin Requests: `passkeys.related_origins`
