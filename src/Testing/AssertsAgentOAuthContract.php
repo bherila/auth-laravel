@@ -86,7 +86,7 @@ trait AssertsAgentOAuthContract
 
         $tokens = $this->agentOAuthCodeFlow($user, $clientId, $scope, $redirectUri)->assertOk()->json();
         $this->app['auth']->forgetGuards();
-        $this->json($method, $protectedPath, [], ['Authorization' => 'Bearer '.$tokens['access_token']])->assertSuccessful();
+        $this->agentOAuthProbe($method, $protectedPath, ['Authorization' => 'Bearer '.$tokens['access_token']])->assertSuccessful();
 
         $this->app['auth']->forgetGuards();
         $refreshed = $this->post('/oauth/token', [
@@ -95,9 +95,41 @@ trait AssertsAgentOAuthContract
             'refresh_token' => $tokens['refresh_token'],
         ], ['Accept' => 'application/json'])->assertOk()->json();
         $this->app['auth']->forgetGuards();
-        $this->json($method, $protectedPath, [], ['Authorization' => 'Bearer '.$refreshed['access_token']])->assertSuccessful();
+        $this->agentOAuthProbe($method, $protectedPath, ['Authorization' => 'Bearer '.$refreshed['access_token']])->assertSuccessful();
 
         return $refreshed;
+    }
+
+    /**
+     * Probe a protected endpoint with a body no JSON-RPC transport mistakes for a batch.
+     *
+     * A bare `[]` (what `json()` sends with no data) is a JSON-RPC batch to an MCP endpoint,
+     * which newer MCP bridges refuse with 400 before authentication runs. An MCP path
+     * (a `mcp` path segment) gets a valid single `initialize` request; any other route gets an
+     * empty object. Both are accepted by older bridges and by plain routes.
+     *
+     * @param  array<string, string>  $headers
+     */
+    protected function agentOAuthProbe(string $method, string $path, array $headers = []): TestResponse
+    {
+        $isMcp = preg_match('#(^|/)mcp(/|$)#i', (string) parse_url($path, PHP_URL_PATH)) === 1;
+        $body = $isMcp
+            ? ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => [
+                'protocolVersion' => '2025-03-26',
+                'capabilities' => new \stdClass,
+                'clientInfo' => ['name' => 'contract-test', 'version' => '1.0.0'],
+            ]]
+            : new \stdClass;
+
+        return $this->call(
+            $method,
+            $path,
+            [],
+            [],
+            [],
+            $this->transformHeadersToServerVars(array_merge(['CONTENT_TYPE' => 'application/json', 'Accept' => 'application/json'], $headers)),
+            (string) json_encode($body),
+        );
     }
 
     /**
@@ -108,7 +140,7 @@ trait AssertsAgentOAuthContract
     protected function assertProtectedResourceChallenge(string $method, string $path, string $expectedResource): void
     {
         $this->app['auth']->forgetGuards();
-        $challenge = $this->json($method, $path)->assertUnauthorized()->headers->get('WWW-Authenticate');
+        $challenge = $this->agentOAuthProbe($method, $path)->assertUnauthorized()->headers->get('WWW-Authenticate');
         $this->assertIsString($challenge, "{$path} answers 401 with a bearer challenge");
         $this->assertSame(1, preg_match('/resource_metadata="([^"]+)"/', $challenge, $match), "{$path}'s challenge names its resource metadata");
         $metadataUrl = $match[1];

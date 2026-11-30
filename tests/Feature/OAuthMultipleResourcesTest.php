@@ -52,6 +52,7 @@ final class OAuthMultipleResourcesTest extends TestCase
                     'rest' => ['path' => '/api/v1', 'scopes' => ['items:read', 'reports:read']],
                     'mcp' => ['path' => '/api/v1/mcp', 'scopes' => ['mcp:use', 'items:read']],
                     'mcp_alias' => ['path' => '/mcp', 'scopes' => ['mcp:use', 'items:read']],
+                    'mcp_strict' => ['path' => '/strict/mcp', 'scopes' => ['mcp:use', 'items:read']],
                 ],
                 'assume_omitted_resource' => 'rest',
                 'resource_required_scopes' => ['mcp:use'],
@@ -81,6 +82,12 @@ final class OAuthMultipleResourcesTest extends TestCase
         Route::get('/api/v1/items', fn () => response()->json(['ok' => 'rest']))->middleware([ExpectOAuthResource::class.':rest', 'auth:api']);
         Route::post('/api/v1/mcp', fn () => response()->json(['ok' => 'mcp']))->middleware([ExpectOAuthResource::class.':mcp', 'auth:api']);
         Route::post('/mcp', fn () => response()->json(['ok' => 'alias']))->middleware([ExpectOAuthResource::class.':mcp_alias', 'auth:api']);
+        // Like a current MCP bridge: a JSON array body is a refused batch, answered before authentication.
+        Route::post('/strict/mcp', fn () => response()->json(['ok' => 'strict']))->middleware([
+            RefuseJsonRpcBatch::class,
+            ExpectOAuthResource::class.':mcp_strict', 'auth:api',
+        ]);
+        Route::post('/strict/plain', fn () => response()->json(['ok' => 'plain']))->middleware('auth:api');
 
         $handler = $this->app->make(ExceptionHandler::class);
         if ($handler instanceof Handler) {
@@ -162,6 +169,18 @@ final class OAuthMultipleResourcesTest extends TestCase
         $this->assertProtectedResourceChallenge('GET', '/api/v1/items', self::APP.'/api/v1');
         $this->assertProtectedResourceChallenge('POST', '/api/v1/mcp', self::APP.'/api/v1/mcp');
         $this->assertProtectedResourceChallenge('POST', '/mcp', self::APP.'/mcp');
+    }
+
+    public function test_the_contract_probe_is_never_a_json_rpc_batch(): void
+    {
+        $this->assertProtectedResourceChallenge('POST', '/strict/mcp', self::APP.'/strict/mcp');
+
+        $this->app['auth']->forgetGuards();
+        $this->agentOAuthProbe('POST', '/strict/plain')->assertUnauthorized();
+
+        $token = $this->connect('mcp:use items:read', self::APP.'/strict/mcp')['tokens']['access_token'];
+        $this->app['auth']->forgetGuards();
+        $this->agentOAuthProbe('POST', '/strict/mcp', ['Authorization' => 'Bearer '.$token])->assertOk()->assertJsonPath('ok', 'strict');
     }
 
     public function test_an_omitted_resource_binds_to_the_assumed_one_and_only_works_there(): void
@@ -371,5 +390,14 @@ final class OAuthMultipleResourcesTest extends TestCase
         config(['bherila-auth.oauth_server.resources.mcp.scopes' => 'mcp:use']);
         $this->expectExceptionMessage('invalid scope list');
         OAuthResourceIndicator::resources();
+    }
+}
+
+/** Like a current MCP bridge's security middleware: a JSON array body is a refused batch. */
+final class RefuseJsonRpcBatch
+{
+    public function handle(\Illuminate\Http\Request $request, \Closure $next): mixed
+    {
+        return array_is_list($request->json()->all()) ? response()->json(['error' => ['code' => -32600]], 400) : $next($request);
     }
 }
