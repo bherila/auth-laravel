@@ -166,13 +166,13 @@ class ProviderIdentityEnforcementTest extends TestCase
         Http::fake(fn () => Http::response($this->payload()));
 
         $first = $this->policy()->verify('subject-example', 7);
-        $this->travel(200)->seconds();
+        $this->travel(40)->seconds();
         $second = $this->policy()->verify('subject-example', 7);
 
         Http::assertSentCount(1);
         $this->assertSame($first, $second, 'A shared answer reports when it was observed, not now.');
 
-        $this->travel(100)->seconds();
+        $this->travel(20)->seconds();
         $this->policy()->verify('subject-example', 7);
         Http::assertSentCount(2);
     }
@@ -447,17 +447,17 @@ class ProviderIdentityEnforcementTest extends TestCase
     {
         Http::fake(fn () => Http::response($this->payload()));
         $this->policy()->verify('subject-example', 7);      // another credential, at t=0
-        $this->travel(200)->seconds();
+        $this->travel(40)->seconds();
 
         $request = Request::create('/private');
         $request->setLaravelSession(app('session.store'));
         $request->session()->put($this->sessionState(checkedAt: Carbon::now()->getTimestamp() - 400));
         app(ProviderSession::class)->assertActive($request, 'example-provider', 'subject-example');
         Http::assertSentCount(1);
-        $this->assertSame(Carbon::now()->getTimestamp() - 200,
+        $this->assertSame(Carbon::now()->getTimestamp() - 40,
             $request->session()->get('bherila_auth.provider_session.checked_at'));
 
-        $this->travel(100)->seconds();                      // 300s after the observation
+        $this->travel(20)->seconds();                      // 60s after the observation
         app(ProviderSession::class)->assertActive($request, 'example-provider', 'subject-example');
         Http::assertSentCount(2);
     }

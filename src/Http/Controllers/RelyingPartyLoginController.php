@@ -7,14 +7,17 @@ use BWH\Auth\Concerns\SignsOutThroughProvider;
 use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\OAuth\Login\AccountConflict;
 use BWH\Auth\OAuth\Login\AccountNotProvisioned;
+use BWH\Auth\OAuth\Login\ApplicationAccessDenied;
 use BWH\Auth\OAuth\Login\RelyingPartyAccounts;
 use BWH\Auth\OAuth\Login\SubjectBoundAccounts;
 use BWH\Auth\OAuth\OAuthClient;
 use BWH\Auth\OAuth\OAuthIdentity;
 use BWH\Auth\OAuth\ProviderApplications;
 use BWH\Auth\OAuth\Session\AuthenticationContext;
+use BWH\Auth\OAuth\Session\ProviderBinding;
 use BWH\Auth\OAuth\Session\ProviderSession;
 use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
+use BWH\Auth\Support\ExternalRedirect;
 use BWH\Auth\Support\IntendedUrl;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\StatefulGuard;
@@ -64,6 +67,14 @@ abstract class RelyingPartyLoginController extends Controller
     {
         if ($this->returnParameter !== null) {
             IntendedUrl::remember($request, $this->returnParameter);
+        }
+
+        $account = $this->sessionGuard()->user();
+        if ((bool) config('bherila-auth.oauth_login.reuse_existing_session', false)
+            && $account !== null && ! $request->session()->has(AuthenticationContext::PENDING_KEY)
+            && app(AuthUserPolicy::class)->canLogin($account, $request)) {
+            return redirect(IntendedUrl::consume($request, absolute: false, rejectEncodedUnsafe: true)
+                ?? $this->landingUrl($request, $account));
         }
 
         return $this->away($request, $oauth->redirect($request, AuthenticationContext::pullNext($request)));
@@ -200,7 +211,8 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function unknownIdentityResponse(Request $request, OAuthIdentity $identity): Response
     {
-        abort(403, 'This account is not set up for this application.');
+        return app(ApplicationAccessDenied::class)->respond($request, 'This account is not set up for this application.',
+            new ProviderBinding($identity->provider, $identity->subject));
     }
 
     /**
@@ -210,7 +222,9 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function unverifiedEmailResponse(Request $request, OAuthIdentity $identity): Response
     {
-        abort(403, 'Your identity provider has not verified the email address on your account. Verify it with the provider, then sign in again.');
+        return app(ApplicationAccessDenied::class)->respond($request,
+            'Your identity provider has not verified the email address on your account. Verify it with the provider, then sign in again.',
+            new ProviderBinding($identity->provider, $identity->subject));
     }
 
     /**
@@ -219,7 +233,7 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function disabledAccountResponse(Request $request, Authenticatable $account): Response
     {
-        abort(403, 'This account is disabled.');
+        return app(ApplicationAccessDenied::class)->forAccount($request, 'This account is disabled.', $account);
     }
 
     /**
@@ -272,10 +286,6 @@ abstract class RelyingPartyLoginController extends Controller
     /** A redirect, or for an Inertia visit the external-location response it can follow. */
     protected function away(Request $request, RedirectResponse $redirect): Response
     {
-        if ($request->headers->has('X-Inertia')) {
-            return response('', 409, ['X-Inertia-Location' => $redirect->getTargetUrl()]);
-        }
-
-        return $redirect;
+        return ExternalRedirect::respond($request, $redirect);
     }
 }

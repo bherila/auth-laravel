@@ -25,7 +25,7 @@ use Illuminate\Support\Carbon;
 final readonly class ProviderIdentityPolicy
 {
     /** A successful check is fresh for strictly less than this many seconds. */
-    public const FRESHNESS_SECONDS = 300;
+    public const FRESHNESS_SECONDS = 60;
 
     public function __construct(
         private ProviderIdentityStatusClient $client,
@@ -83,6 +83,21 @@ final readonly class ProviderIdentityPolicy
             'checked_at' => $observation['checked_at']];
     }
 
+    /** Forget one subject in this provider/client context, serialized with refreshes. */
+    public function forget(string $subject): void
+    {
+        if ($subject === '' || strlen($subject) > 191) {
+            throw new ProviderSessionExpired('The provider session binding is invalid.');
+        }
+
+        $this->withSubjectLock($subject, function () use ($subject): void {
+            $this->cache(fn (Repository $store) => $store->forget($this->key($subject)));
+            if ($this->cache(fn (Repository $store) => $store->get($this->key($subject))) !== null) {
+                throw new ProviderStatusUnavailable('Provider status verification is unavailable.');
+            }
+        });
+    }
+
     /** Whether an observation made at this time is still fresh. Clock rollback is never fresh. */
     public static function isFresh(int $checkedAt): bool
     {
@@ -125,6 +140,17 @@ final readonly class ProviderIdentityPolicy
             return $observation;
         };
 
+        return $this->withSubjectLock($subject, $ask);
+    }
+
+    /**
+     * @template T
+     *
+     * @param  \Closure(): T  $operation
+     * @return T
+     */
+    private function withSubjectLock(string $subject, \Closure $operation): mixed
+    {
         $store = $this->cache(fn (Repository $store) => $store);
         if (! $store->getStore() instanceof LockProvider) {
             // Without a lock, concurrent refreshes return, and a late older answer could
@@ -134,7 +160,7 @@ final readonly class ProviderIdentityPolicy
         try {
             // Longer than one status request's own deadline, so a waiting caller normally
             // gets the answer instead of timing out behind a request still in flight.
-            return $store->lock($this->key($subject).':refresh', 10)->block(6, $ask);
+            return $store->lock($this->key($subject).':refresh', 10)->block(6, $operation);
         } catch (LockTimeoutException $exception) {
             throw new ProviderStatusUnavailable('Provider status verification is busy. Please retry.', previous: $exception);
         } catch (ProviderSessionExpired|ProviderStatusUnavailable $exception) {

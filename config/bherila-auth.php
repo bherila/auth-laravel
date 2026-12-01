@@ -84,6 +84,8 @@ return [
         // Relying-party initiated logout. Ending only the local session leaves the provider
         // still recognising the person, so the next sign-in returns them without a prompt.
         'end_session_path' => '/oauth/end-session',
+        // A loop-free, logged-in provider home; never an OAuth callback or app URL.
+        'application_launcher_path' => '/applications',
         // The provider's exact issuer identifier, compared byte for byte with an RFC 9207
         // `iss` on the authorization response. Null uses base_url.
         'issuer' => env('OAUTH_PROVIDER_ISSUER'),
@@ -123,6 +125,11 @@ return [
     // calls ProviderSession::establish(). See docs/provider-session-verification.md.
     // Sign-in through the identity provider (BWH\Auth\Http\Controllers\RelyingPartyLoginController).
     'oauth_login' => [
+        // Explicit app-admission denials only. Protocol errors and record authorization
+        // retain their own responses; JSON callers continue to receive a 403.
+        'redirect_denied_to_provider' => false,
+        // Hosts with custom confinement/enrollment/reauth paths keep this off.
+        'reuse_existing_session' => false,
         // A BWH\Auth\OAuth\Login\RelyingPartyAccounts subclass: the model, columns, new-account
         // and refresh attributes. Null uses the defaults for a stock `users` table.
         'accounts' => null,
