@@ -10,6 +10,7 @@ use BWH\Auth\OAuth\Session\ProviderIdentityEnforcement;
 use BWH\Auth\OAuth\Session\ProviderIdentityPolicy;
 use BWH\Auth\OAuth\Session\ProviderSession;
 use BWH\Auth\OAuth\Session\ProviderSessionExpired;
+use BWH\Auth\Support\ExternalRedirect;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\StatefulGuard;
@@ -62,8 +63,11 @@ final readonly class ApplicationAccessDenied
             abort(403, $message);
         }
 
-        return redirect()->away($this->oauth->applicationLauncherUrl().'?access_denied=1')
-            ->header('Cache-Control', 'private, no-store');
+        $response = ExternalRedirect::respond($request,
+            redirect()->away($this->oauth->applicationLauncherUrl().'?access_denied=1'));
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        return $response;
     }
 
     /** Resolve only after opt-in, so existing applications keep their original denial. */

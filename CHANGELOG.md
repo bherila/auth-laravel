@@ -8,7 +8,8 @@ the first entry here is in the git history.
 
 Opt-in relying-party launcher navigation for account-admission denials and reuse of an
 already admitted application session. Explicit reauthentication and protocol failures retain
-their existing behavior. Denials clear the affected provider/client/subject observation and
+their existing behavior. Inertia admission denials use the shared external-location response;
+JSON denials remain 403. Denials clear the affected provider/client/subject observation and
 the current browser's cached application list and verification baseline. Provider status
 observations and browser verification are now fresh for strictly less than 60 seconds.
 

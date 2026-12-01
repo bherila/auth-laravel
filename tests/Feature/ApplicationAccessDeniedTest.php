@@ -62,6 +62,27 @@ class ApplicationAccessDeniedTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_inertia_admission_denial_uses_external_location_without_following_a_cross_origin_xhr(): void
+    {
+        config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true]);
+        $this->withHeaders(['X-Inertia' => 'true', 'Accept' => 'text/html'])
+            ->withSession([ProviderApplications::SESSION_KEY => [['key' => 'example']]])
+            ->get('/entry-denied?redirect=https%3A%2F%2Fevil.example.test')
+            ->assertStatus(409)->assertHeader('X-Inertia-Location', 'https://identity.example.test/applications?access_denied=1')
+            ->assertHeaderMissing('Location')->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSessionMissing(ProviderApplications::SESSION_KEY);
+        Http::assertNothingSent();
+    }
+
+    public function test_json_admission_denial_stays_forbidden_even_with_an_inertia_header(): void
+    {
+        config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true]);
+        $this->withHeaders(['X-Inertia' => 'true'])->getJson('/entry-denied')
+            ->assertForbidden()->assertJsonPath('message', 'This account cannot open the application.')
+            ->assertHeaderMissing('X-Inertia-Location')->assertHeader('Cache-Control', 'no-store, private');
+        Http::assertNothingSent();
+    }
+
     public function test_json_and_record_denials_remain_forbidden(): void
     {
         config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true]);

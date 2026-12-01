@@ -76,7 +76,10 @@ The option defaults off so host-owned reauthentication contracts do not change.
 
 `oauth_login.redirect_denied_to_provider=true` makes the standard unknown-account,
 unverified-email and disabled-account hooks send browser visitors to the provider's launcher.
-JSON callers retain 403 responses. The provider needs a loop-free authenticated launcher
+JSON callers retain 403 responses, including when an Inertia header is present. Inertia HTML
+visits receive 409 with `X-Inertia-Location` so the browser navigates instead of following a
+cross-origin XHR. Both navigation responses are private and non-cacheable.
+The provider needs a loop-free authenticated launcher
 which ignores automatic default-application redirects. Its path is configured through
 `oauth_client.application_launcher_path` (default `/applications`), beneath the trusted
 default provider base URL, including an embedded provider prefix. It is a plain relative

@@ -17,6 +17,7 @@ use BWH\Auth\OAuth\Session\AuthenticationContext;
 use BWH\Auth\OAuth\Session\ProviderBinding;
 use BWH\Auth\OAuth\Session\ProviderSession;
 use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
+use BWH\Auth\Support\ExternalRedirect;
 use BWH\Auth\Support\IntendedUrl;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\StatefulGuard;
@@ -285,10 +286,6 @@ abstract class RelyingPartyLoginController extends Controller
     /** A redirect, or for an Inertia visit the external-location response it can follow. */
     protected function away(Request $request, RedirectResponse $redirect): Response
     {
-        if ($request->headers->has('X-Inertia')) {
-            return response('', 409, ['X-Inertia-Location' => $redirect->getTargetUrl()]);
-        }
-
-        return $redirect;
+        return ExternalRedirect::respond($request, $redirect);
     }
 }
