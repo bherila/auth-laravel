@@ -4,6 +4,14 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Opt-in relying-party launcher navigation for account-admission denials and reuse of an
+already admitted application session. Explicit reauthentication and protocol failures retain
+their existing behavior. Denials clear the affected provider/client/subject observation and
+the current browser's cached application list and verification baseline. Provider status
+observations and browser verification are now fresh for strictly less than 60 seconds.
+
 ## v0.32.3 - 2026-11-30
 
 Test helper fix. `AssertsAgentOAuthContract` no longer probes protected endpoints with a bare

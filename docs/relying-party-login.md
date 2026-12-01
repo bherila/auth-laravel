@@ -61,6 +61,43 @@ In order:
 9. Audit the sign-in, with method `oauth`.
 10. Redirect to the intended page or to `landingUrl()`.
 
+## Application launches and admission denials
+
+A provider's app link must point to the application's GET sign-in entry route. That route
+starts the normal app-owned OAuth state and S256 PKCE flow; a launcher never posts a token
+or unsolicited authorization code to the application.
+
+Hosts that use the standard controller without custom enrollment or confinement can opt in
+to `oauth_login.reuse_existing_session=true`. An already authenticated account admitted by
+`AuthUserPolicy::canLogin()` then opens its validated intended page or `landingUrl()` without
+starting another OAuth flow. Guests, refused accounts, and a session carrying an explicit
+`AuthenticationContext::PENDING_KEY` requirement still start the existing provider flow.
+The option defaults off so host-owned reauthentication contracts do not change.
+
+`oauth_login.redirect_denied_to_provider=true` makes the standard unknown-account,
+unverified-email and disabled-account hooks send browser visitors to the provider's launcher.
+JSON callers retain 403 responses. The provider needs a loop-free authenticated launcher
+which ignores automatic default-application redirects. Its path is configured through
+`oauth_client.application_launcher_path` (default `/applications`), beneath the trusted
+default provider base URL, including an embedded provider prefix. It is a plain relative
+path with letter, digit, underscore or hyphen segments. Named API authorization servers
+cannot supply this destination. Missing provider configuration retains the original 403.
+
+Custom account-admission hooks may call
+`BWH\Auth\OAuth\Login\ApplicationAccessDenied::respond($request, $message, $binding)` with a
+`ProviderBinding` from an already validated OAuth identity, or `forAccount()` with a trusted
+local account. Never derive the binding or destination from request parameters. Throw an
+`HttpResponseException` containing the response if the host must roll back an enclosing
+transaction rather than commit a returned response.
+
+The opted-in denial ends the current local session and remember-me credential, discards its
+application list and verification baseline, and invalidates only the affected
+provider/client/subject status observation while enforcement is enabled. It performs no reconciliation HTTP request. Disabled enforcement or
+an unconfigured provider does not force status configuration merely to show a denial.
+Enforced cache failures remain retryable 503s after local teardown. The provider session
+remains signed in; no provider end-session endpoint is visited. This helper belongs only at
+explicit admission decisions: do not catch arbitrary 403s, record-authorization denials, or callback state/protocol failures.
+
 ## Unverified provider addresses
 
 `OAuthIdentity::$emailVerified` carries the identity response's `email_verified` claim: `true`
