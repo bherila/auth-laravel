@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.32.4 - 2026-12-01
 
 Opt-in relying-party launcher navigation for account-admission denials and reuse of an
 already admitted application session. Explicit reauthentication and protocol failures retain
