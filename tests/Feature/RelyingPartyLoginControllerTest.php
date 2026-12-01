@@ -4,10 +4,12 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
 use BWH\Auth\Models\AuthAuditLog;
+use BWH\Auth\OAuth\AuthenticationRequirement;
 use BWH\Auth\OAuth\Login\RelyingPartyAccounts;
 use BWH\Auth\OAuth\OAuthIdentity;
 use BWH\Auth\OAuth\PendingAccount;
 use BWH\Auth\OAuth\ProviderApplications;
+use BWH\Auth\OAuth\Session\AuthenticationContext;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -69,6 +71,106 @@ class RelyingPartyLoginControllerTest extends TestCase
         TestLoginController::$afterSignIn = [];
         TestLoginController::$identities = [];
         TestLoginController::$localOnly = false;
+    }
+
+    public function test_reusing_an_existing_session_is_opt_in(): void
+    {
+        $this->signIn('existing-subject', 'Synthetic User', 'synthetic@example.test')->assertRedirect('/');
+
+        $this->get('/oauth/redirect')->assertRedirectContains('https://identity.example.test/oauth/authorize?')
+            ->assertSessionHas('oauth.login.state');
+    }
+
+    public function test_an_opted_in_authenticated_launch_keeps_the_validated_intended_destination(): void
+    {
+        $this->signIn('existing-subject', 'Synthetic User', 'synthetic@example.test')->assertRedirect('/');
+        config(['bherila-auth.oauth_login.reuse_existing_session' => true]);
+        Http::fake();
+
+        $this->get('/oauth/redirect?redirect=%2Fdashboard%3Ftab%3Dmine')->assertRedirect('/dashboard?tab=mine')
+            ->assertSessionMissing('oauth.login.state')->assertSessionMissing('oauth.login.code_verifier');
+        Http::assertNothingSent();
+    }
+
+    public function test_an_opted_in_launch_refuses_an_untrusted_intended_destination(): void
+    {
+        $this->signIn('existing-subject', 'Synthetic User', 'synthetic@example.test')->assertRedirect('/');
+        config(['bherila-auth.oauth_login.reuse_existing_session' => true]);
+
+        $this->withSession(['url.intended' => 'https://evil.example.test/steal'])
+            ->get('/oauth/redirect?redirect=https%3A%2F%2Fevil.example.test')->assertRedirect('/');
+    }
+
+    public function test_an_opted_in_launch_keeps_explicit_pending_reauthentication(): void
+    {
+        $this->signIn('existing-subject', 'Synthetic User', 'synthetic@example.test')->assertRedirect('/');
+        config(['bherila-auth.oauth_login.reuse_existing_session' => true]);
+        $requirement = new AuthenticationRequirement(maxAge: 0);
+
+        $response = $this->withSession([AuthenticationContext::PENDING_KEY => $requirement->toArray()])
+            ->get('/oauth/redirect')->assertRedirectContains('https://identity.example.test/oauth/authorize?');
+        parse_str((string) parse_url((string) $response->headers->get('Location'), PHP_URL_QUERY), $query);
+        $this->assertSame('0', $query['max_age']);
+    }
+
+    public function test_an_opted_in_guest_launch_still_starts_its_own_state_and_pkce_flow(): void
+    {
+        config(['bherila-auth.oauth_login.reuse_existing_session' => true]);
+        $this->get('/oauth/redirect')->assertRedirectContains('https://identity.example.test/oauth/authorize?')
+            ->assertSessionHas('oauth.login.state')->assertSessionHas('oauth.login.code_verifier');
+    }
+
+    public function test_reusing_an_existing_session_still_requires_account_admission(): void
+    {
+        $account = $this->account('Synthetic User', 'synthetic@example.test', 'existing-subject');
+        $account->forceFill(['is_disabled' => true])->save();
+        config(['bherila-auth.oauth_login.reuse_existing_session' => true]);
+
+        $this->actingAs($account)->get('/oauth/redirect')
+            ->assertRedirectContains('https://identity.example.test/oauth/authorize?')->assertSessionHas('oauth.login.state');
+    }
+
+    public function test_opted_in_admission_denials_redirect_browsers_but_not_json(): void
+    {
+        config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true]);
+        $this->signIn('unverified-subject', 'Synthetic User', 'synthetic@example.test', claims: ['email_verified' => false])
+            ->assertRedirect('https://identity.example.test/applications?access_denied=1');
+        $this->assertGuest();
+        $this->assertDatabaseCount('users', 0);
+
+        $this->withHeaders(['Accept' => 'application/json']);
+        $this->signIn('unverified-subject', 'Synthetic User', 'synthetic@example.test', claims: ['email_verified' => false])
+            ->assertForbidden();
+    }
+
+    public function test_an_opted_in_unknown_account_hook_uses_the_launcher(): void
+    {
+        config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true,
+            'bherila-auth.oauth_login.accounts' => NeverProvisions::class]);
+        $this->signIn('unknown-subject', 'Synthetic User', 'synthetic@example.test')
+            ->assertRedirect('https://identity.example.test/applications?access_denied=1');
+        $this->assertGuest();
+
+    }
+
+    public function test_an_opted_in_disabled_account_hook_uses_the_launcher(): void
+    {
+        config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true]);
+        $account = $this->account('Synthetic User', 'synthetic@example.test', 'disabled-subject');
+        $account->forceFill(['is_disabled' => true])->save();
+        $this->signIn('disabled-subject', 'Synthetic User', 'synthetic@example.test')
+            ->assertRedirect('https://identity.example.test/applications?access_denied=1');
+        $this->assertGuest();
+    }
+
+    public function test_opted_in_admission_navigation_does_not_handle_callback_protocol_failures(): void
+    {
+        config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true]);
+        Http::fake();
+        $this->get('/oauth/redirect')->assertRedirectContains('https://identity.example.test/oauth/authorize?');
+        $this->get('/oauth/callback?code=synthetic-code&state=forged')->assertForbidden();
+        $this->assertGuest();
+        Http::assertNothingSent();
     }
 
     /** @return array<string, array{mixed, bool}> claim value => what the identity carries */

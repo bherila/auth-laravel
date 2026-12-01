@@ -18,6 +18,14 @@ final readonly class ProviderSession
     /** Request attribute: the remember tokens prepareRememberedLogin() made safe to record. */
     private const PREPARED = 'bherila_auth.provider_remember_prepared';
 
+    /** Discard this browser's verification baseline without changing other credentials. */
+    public function forget(Request $request): void
+    {
+        if ($request->hasSession()) {
+            $request->session()->forget(self::KEY);
+        }
+    }
+
     public function __construct(
         private ProviderIdentityStatusClient $client,
         private ProviderIdentityPolicy $policy,

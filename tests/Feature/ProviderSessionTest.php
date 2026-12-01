@@ -60,7 +60,7 @@ class ProviderSessionTest extends TestCase
         Http::fake(fn () => Http::response($this->payload()));
         app(ProviderSession::class)->remember($this->request, $this->identity());
         $this->assertSame('Example User', $this->verify()->name);
-        $this->travel(299)->seconds();
+        $this->travel(59)->seconds();
         $this->verify();
         Http::assertNothingSent();
         $this->travel(1)->seconds();

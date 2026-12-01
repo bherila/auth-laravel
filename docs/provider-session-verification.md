@@ -222,12 +222,20 @@ catching either exception and continuing would defeat enforcement. Local
 unbound emergency accounts follow a separate explicit application policy. An
 outage must never turn a provider-bound account into a local account.
 
-A successful check is fresh for strictly less than 300 seconds. Privileged
+A successful check is fresh for strictly less than 60 seconds. Privileged
 writes pass `fresh: true`; clock rollback also forces a fresh check. Inactive
 status, missing login baseline, changed provider/client context, changed local
 binding or a credential-generation mismatch expires the session. A newer
 generation never replaces its login baseline. Failed checks never advance the
 last-success timestamp.
+
+An explicit application-admission denial can call `ProviderIdentityPolicy::forget($subject)`
+to discard just that provider/client/subject observation. It uses the same refresh lock, so
+an earlier in-flight refresh cannot restore the discarded answer after invalidation. Other
+subjects and clients are retained. `ProviderSession::forget($request)` discards only this
+browser's verification baseline; it never adopts a new generation or revokes other credentials.
+The opt-in denial response described in [relying-party login](relying-party-login.md#application-launches-and-admission-denials)
+uses both operations. A failing cache remains a retryable refusal when enforcement is enabled.
 
 An active status response carries the subject and credential generation only.
 Because the request is authenticated by this application's client credential
