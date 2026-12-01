@@ -5,6 +5,7 @@ namespace BWH\Auth\Tests\Feature;
 use BWH\Auth\AuthServiceProvider;
 use BWH\Auth\Http\Middleware\ExpectOAuthResource;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
+use BWH\Auth\OAuth\Server\ProviderIdentityTokens;
 use BWH\Auth\OAuth\Session\ProviderIdentityStatusClient;
 use BWH\Auth\Testing\AssertsAgentOAuthContract;
 use BWH\Auth\Tests\Fixtures\User;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
 
@@ -244,10 +246,11 @@ final class ProviderIdentityTokensTest extends TestCase
 
     public function test_an_unavailable_provider_is_retryable_and_never_consumes_the_refresh_token(): void
     {
-        Http::fake(['*' => Http::sequence()->push($this->activeStatus())->pushStatus(503)->pushStatus(503)->push($this->activeStatus())]);
+        Http::fake(['*' => Http::sequence()->push($this->activeStatus())->pushStatus(503)->pushStatus(503)->pushStatus(503)->pushStatus(503)->push($this->activeStatus())]);
         [$client, $tokens] = $this->connect($this->user());
         $this->travel(300)->seconds(); // past the answer issuance shared
 
+        // Both resource access and renewal exhaust their two attempts before recovery.
         $this->useToken($tokens['access_token'])->assertStatus(503)->assertHeader('Retry-After', '30');
         $this->refresh($client, $tokens['refresh_token'])->assertStatus(503);
         $this->assertFalse((bool) Passport::refreshToken()->newQuery()->sole()->revoked);
@@ -327,7 +330,7 @@ final class ProviderIdentityTokensTest extends TestCase
     public function test_passport_exchanges_still_work_while_the_package_server_is_off(): void
     {
         config(['bherila-auth.oauth_server.enabled' => false]);
-        app(\Laravel\Passport\ClientRepository::class)->createPersonalAccessGrantClient('Personal', 'users');
+        app(ClientRepository::class)->createPersonalAccessGrantClient('Personal', 'users');
 
         $token = $this->user()->createToken('Outside the package server');
 
@@ -379,7 +382,7 @@ final class ProviderIdentityTokensTest extends TestCase
         $user = $this->user();
         $this->connect($user);
         $token = (string) Passport::token()->newQuery()->sole()->getKey();
-        $tokens = app(\BWH\Auth\OAuth\Server\ProviderIdentityTokens::class);
+        $tokens = app(ProviderIdentityTokens::class);
 
         $this->assertTrue($tokens->verifyUser($user, $token));
         $this->assertFalse($tokens->verifyUser($user, $token), 'A fresh check sees the disable at once');

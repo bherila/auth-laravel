@@ -9,11 +9,14 @@ use BWH\Auth\OAuth\Session\ProviderSession;
 use BWH\Auth\OAuth\Session\ProviderSessionExpired;
 use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
 use BWH\Auth\Tests\TestCase;
+use GuzzleHttp\Psr7\StreamDecoratorTrait;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\StreamInterface;
 
 class ProviderSessionTest extends TestCase
 {
@@ -112,7 +115,7 @@ class ProviderSessionTest extends TestCase
 
     public function test_outage_preserves_session_but_does_not_extend_its_freshness(): void
     {
-        Http::fake(['*' => Http::sequence()->pushStatus(503)->push($this->payload())]);
+        Http::fake(['*' => Http::sequence()->pushStatus(503)->pushStatus(503)->push($this->payload())]);
         app(ProviderSession::class)->remember($this->request, $this->identity());
         $baseline = $this->request->session()->get('bherila_auth.provider_session');
         $this->travel(300)->seconds();
@@ -123,7 +126,7 @@ class ProviderSessionTest extends TestCase
             $this->assertSame($baseline, $this->request->session()->get('bherila_auth.provider_session'));
         }
         $this->assertSame(7, $this->verify()->credentialVersion);
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
     }
 
     public function test_status_never_refreshes_profile_data_because_the_client_credential_does_not_prove_the_person(): void
@@ -252,16 +255,19 @@ class ProviderSessionTest extends TestCase
 
     public function test_response_limit_stops_reading_before_materializing_a_large_body(): void
     {
-        $stream = new class(\GuzzleHttp\Psr7\Utils::streamFor(str_repeat('x', 100_000))) implements \Psr\Http\Message\StreamInterface {
-            use \GuzzleHttp\Psr7\StreamDecoratorTrait;
+        $stream = new class(Utils::streamFor(str_repeat('x', 100_000))) implements StreamInterface
+        {
+            use StreamDecoratorTrait;
 
             public int $bytesRead = 0;
+
             public bool $closed = false;
 
             public function read(int $length): string
             {
                 $bytes = $this->stream->read($length);
                 $this->bytesRead += strlen($bytes);
+
                 return $bytes;
             }
 
@@ -278,6 +284,7 @@ class ProviderSessionTest extends TestCase
         };
         Http::fake(function ($request, $options) use ($stream) {
             $this->assertTrue($options['stream']);
+
             return Http::response($stream);
         });
         try {
@@ -304,8 +311,9 @@ class ProviderSessionTest extends TestCase
 
     public function test_slow_body_cannot_extend_the_total_deadline(): void
     {
-        $stream = new class(\GuzzleHttp\Psr7\Utils::streamFor(json_encode($this->payload()))) implements \Psr\Http\Message\StreamInterface {
-            use \GuzzleHttp\Psr7\StreamDecoratorTrait;
+        $stream = new class(Utils::streamFor(json_encode($this->payload()))) implements StreamInterface
+        {
+            use StreamDecoratorTrait;
 
             public bool $closed = false;
 
@@ -313,6 +321,7 @@ class ProviderSessionTest extends TestCase
             {
                 // A valid payload arriving after the deadline must still be rejected.
                 usleep(5_100_000);
+
                 return $this->stream->read($length);
             }
 
@@ -324,6 +333,7 @@ class ProviderSessionTest extends TestCase
         };
         Http::fake(function ($request, $options) use ($stream) {
             $this->assertSame(1, $options['read_timeout']);
+
             return Http::response($stream);
         });
         try {
