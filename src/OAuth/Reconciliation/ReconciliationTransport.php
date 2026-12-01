@@ -2,7 +2,15 @@
 
 namespace BWH\Auth\OAuth\Reconciliation;
 
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ConnectTimeoutException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\ResponseTimeoutException;
+use GuzzleHttp\Psr7\Exception\TimeoutException;
+use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\Factory;
+use Psr\Http\Message\StreamInterface;
 
 /**
  * One request to the identity provider's reconciliation API, authenticated with this
@@ -34,13 +42,17 @@ final readonly class ReconciliationTransport
      *
      * @throws ReconciliationFailure
      */
-    public function send(string $method, string $path, array $query, ?array $json, int $maxBytes, int $timeoutSeconds): array
+    public function send(string $method, string $path, array $query, ?array $json, int $maxBytes, int $timeoutSeconds, ?int $deadlineNs = null): array
     {
         $base = $this->baseUrl();
         $client = $this->setting('client_id');
         $secret = $this->setting('client_secret');
         $this->setting('provider');
-        $deadline = hrtime(true) + $timeoutSeconds * 1_000_000_000;
+        $deadline = $deadlineNs ?? hrtime(true) + $timeoutSeconds * 1_000_000_000;
+        $timeout = $deadlineNs === null ? $timeoutSeconds : min($timeoutSeconds, ($deadline - hrtime(true)) / 1_000_000_000);
+        if ($timeout <= 0) {
+            throw new ReconciliationFailure(ReconciliationFailure::UNAVAILABLE, diagnostic: ReconciliationFailure::TIMEOUT);
+        }
 
         $options = [];
         if ($json !== null) {
@@ -49,28 +61,36 @@ final readonly class ReconciliationTransport
             $options['query'] = $query;
         }
 
+        $curlError = null;
         try {
             $pending = $this->http->acceptJson()
                 ->withBasicAuth($client, $secret)
-                ->withoutRedirecting()->connectTimeout(min(3, $timeoutSeconds))->timeout($timeoutSeconds)
-                ->withOptions(['stream' => true, 'read_timeout' => 1]);
+                ->withoutRedirecting()->connectTimeout(min(3, $timeout))->timeout($timeout)
+                ->withOptions([
+                    'stream' => true,
+                    'read_timeout' => min(1, $timeout),
+                    'on_stats' => static function (TransferStats $stats) use (&$curlError): void {
+                        $error = $stats->getHandlerErrorData();
+                        $curlError = is_int($error) ? $error : null;
+                    },
+                ]);
             $response = ($json !== null ? $pending->asJson() : $pending)->send($method, $base.$path, $options);
-        } catch (\Throwable) {
+        } catch (\Throwable $exception) {
             // Transport exceptions may contain credentials or response bodies.
-            throw new ReconciliationFailure(ReconciliationFailure::UNAVAILABLE);
+            throw new ReconciliationFailure(ReconciliationFailure::UNAVAILABLE, diagnostic: self::transportDiagnostic($exception, $curlError));
         }
 
         if (! $response->successful()) {
             $status = $response->status();
             $retryAfter = self::retryAfter($response->header('Retry-After'));
             $response->close();
-            throw new ReconciliationFailure(ReconciliationFailure::UNAVAILABLE, $status, $retryAfter);
+            throw new ReconciliationFailure(ReconciliationFailure::UNAVAILABLE, $status, $retryAfter, ReconciliationFailure::HTTP_ERROR);
         }
 
-        $bytes = self::readBounded($response->toPsrResponse()->getBody(), $maxBytes, $deadline);
+        $bytes = self::readBounded($response->toPsrResponse()->getBody(), $maxBytes, $deadline, $response->status());
         $data = json_decode($bytes, true, 16, JSON_BIGINT_AS_STRING);
         if (! is_array($data)) {
-            throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+            throw new ReconciliationFailure(ReconciliationFailure::INVALID, $response->status(), diagnostic: ReconciliationFailure::INVALID_JSON);
         }
 
         return $data;
@@ -131,30 +151,79 @@ final readonly class ReconciliationTransport
      * Read at most one byte past the limit, and never past the deadline, so neither an
      * oversized nor a trickling body is ever materialized. The stream is always closed.
      */
-    private static function readBounded(\Psr\Http\Message\StreamInterface $stream, int $maxBytes, int $deadline): string
+    private static function readBounded(StreamInterface $stream, int $maxBytes, int $deadline, int $status): string
     {
         try {
             $bytes = '';
             while (! $stream->eof() && strlen($bytes) <= $maxBytes) {
                 if (hrtime(true) >= $deadline) {
-                    throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+                    throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: ReconciliationFailure::TIMEOUT);
                 }
                 $chunk = $stream->read(min(4096, $maxBytes + 1 - strlen($bytes)));
                 if ($chunk === '' && ! $stream->eof()) {
-                    throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+                    throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: self::streamTimedOut($stream) ? ReconciliationFailure::TIMEOUT : ReconciliationFailure::INCOMPLETE_BODY);
                 }
                 $bytes .= $chunk;
             }
-            if (hrtime(true) >= $deadline || strlen($bytes) > $maxBytes) {
-                throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+            if (hrtime(true) >= $deadline) {
+                throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: ReconciliationFailure::TIMEOUT);
             }
-        } catch (\Throwable) {
-            throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+            if (strlen($bytes) > $maxBytes) {
+                throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: ReconciliationFailure::OVERSIZED_BODY);
+            }
+            if ($bytes === '') {
+                throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: ReconciliationFailure::EMPTY_BODY);
+            }
+        } catch (ReconciliationFailure $failure) {
+            throw $failure;
+        } catch (\Throwable $exception) {
+            throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: $exception instanceof TimeoutException || self::streamTimedOut($stream) ? ReconciliationFailure::TIMEOUT : ReconciliationFailure::READ_ERROR);
         } finally {
             $stream->close();
         }
 
         return $bytes;
+    }
+
+    private static function streamTimedOut(StreamInterface $stream): bool
+    {
+        try {
+            return $stream->getMetadata('timed_out') === true;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private static function transportDiagnostic(\Throwable $exception, ?int $curlError): string
+    {
+        // Inspect only curl's numeric context, never its credential-bearing message.
+        if ($curlError === 28) {
+            return ReconciliationFailure::TIMEOUT;
+        }
+        if (in_array($curlError, [35, 51, 58, 60, 77, 83, 90, 91], true)) {
+            return ReconciliationFailure::TLS_ERROR;
+        }
+        for ($depth = 0; $exception !== null && $depth < 4; $depth++, $exception = $exception->getPrevious()) {
+            if ($exception instanceof ConnectTimeoutException
+                || $exception instanceof NetworkTimeoutException
+                || $exception instanceof ResponseTimeoutException) {
+                return ReconciliationFailure::TIMEOUT;
+            }
+            // Older Guzzle carries curl context on the exception; newer versions
+            // expose numeric handler data through on_stats instead.
+            if (($exception instanceof ConnectException || $exception instanceof RequestException)
+                && method_exists($exception, 'getHandlerContext')) {
+                $errno = $exception->getHandlerContext()['errno'] ?? null;
+                if ($errno === 28) {
+                    return ReconciliationFailure::TIMEOUT;
+                }
+                if (in_array($errno, [35, 51, 58, 60, 77, 83, 90, 91], true)) {
+                    return ReconciliationFailure::TLS_ERROR;
+                }
+            }
+        }
+
+        return ReconciliationFailure::CONNECTION_ERROR;
     }
 
     /** Delay-seconds only; an HTTP date or anything unreasonable is ignored. */

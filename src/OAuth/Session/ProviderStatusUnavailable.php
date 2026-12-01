@@ -6,6 +6,17 @@ use Illuminate\Http\JsonResponse;
 
 final class ProviderStatusUnavailable extends \RuntimeException
 {
+    public function __construct(
+        string $message = '',
+        int $code = 0,
+        ?\Throwable $previous = null,
+        public readonly string $reason = 'verification_unavailable',
+        public readonly ?int $httpStatus = null,
+        public readonly int $attempts = 0,
+    ) {
+        parent::__construct($message, $code, $previous);
+    }
+
     /**
      * Uncaught (a bearer request, a token exchange), this is a retryable refusal: the
      * credential is kept and nothing protected runs. Callers that catch it decide for

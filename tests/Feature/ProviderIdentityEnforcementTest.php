@@ -13,14 +13,16 @@ use BWH\Auth\OAuth\Session\ProviderSessionExpired;
 use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Cache\ArrayStore;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
@@ -28,6 +30,63 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 class ProviderIdentityEnforcementTest extends TestCase
 {
+    #[DataProvider('revokedAfterRetry')]
+    public function test_a_retry_observing_revocation_still_prevents_the_write(array $status): void
+    {
+        $writes = 0;
+        Route::middleware(['web', RequireActiveProviderSession::class])->post('/revoked-write', function () use (&$writes) {
+            $writes++;
+
+            return 'written';
+        });
+        Http::fake(['*' => Http::sequence()->pushStatus(503)->push($status)]);
+        $this->actingAs($this->user())->withSession($this->sessionState())->postJson('/revoked-write')->assertStatus(401);
+        $this->assertSame(0, $writes);
+        $this->assertGuest('web');
+        Http::assertSentCount(2);
+    }
+
+    public static function revokedAfterRetry(): array
+    {
+        return [
+            'inactive' => [['contract_version' => 1, 'active' => false]],
+            'new generation' => [['contract_version' => 1, 'active' => true, 'subject' => 'subject-example', 'credential_version' => 8]],
+        ];
+    }
+
+    public function test_failed_verification_logs_a_safe_reason_and_never_reaches_the_write(): void
+    {
+        Log::spy();
+        $writes = 0;
+        Route::middleware(['web', RequireActiveProviderSession::class])->post('/guarded-write', function () use (&$writes) {
+            $writes++;
+
+            return 'written';
+        });
+        Http::fake(['*' => Http::sequence()->push('example-secret', 503)->push('example-secret', 503)->push($this->payload())]);
+        $user = $this->user();
+        $response = $this->actingAs($user)->withSession($this->sessionState())->postJson('/guarded-write');
+        $this->assertSame(0, $writes, 'Unavailable verification must not reach the write handler.');
+        $response->assertStatus(503)->assertHeader('Retry-After', '30');
+        $this->assertAuthenticatedAs($user, 'web');
+        Log::shouldHaveReceived('warning')->once()->withArgs(function (string $message, array $context): bool {
+            $this->assertSame('Provider session verification unavailable.', $message);
+            $this->assertSame('http_error', $context['reason']);
+            $this->assertSame(503, $context['http_status']);
+            $this->assertSame(2, $context['attempts']);
+            $this->assertSame('POST', $context['method']);
+            $encoded = json_encode($context, JSON_THROW_ON_ERROR);
+            foreach (['example-secret', 'subject-example', 'Authorization', 'identity.example.test'] as $private) {
+                $this->assertStringNotContainsString($private, $encoded);
+            }
+
+            return true;
+        });
+        $this->postJson('/guarded-write')->assertOk();
+        $this->assertSame(1, $writes, 'Only a later freshly verified request may execute the write.');
+        Http::assertSentCount(3);
+    }
+
     protected function defineDatabaseMigrations(): void
     {
         parent::defineDatabaseMigrations();
@@ -161,7 +220,7 @@ class ProviderIdentityEnforcementTest extends TestCase
 
     public function test_outages_are_never_cached_and_never_authorize(): void
     {
-        Http::fake(['*' => Http::sequence()->pushStatus(503)->push($this->payload())]);
+        Http::fake(['*' => Http::sequence()->pushStatus(503)->pushStatus(503)->push($this->payload())]);
         try {
             $this->policy()->verify('subject-example', 7);
             $this->fail('An outage must not authorize.');
@@ -169,7 +228,7 @@ class ProviderIdentityEnforcementTest extends TestCase
         }
 
         $this->policy()->verify('subject-example', 7);
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
     }
 
     public function test_observations_do_not_cross_subjects_or_provider_configuration(): void
@@ -218,31 +277,72 @@ class ProviderIdentityEnforcementTest extends TestCase
     {
         Http::fake(fn () => Http::response($this->payload()));
         config(['cache.stores.lockless' => ['driver' => 'lockless']]);
-        Cache::extend('lockless', fn () => Cache::repository(new class implements \Illuminate\Contracts\Cache\Store
+        Cache::extend('lockless', fn () => Cache::repository(new class implements Store
         {
             private array $values = [];
 
-            public function get($key): mixed { return $this->values[$key] ?? null; }
+            public function get($key): mixed
+            {
+                return $this->values[$key] ?? null;
+            }
 
-            public function many(array $keys): array { return array_map(fn ($k) => $this->get($k), array_combine($keys, $keys)); }
+            public function many(array $keys): array
+            {
+                return array_map(fn ($k) => $this->get($k), array_combine($keys, $keys));
+            }
 
-            public function put($key, $value, $seconds): bool { $this->values[$key] = $value; return true; }
+            public function put($key, $value, $seconds): bool
+            {
+                $this->values[$key] = $value;
 
-            public function putMany(array $values, $seconds): bool { $this->values = [...$this->values, ...$values]; return true; }
+                return true;
+            }
 
-            public function increment($key, $value = 1): int|bool { return false; }
+            public function putMany(array $values, $seconds): bool
+            {
+                $this->values = [...$this->values, ...$values];
 
-            public function decrement($key, $value = 1): int|bool { return false; }
+                return true;
+            }
 
-            public function forever($key, $value): bool { return $this->put($key, $value, 0); }
+            public function increment($key, $value = 1): int|bool
+            {
+                return false;
+            }
 
-            public function touch($key, $seconds): bool { return true; }
+            public function decrement($key, $value = 1): int|bool
+            {
+                return false;
+            }
 
-            public function forget($key): bool { unset($this->values[$key]); return true; }
+            public function forever($key, $value): bool
+            {
+                return $this->put($key, $value, 0);
+            }
 
-            public function flush(): bool { $this->values = []; return true; }
+            public function touch($key, $seconds): bool
+            {
+                return true;
+            }
 
-            public function getPrefix(): string { return ''; }
+            public function forget($key): bool
+            {
+                unset($this->values[$key]);
+
+                return true;
+            }
+
+            public function flush(): bool
+            {
+                $this->values = [];
+
+                return true;
+            }
+
+            public function getPrefix(): string
+            {
+                return '';
+            }
         }));
         config(['bherila-auth.provider_identity.cache_store' => 'lockless']);
 

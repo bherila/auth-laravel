@@ -4,6 +4,10 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## v0.32.4 - 2026-12-01
+
+Retry transient identity-status reads once within their existing total deadline, without replaying reconciliation writes or weakening verification before protected work. Browser 503 refusals and retry attempts now carry privacy-safe structured reasons, HTTP status and bounded attempt metadata. Inactive identities, changed generations and invalid responses remain refused; sessions survive provider outages. Public error responses and existing enforcement/freshness policy are unchanged. See [identity-status outages](docs/provider-status-outages.md) for the retry and diagnostic contract.
+
 ## v0.32.3 - 2026-11-30
 
 Test helper fix. `AssertsAgentOAuthContract` no longer probes protected endpoints with a bare

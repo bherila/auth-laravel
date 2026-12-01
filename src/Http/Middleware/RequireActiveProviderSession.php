@@ -10,7 +10,9 @@ use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
 use Closure;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -62,6 +64,7 @@ final readonly class RequireActiveProviderSession
                 continue;
             }
 
+            $started = hrtime(true);
             try {
                 $binding = $this->bindings->binding($user);
                 if ($binding === null) {
@@ -75,7 +78,15 @@ final readonly class RequireActiveProviderSession
                 $request->session()->regenerateToken();
 
                 return $this->expired($request);
-            } catch (ProviderStatusUnavailable) {
+            } catch (ProviderStatusUnavailable $exception) {
+                Log::warning('Provider session verification unavailable.', [
+                    'reason' => $exception->getPrevious() instanceof LockTimeoutException ? 'cache_lock_timeout' : $exception->reason,
+                    'http_status' => $exception->httpStatus,
+                    'attempts' => $exception->attempts,
+                    'elapsed_ms' => (int) ((hrtime(true) - $started) / 1_000_000),
+                    'method' => in_array($request->method(), ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], true) ? $request->method() : 'OTHER',
+                ]);
+
                 return $this->unavailable($request);
             }
         }
