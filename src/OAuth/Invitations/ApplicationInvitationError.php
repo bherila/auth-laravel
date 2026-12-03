@@ -17,6 +17,15 @@ enum ApplicationInvitationError: string
     case InvalidActorAssertion = 'invalid_actor_assertion';
     case ReplayedActorAssertion = 'replayed_actor_assertion';
     case ActorNotEligible = 'actor_not_eligible';
+
+    /** The application's access list does not let the actor invite (or the actor cannot sign in). */
+    case InviteNotPermitted = 'invite_not_permitted';
+
+    /** The actor has no invitations left for this application. */
+    case InviteAllowanceSpent = 'invite_allowance_spent';
+
+    /** The actor's invitations for this application have expired. */
+    case InviteAllowanceExpired = 'invite_allowance_expired';
     case InvalidRequest = 'invalid_request';
     case InvitationNotFound = 'invitation_not_found';
     case InvitationNotPending = 'invitation_not_pending';
@@ -44,7 +53,8 @@ enum ApplicationInvitationError: string
     {
         return match ($this) {
             self::InvalidToken, self::InvalidActorAssertion, self::ReplayedActorAssertion => 401,
-            self::InsufficientScope, self::ApplicationNotEnabled, self::ActorNotEligible => 403,
+            self::InsufficientScope, self::ApplicationNotEnabled, self::ActorNotEligible,
+            self::InviteNotPermitted, self::InviteAllowanceSpent, self::InviteAllowanceExpired => 403,
             self::InvitationNotFound => 404,
             self::InvitationNotPending, self::InvitationAccepted, self::ConcurrentInvitation => 409,
             self::InvalidRequest => 422,

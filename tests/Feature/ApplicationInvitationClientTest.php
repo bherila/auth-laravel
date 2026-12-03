@@ -10,6 +10,7 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationInvalid;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationMisconfigured;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationNotFound;
+use BWH\Auth\OAuth\Invitations\ApplicationInvitationNotPermitted;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationRateLimited;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationUnavailable;
@@ -171,6 +172,9 @@ class ApplicationInvitationClientTest extends TestCase
             [401, 'replayed_actor_assertion', ApplicationInvitationMisconfigured::class],
             [503, 'invalid_configuration', ApplicationInvitationMisconfigured::class],
             [403, 'actor_not_eligible', ApplicationInvitationActorNotEligible::class],
+            [403, 'invite_not_permitted', ApplicationInvitationNotPermitted::class],
+            [403, 'invite_allowance_spent', ApplicationInvitationNotPermitted::class],
+            [403, 'invite_allowance_expired', ApplicationInvitationNotPermitted::class],
             [422, 'invalid_request', ApplicationInvitationInvalid::class],
             [404, 'invitation_not_found', ApplicationInvitationNotFound::class],
             [409, 'invitation_not_pending', ApplicationInvitationConflict::class],
@@ -204,6 +208,71 @@ class ApplicationInvitationClientTest extends TestCase
         $this->assertSame($status, $refused->status);
         $this->assertStringNotContainsString('Provider text', $refused->getMessage());
         $this->assertNull($refused->getPrevious());
+    }
+
+    public function test_authority_reads_the_actors_invite_rules(): void
+    {
+        $this->provider(['authority' => ['in_force' => true, 'allowed' => true, 'error' => null,
+            'allowance' => ['remaining' => 2, 'expires_at' => '2027-01-31T00:00:00Z']]], 200);
+
+        $authority = $this->invitations()->authority('42');
+
+        $this->assertTrue($authority->inForce);
+        $this->assertTrue($authority->allowed);
+        $this->assertNull($authority->refusal);
+        $this->assertSame(2, $authority->remaining);
+        $this->assertSame('2027-01-31T00:00:00+00:00', $authority->expiresAt?->format(DATE_ATOM));
+        [$request] = $this->invitationRequests();
+        $this->assertSame(self::ISSUER.'/api/application-invitations/authority', $request->url());
+        $this->assertSame('POST', $request->method());
+        $this->assertSame('{}', $request->body());
+    }
+
+    public function test_authority_reports_a_refusal(): void
+    {
+        $this->provider(['authority' => ['in_force' => true, 'allowed' => false, 'error' => 'invite_allowance_spent',
+            'allowance' => ['remaining' => 0, 'expires_at' => null]]], 200);
+        $refused = $this->invitations()->authority('42');
+        $this->assertFalse($refused->allowed);
+        $this->assertSame(ApplicationInvitationError::InviteAllowanceSpent, $refused->refusal);
+        $this->assertSame(0, $refused->remaining);
+    }
+
+    public function test_authority_reports_no_rules(): void
+    {
+        $this->provider(['authority' => ['in_force' => false, 'allowed' => true, 'error' => null, 'allowance' => null]], 200);
+        $none = $this->invitations()->authority('42');
+        $this->assertFalse($none->inForce);
+        $this->assertTrue($none->allowed);
+        $this->assertNull($none->remaining);
+    }
+
+    /** @return array<string, array{array<mixed>}> */
+    public static function malformedAuthorities(): array
+    {
+        $ok = ['in_force' => true, 'allowed' => true, 'error' => null, 'allowance' => null];
+
+        return [
+            'missing' => [[]],
+            'allowed with an error' => [['authority' => [...$ok, 'error' => 'invite_not_permitted']]],
+            'refused without an error' => [['authority' => [...$ok, 'allowed' => false]]],
+            'an error outside invite rules' => [['authority' => [...$ok, 'allowed' => false, 'error' => 'actor_not_eligible']]],
+            'not in force with an allowance' => [['authority' => [...$ok, 'in_force' => false, 'allowance' => ['remaining' => 1, 'expires_at' => null]]]],
+            'negative remaining' => [['authority' => [...$ok, 'allowance' => ['remaining' => -1, 'expires_at' => null]]]],
+            'no expiry key' => [['authority' => [...$ok, 'allowance' => ['remaining' => 1]]]],
+            'impossible expiry' => [['authority' => [...$ok, 'allowance' => ['remaining' => 1, 'expires_at' => '2027-02-30T00:00:00Z']]]],
+            'string flag' => [['authority' => [...$ok, 'allowed' => 'yes']]],
+        ];
+    }
+
+    #[DataProvider('malformedAuthorities')]
+    public function test_an_authority_outside_the_contract_is_refused(array $body): void
+    {
+        $this->provider($body, 200);
+
+        $refused = $this->refusal(fn () => $this->invitations()->authority('42'));
+
+        $this->assertSame(ApplicationInvitationError::InvalidResponse, $refused->error);
     }
 
     public function test_an_oversized_error_page_keeps_its_status(): void

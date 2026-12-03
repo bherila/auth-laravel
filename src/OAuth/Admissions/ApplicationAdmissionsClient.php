@@ -27,8 +27,8 @@ final readonly class ApplicationAdmissionsClient
 
     private const PATH = '/api/reconciliation/admissions';
 
-    /** 500 maximal items are well under 512 KiB; anything past this is not the feed. */
-    private const PAGE_BYTES = 524_288;
+    /** 500 admissions, each with up to 2 KB of invite-code payload, fit with room to spare. */
+    private const PAGE_BYTES = 2_097_152;
 
     private const PAGE_SECONDS = 10;
 
@@ -115,11 +115,13 @@ final readonly class ApplicationAdmissionsClient
             || ! is_string($source = $item['source'] ?? null) || preg_match(self::SOURCE, $source) !== 1
             || ! array_key_exists('invited_by', $item)
             || ($item['invited_by'] !== null && ! self::isSubject($item['invited_by']))
-            || ($admittedAt = self::timestamp($item['admitted_at'] ?? null)) === null) {
+            || ($admittedAt = self::timestamp($item['admitted_at'] ?? null)) === null
+            || ! array_key_exists('payload', $item)
+            || ($item['payload'] !== null && (! is_array($item['payload']) || ($item['payload'] !== [] && array_is_list($item['payload'])) || $source !== 'code'))) {
             throw self::invalid();
         }
 
-        return new ApplicationAdmission($id, $subject, $source, $item['invited_by'], $admittedAt);
+        return new ApplicationAdmission($id, $subject, $source, $item['invited_by'], $admittedAt, $item['payload']);
     }
 
     /** @phpstan-assert-if-true string $value */

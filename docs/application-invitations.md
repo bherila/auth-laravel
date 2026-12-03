@@ -63,6 +63,14 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 // The application's own check comes first: may this manager invite?
 $issued = app(ApplicationInvitations::class)->create($manager->oauth_subject, $email);
 
+// When the provider's access list sets invite rules, it decides too. Ask before showing the form:
+$authority = app(ApplicationInvitations::class)->authority($manager->oauth_subject);
+$authority->inForce;    // false: no provider rules, the application's own check is the only one
+$authority->allowed;    // whether a create would be accepted now
+$authority->refusal;    // InviteNotPermitted, InviteAllowanceSpent or InviteAllowanceExpired, or null
+$authority->remaining;  // invitations left, or null for no limit
+$authority->expiresAt;  // when they lapse, or null
+
 $issued->id;         // int: keep it for resend and revoke
 $issued->status;     // 'pending'
 $issued->expiresAt;  // DateTimeImmutable, UTC, seven days out
@@ -101,6 +109,7 @@ a response body or the transport's exception.
 |---|---|---|
 | `ApplicationInvitationMisconfigured` | `not_configured`, `token_refused` (400/401 from the token endpoint), `invalid_token` (401), `insufficient_scope` (403), `application_not_enabled` (403), `invalid_actor_assertion` (401), `replayed_actor_assertion` (401), `invalid_configuration` (503) | Tell the manager invitations are unavailable and alert an operator; retrying does not help. |
 | `ApplicationInvitationActorNotEligible` | `actor_not_eligible` (403) | The manager cannot sign in to this application at the provider. |
+| `ApplicationInvitationNotPermitted` | `invite_not_permitted` (403), `invite_allowance_spent` (403), `invite_allowance_expired` (403) | The provider's invite rules refuse the manager; `authority()` says why beforehand. |
 | `ApplicationInvitationInvalid` | `invalid_request` (422, or null when refused here) | Show `$e->errors` (messages by field; they never repeat the address). |
 | `ApplicationInvitationNotFound` | `invitation_not_found` (404) | The id was not requested through this application's client. |
 | `ApplicationInvitationConflict` | `invitation_not_pending` (409), `invitation_accepted` (409), `concurrent_invitation` (409) | Refresh the invitation's state; `concurrent_invitation` may be tried again. |
@@ -177,6 +186,9 @@ $invitations->refuseNext('resend', ApplicationInvitationError::InvitationNotPend
 $invitations->respondNext('create', $issuedInvitation);
 
 $invitations->accept(1);            // the recipient accepted: revoke and resend now refuse
+
+// The provider's invite rules for one actor: authority() answers them, create() enforces and spends.
+$invitations->withAuthority($manager->oauth_subject, new InviteAuthority(inForce: true, allowed: true, remaining: 2));
 $invitations->assertResent(1);
 $invitations->assertRevoked(1);
 $invitations->assertNotCreated();
@@ -191,4 +203,5 @@ pending invitation to the same address (case-insensitive) and returns a new link
 revoke refuses an accepted one and is otherwise idempotent; invitations expire seven days after
 their create or resend (it follows the test clock). It refuses an address that fails
 `FILTER_VALIDATE_EMAIL` with `invalid_request` (422), and checks arguments exactly as the client
-does. It sends nothing over HTTP.
+does. Without `withAuthority()`, `authority()` answers that no provider rules are in force. It
+sends nothing over HTTP.

@@ -32,6 +32,7 @@ class ApplicationAdmissionsClientTest extends TestCase
             'source' => 'invitation',
             'invited_by' => '01JSYNTHETICINVITERAAAAAAA',
             'admitted_at' => '2026-12-03T10:00:00+02:00',
+            'payload' => null,
         ], $override);
     }
 
@@ -64,6 +65,16 @@ class ApplicationAdmissionsClientTest extends TestCase
         $this->assertSame(['01JSYNTHETICSUBJECTAAAAAAA', 'invitation', '01JSYNTHETICINVITERAAAAAAA'], [$page->admissions[0]->subject, $page->admissions[0]->source, $page->admissions[0]->invitedBy]);
         $this->assertSame('2026-12-03T08:00:00+00:00', $page->admissions[0]->admittedAt->format(DATE_ATOM));
         $this->assertNull($page->admissions[1]->invitedBy);
+    }
+
+    public function test_an_invite_codes_payload_is_returned(): void
+    {
+        Http::fake(['*' => Http::response(self::page(['admissions' => [self::item(['source' => 'code', 'invited_by' => null, 'payload' => ['season' => 'spring', 'n' => [1, 2]]])]]))]);
+
+        $admission = $this->client()->forSubject('01JSYNTHETICSUBJECTAAAAAAA');
+
+        $this->assertSame('code', $admission?->source);
+        $this->assertSame(['season' => 'spring', 'n' => [1, 2]], $admission?->payload);
     }
 
     public function test_one_person_is_read_by_subject(): void
@@ -109,6 +120,10 @@ class ApplicationAdmissionsClientTest extends TestCase
             'id not after the cursor' => [self::page(['admissions' => [self::item(['id' => 1])]])],
             'next_after not the last id' => [self::page(['next_after' => 9])],
             'next_after on an empty page' => [self::page(['admissions' => [], 'next_after' => 4])],
+            'missing payload' => [self::page(['admissions' => [array_diff_key(self::item(), ['payload' => true])]])],
+            'payload on another source' => [self::page(['admissions' => [self::item(['payload' => ['a' => 1]])]])],
+            'payload a list' => [self::page(['admissions' => [self::item(['source' => 'code', 'payload' => [1, 2]])]])],
+            'payload a string' => [self::page(['admissions' => [self::item(['source' => 'code', 'payload' => 'x'])]])],
         ];
     }
 

@@ -6,6 +6,7 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationError;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 use BWH\Auth\OAuth\Invitations\InvitationArguments;
+use BWH\Auth\OAuth\Invitations\InviteAuthority;
 use BWH\Auth\OAuth\Invitations\IssuedInvitation;
 use BWH\Auth\OAuth\Invitations\RevokedInvitation;
 use DateTimeImmutable;
@@ -29,6 +30,10 @@ use SensitiveParameter;
  * days after their create or resend. Arguments are checked exactly as the provider client checks
  * them. Script an outcome for the next call of an operation with {@see respondNext()} or
  * {@see refuseNext()}. Every call that reaches the "provider" is recorded, refused or not.
+ *
+ * The provider sets no invite rules until {@see withAuthority()} gives an actor some: then
+ * {@see authority()} answers it, a create it does not allow is refused with its reason, and each
+ * create spends one of its `remaining`.
  */
 final class FakeApplicationInvitations implements ApplicationInvitations
 {
@@ -49,6 +54,25 @@ final class FakeApplicationInvitations implements ApplicationInvitations
 
     private int $tokens = 0;
 
+    /** @var array<string, InviteAuthority> by actor subject */
+    private array $authorities = [];
+
+    /** The provider's invite rules for one actor, as {@see authority()} answers them. */
+    public function withAuthority(string $actorSubject, InviteAuthority $authority): self
+    {
+        InvitationArguments::subject($actorSubject);
+        $this->authorities[$actorSubject] = $authority;
+
+        return $this;
+    }
+
+    public function authority(string $actorSubject): InviteAuthority
+    {
+        InvitationArguments::subject($actorSubject);
+
+        return $this->authorities[$actorSubject] ?? InviteAuthority::notInForce();
+    }
+
     /** Bind a new fake as the application's {@see ApplicationInvitations} and return it. */
     public static function swap(?Container $container = null): self
     {
@@ -63,11 +87,12 @@ final class FakeApplicationInvitations implements ApplicationInvitations
         InvitationArguments::subject($actorSubject);
         InvitationArguments::email($email);
 
-        return $this->run('create', $actorSubject, $email, null, function () use ($email): IssuedInvitation {
+        return $this->run('create', $actorSubject, $email, null, function () use ($actorSubject, $email): IssuedInvitation {
             if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
                 throw ApplicationInvitationException::for(ApplicationInvitationError::InvalidRequest,
                     errors: ['email' => ['The email field must be a valid email address.']]);
             }
+            $this->spend($actorSubject);
             $normalized = mb_strtolower($email);
             foreach ($this->invitations as $id => $invitation) {
                 if ($invitation['status'] === 'pending' && mb_strtolower($invitation['email']) === $normalized) {
@@ -249,6 +274,23 @@ final class FakeApplicationInvitations implements ApplicationInvitations
             throw $refused;
         } finally {
             $this->calls[] = $call;
+        }
+    }
+
+    /** Apply the actor's invite rules to a create, as the provider does. */
+    private function spend(string $actor): void
+    {
+        $authority = $this->authorities[$actor] ?? null;
+        if ($authority === null || ! $authority->inForce) {
+            return;
+        }
+        if (! $authority->allowed) {
+            throw ApplicationInvitationException::for($authority->refusal ?? ApplicationInvitationError::InviteNotPermitted);
+        }
+        if ($authority->remaining !== null) {
+            $remaining = $authority->remaining - 1;
+            $this->authorities[$actor] = new InviteAuthority(true, $remaining > 0,
+                $remaining > 0 ? null : ApplicationInvitationError::InviteAllowanceSpent, $remaining, $authority->expiresAt);
         }
     }
 

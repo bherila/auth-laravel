@@ -2,8 +2,8 @@
 
 When an application's access list is active on the identity provider (auth-manager), the
 provider records how each person first gained access to the application, once: when, by what
-(an invitation, a registration, an administrator, a group, All users, Everyone) and, for an
-invitation, who invited them. The record never changes, so it is a stable basis for features such
+(an invitation, an invite code, a registration, an administrator, a group, All users, Everyone)
+and, for an invitation or a code's owner, who invited them. The record never changes, so it is a stable basis for features such
 as an invite tree, keyed by OAuth subject rather than email address.
 
 `ApplicationAdmissionsClient` reads them with this application's static OAuth client credential,
@@ -20,7 +20,8 @@ $after = $store->lastAdmissionId();          // 0 the first time
 do {
     $page = $client->page($after, 200);
     foreach ($page->admissions as $admission) {
-        // $admission->subject, ->source, ->invitedBy (a subject or null), ->admittedAt (UTC)
+        // $admission->subject, ->source, ->invitedBy (a subject or null), ->admittedAt (UTC),
+        // ->payload (what this application stored on the invite code, for source `code`)
         $tree->record($admission->subject, $admission->invitedBy);
         $after = $admission->id;
     }
@@ -31,7 +32,9 @@ $one = $client->forSubject($user->oauth_subject); // null when the provider has 
 ```
 
 Every page is validated against contract version 1 and accepted whole or not at all: ids strictly
-increase, subjects are non-empty strings, `admitted_at` is an instant with an explicit offset.
+increase, subjects are non-empty strings, `admitted_at` is an instant with an explicit offset, and
+`payload` is a JSON object only on a `code` admission. A page may be up to 2 MiB, room for 500
+admissions each carrying a code's 2 KB payload.
 Failures throw `ApplicationAdmissionsUnavailable` with a `reason`:
 
 | Reason | Meaning |

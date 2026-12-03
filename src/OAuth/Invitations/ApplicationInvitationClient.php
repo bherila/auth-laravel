@@ -101,6 +101,38 @@ final class ApplicationInvitationClient implements ApplicationInvitations
         return new RevokedInvitation($invitationId, 'revoked');
     }
 
+    public function authority(string $actorSubject): InviteAuthority
+    {
+        InvitationArguments::subject($actorSubject);
+
+        $authority = $this->call(self::PATH.'/authority', '{}', $actorSubject, 200)['authority'] ?? null;
+        if (! is_array($authority) || ! is_bool($inForce = $authority['in_force'] ?? null) || ! is_bool($allowed = $authority['allowed'] ?? null)
+            || ! array_key_exists('error', $authority) || ! array_key_exists('allowance', $authority)) {
+            throw self::invalidResponse();
+        }
+        $refusal = $authority['error'] === null ? null : ApplicationInvitationError::fromProvider(403, $authority['error']);
+        $allowance = $authority['allowance'];
+        if ($allowed !== ($authority['error'] === null) || ($authority['error'] !== null && ! in_array($refusal, [
+            ApplicationInvitationError::InviteNotPermitted, ApplicationInvitationError::InviteAllowanceSpent, ApplicationInvitationError::InviteAllowanceExpired,
+        ], true)) || (! $inForce && ($authority['error'] !== null || $allowance !== null))) {
+            throw self::invalidResponse();
+        }
+        if ($allowance === null) {
+            return new InviteAuthority($inForce, $allowed, $refusal);
+        }
+        if (! is_array($allowance) || ! is_int($remaining = $allowance['remaining'] ?? null) || $remaining < 0 || ! array_key_exists('expires_at', $allowance)
+            || ($allowance['expires_at'] !== null && (! is_string($allowance['expires_at']) || preg_match(self::EXPIRES_AT, $allowance['expires_at']) !== 1))) {
+            throw self::invalidResponse();
+        }
+        $expiresAt = $allowance['expires_at'] === null ? null
+            : DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $allowance['expires_at'], new DateTimeZone('UTC'));
+        if ($expiresAt === false || ($expiresAt !== null && $expiresAt->format('Y-m-d\TH:i:s\Z') !== $allowance['expires_at'])) {
+            throw self::invalidResponse();
+        }
+
+        return new InviteAuthority($inForce, $allowed, $refusal, $remaining, $expiresAt);
+    }
+
     /**
      * POST one body to one path and return the decoded success answer.
      *
