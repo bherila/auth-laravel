@@ -6,9 +6,11 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationClient;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationInvalid;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationRateLimited;
+use BWH\Auth\OAuth\Invitations\CreatedInviteCode;
 use BWH\Auth\OAuth\Invitations\InvitationArguments;
 use BWH\Auth\OAuth\Invitations\IssuedInvitation;
 use BWH\Auth\Testing\FakeApplicationInvitations;
+use BWH\Auth\Testing\FakeApplicationInviteCodes;
 use BWH\Auth\Tests\Fixtures\ConfiguresApplicationInvitations;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Support\Facades\Http;
@@ -45,6 +47,24 @@ class ApplicationInvitationTraceRedactionTest extends TestCase
         ApplicationInvitationClient::class.'::expiresAt $value',
         ApplicationInvitationClient::class.'::retryAfter $value',
         InvitationArguments::class.'::subject $subject',
+        ApplicationInvitationClient::class.'::createCode $actorSubject',
+        ApplicationInvitationClient::class.'::createCode $label',
+        ApplicationInvitationClient::class.'::createCode $payload',
+        ApplicationInvitationClient::class.'::codes $actorSubject',
+        ApplicationInvitationClient::class.'::revokeCode $actorSubject',
+        ApplicationInvitationClient::class.'::redeem $actorSubject',
+        ApplicationInvitationClient::class.'::allowances $actorSubject',
+        ApplicationInvitationClient::class.'::setAllowance $actorSubject',
+        ApplicationInvitationClient::class.'::setAllowance $subject',
+        ApplicationInvitationClient::class.'::removeAllowance $actorSubject',
+        ApplicationInvitationClient::class.'::removeAllowance $subject',
+        ApplicationInvitationClient::class.'::inviteCode $code',
+        ApplicationInvitationClient::class.'::allowance $allowance',
+        ApplicationInvitationClient::class.'::payload $payload',
+        ApplicationInvitationClient::class.'::nullableTime $data',
+        ApplicationInvitationClient::class.'::nullableTime $key',
+        InvitationArguments::class.'::code $label',
+        InvitationArguments::class.'::code $payload',
         IssuedInvitation::class.'::__construct $status',
         ApplicationInvitationRateLimited::class.'::__construct $limit',
         ApplicationInvitationException::class.'::for $limit',
@@ -67,6 +87,22 @@ class ApplicationInvitationTraceRedactionTest extends TestCase
         FakeApplicationInvitations::class.'::run $operation',
         FakeApplicationInvitations::class.'::run $actor',
         FakeApplicationInvitations::class.'::script $operation',
+        FakeApplicationInviteCodes::class.'::createCode $actorSubject',
+        FakeApplicationInviteCodes::class.'::createCode $label',
+        FakeApplicationInviteCodes::class.'::createCode $payload',
+        FakeApplicationInviteCodes::class.'::codes $actorSubject',
+        FakeApplicationInviteCodes::class.'::revokeCode $actorSubject',
+        FakeApplicationInviteCodes::class.'::redeem $actorSubject',
+        FakeApplicationInviteCodes::class.'::allowances $actorSubject',
+        FakeApplicationInviteCodes::class.'::setAllowance $actorSubject',
+        FakeApplicationInviteCodes::class.'::setAllowance $subject',
+        FakeApplicationInviteCodes::class.'::removeAllowance $actorSubject',
+        FakeApplicationInviteCodes::class.'::removeAllowance $subject',
+        FakeApplicationInviteCodes::class.'::calls $operation',
+        FakeApplicationInviteCodes::class.'::assertRedeemed $subject',
+        FakeApplicationInviteCodes::class.'::run $operation',
+        FakeApplicationInviteCodes::class.'::run $actor',
+        FakeApplicationInviteCodes::class.'::allowance $subject',
     ];
 
     private string $previousIgnoreArgs;
@@ -90,7 +126,8 @@ class ApplicationInvitationTraceRedactionTest extends TestCase
         $unmarked = [];
         $seen = [];
         foreach ([ApplicationInvitationClient::class, InvitationArguments::class, IssuedInvitation::class, ApplicationInvitationException::class,
-            ApplicationInvitationInvalid::class, ApplicationInvitationRateLimited::class, FakeApplicationInvitations::class] as $class) {
+            ApplicationInvitationInvalid::class, ApplicationInvitationRateLimited::class, FakeApplicationInvitations::class,
+            CreatedInviteCode::class, FakeApplicationInviteCodes::class] as $class) {
             foreach ((new \ReflectionClass($class))->getMethods() as $method) {
                 if ($method->getDeclaringClass()->getName() !== $class) {
                     continue;

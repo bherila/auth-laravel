@@ -48,5 +48,23 @@ Failures throw `ApplicationAdmissionsUnavailable` with a `reason`:
 Failures never carry a credential, a response body or the transport's exception. Nothing is lost
 by failing: admissions stay on the provider, so the next run reads from the same id.
 
+## Code redemptions
+
+Every person who redeems one of this application's invite codes is recorded once per code, at the
+provider signed in, by accepting the invitation a code sent them, or through
+`ApplicationInviteCodes::redeem()`. A code with a payload (a season, say) is an entitlement: read
+its redemptions to give people what it carries, whoever they are and wherever they redeemed it.
+
+```php
+$page = $client->redemptions($after, 200);                    // every redemption, oldest first
+$mine = $client->redemptionsFor($user->oauth_subject);        // one person's, across pages
+foreach ($mine as $redemption) {
+    // $redemption->codeId, ->subject, ->redeemedAt (UTC), ->payload (the code's, or null)
+}
+```
+
+Pages are validated the same way (contract version 1, strictly increasing ids, a payload that is a
+JSON object or null, and only the subject asked for), and fail with the same reasons.
+
 Admissions are a provider fact, not an application permission. What an admitted person may do
 inside the application stays the application's decision.

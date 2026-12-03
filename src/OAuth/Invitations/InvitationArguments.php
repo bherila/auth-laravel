@@ -37,6 +37,30 @@ final class InvitationArguments
     }
 
     /**
+     * A code's text, and when creating one, its label, uses and payload, within the provider's bounds.
+     *
+     * @param  array<string, mixed>|null  $payload
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function code(#[SensitiveParameter] ?string $code, ?string $label = null, int $maxUses = 1, ?array $payload = null): void
+    {
+        if ($code !== null && ($code === '' || strlen($code) > 64)) {
+            throw new \InvalidArgumentException('A code must be 1 to 64 characters.');
+        }
+        if ($label !== null && ($label === '' || ! mb_check_encoding($label, 'UTF-8') || mb_strlen($label) > 120)) {
+            throw new \InvalidArgumentException('A label must be 1 to 120 characters.');
+        }
+        if ($maxUses < 1 || $maxUses > ApplicationInviteCodes::MAX_USES) {
+            throw new \InvalidArgumentException('A code must have 1 to '.ApplicationInviteCodes::MAX_USES.' uses.');
+        }
+        if ($payload !== null && ($payload === [] || array_is_list($payload)
+            || strlen((string) json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) > ApplicationInviteCodes::MAX_PAYLOAD_BYTES)) {
+            throw new \InvalidArgumentException('A payload must be a JSON object of at most '.ApplicationInviteCodes::MAX_PAYLOAD_BYTES.' bytes.');
+        }
+    }
+
+    /**
      * An address that can be sent at all: the provider decides whether it is valid.
      *
      * @throws ApplicationInvitationInvalid with no provider status

@@ -164,4 +164,56 @@ class ApplicationAdmissionsClientTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->client()->page(0, ApplicationAdmissionsClient::MAX_LIMIT + 1);
     }
+
+    /** @return array<string, mixed> */
+    private static function redemption(array $override = []): array
+    {
+        return array_replace(['id' => 4, 'subject' => '01JSYNTHETICSUBJECTAAAAAAA', 'code_id' => 7,
+            'redeemed_at' => '2026-12-03T10:00:00Z', 'payload' => ['season_id' => 3]], $override);
+    }
+
+    public function test_redemptions_are_read_by_page_and_for_one_person_across_pages(): void
+    {
+        $sent = [];
+        Http::fake(function (Request $request) use (&$sent) {
+            $sent[] = $request->url();
+            $after = (int) ($request->data()['after'] ?? 0);
+
+            return Http::response(['contract_version' => 1, 'application' => 'example-app',
+                'redemptions' => $after === 0 ? [self::redemption()] : [self::redemption(['id' => 9, 'code_id' => 8, 'payload' => null])],
+                'next_after' => $after === 0 ? 4 : null]);
+        });
+
+        $all = $this->client()->redemptionsFor('01JSYNTHETICSUBJECTAAAAAAA');
+
+        $this->assertSame([
+            'https://identity.example.test/api/reconciliation/code-redemptions?after=0&limit=500&subject=01JSYNTHETICSUBJECTAAAAAAA',
+            'https://identity.example.test/api/reconciliation/code-redemptions?after=4&limit=500&subject=01JSYNTHETICSUBJECTAAAAAAA',
+        ], $sent);
+        $this->assertSame([7, 8], array_map(fn ($redemption) => $redemption->codeId, $all));
+        $this->assertSame(['season_id' => 3], $all[0]->payload);
+        $this->assertNull($all[1]->payload);
+        $this->assertSame('2026-12-03T10:00:00+00:00', $all[0]->redeemedAt->format(DATE_ATOM));
+    }
+
+    /** @return array<string, array{0: array<mixed>}> */
+    public static function malformedRedemptions(): array
+    {
+        return [
+            'someone else for a subject' => [self::redemption(['subject' => 'someone-else'])],
+            'a list payload' => [self::redemption(['payload' => [1]])],
+            'no code id' => [self::redemption(['code_id' => null])],
+            'an id not after the cursor' => [self::redemption(['id' => 0])],
+            'no time' => [self::redemption(['redeemed_at' => 'yesterday'])],
+        ];
+    }
+
+    #[DataProvider('malformedRedemptions')]
+    public function test_malformed_redemptions_are_refused_whole(array $redemption): void
+    {
+        Http::fake(['*' => Http::response(['contract_version' => 1, 'application' => 'example-app', 'redemptions' => [$redemption], 'next_after' => null])]);
+
+        $this->expectException(ApplicationAdmissionsUnavailable::class);
+        $this->client()->redemptions(subject: '01JSYNTHETICSUBJECTAAAAAAA');
+    }
 }

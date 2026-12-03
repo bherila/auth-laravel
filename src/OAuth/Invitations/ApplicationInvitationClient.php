@@ -3,6 +3,7 @@
 namespace BWH\Auth\OAuth\Invitations;
 
 use DateTimeImmutable;
+use DateTimeInterface;
 use DateTimeZone;
 use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Encryption\Encrypter;
@@ -19,7 +20,8 @@ use Psr\Http\Message\StreamInterface;
 use SensitiveParameter;
 
 /**
- * Calls the identity provider's application-requested admission invitation endpoints.
+ * Calls the identity provider's application-requested admission invitation endpoints, and its
+ * endpoints for this application's own invite codes and invite allowances.
  *
  * Each call carries two credentials: a client credentials access token for this application's
  * own sign-in client (`bherila-auth.oauth_client`) with exactly the `invitations:admit` scope, and
@@ -35,7 +37,7 @@ use SensitiveParameter;
  *
  * The contract is docs/application-invitations.md.
  */
-final class ApplicationInvitationClient implements ApplicationInvitations
+final class ApplicationInvitationClient implements ApplicationInvitations, ApplicationInviteAllowances, ApplicationInviteCodes
 {
     /** The only scope the token is requested with, and the only one the provider accepts here. */
     public const SCOPE = 'invitations:admit';
@@ -49,8 +51,19 @@ final class ApplicationInvitationClient implements ApplicationInvitations
 
     public const PATH = '/api/application-invitations';
 
+    public const CODES_PATH = '/api/application-invite-codes';
+
+    public const ALLOWANCES_PATH = '/api/application-invite-allowances';
+
     /** A large invitation answer or error is well under 4 KiB; anything past this is not the contract. */
     private const RESPONSE_BYTES = 16_384;
+
+    /** A list: at most 500 codes with 2 KiB payloads, or 500 allowances. */
+    private const LIST_RESPONSE_BYTES = 2_097_152;
+
+    private const MAX_CODE_LENGTH = 64;
+
+    private const MAX_LABEL_LENGTH = 120;
 
     private const MAX_LINK_LENGTH = 2048;
 
@@ -133,6 +146,183 @@ final class ApplicationInvitationClient implements ApplicationInvitations
         return new InviteAuthority($inForce, $allowed, $refusal, $remaining, $expiresAt);
     }
 
+    public function createCode(string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code = null, ?string $label = null,
+        ?DateTimeInterface $expiresAt = null, ?array $payload = null): CreatedInviteCode
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::code($code, $label, $maxUses, $payload);
+        $body = json_encode(array_filter([
+            'code' => $code,
+            'label' => $label,
+            'max_uses' => $maxUses,
+            'expires_at' => $expiresAt === null ? null : DateTimeImmutable::createFromInterface($expiresAt)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
+            'payload' => $payload,
+        ], fn (mixed $value): bool => $value !== null), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $data = $this->call(self::CODES_PATH, $body, $actorSubject, 201);
+        $plaintext = $data['plaintext'] ?? null;
+        if (! is_string($plaintext) || $plaintext === '' || strlen($plaintext) > self::MAX_CODE_LENGTH || ($code !== null && $plaintext !== $code)) {
+            throw self::invalidResponse();
+        }
+
+        return new CreatedInviteCode(self::inviteCode($data['code'] ?? null), $plaintext);
+    }
+
+    public function codes(string $actorSubject): array
+    {
+        InvitationArguments::subject($actorSubject);
+        $codes = $this->call(self::CODES_PATH.'/list', '{}', $actorSubject, 200, self::LIST_RESPONSE_BYTES)['codes'] ?? null;
+        if (! is_array($codes) || ! array_is_list($codes)) {
+            throw self::invalidResponse();
+        }
+
+        return array_map(self::inviteCode(...), $codes);
+    }
+
+    public function revokeCode(string $actorSubject, int $codeId): InviteCode
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::id($codeId);
+        $code = self::inviteCode($this->call(self::CODES_PATH.'/'.$codeId.'/revoke', '{}', $actorSubject, 200)['code'] ?? null);
+        if ($code->id !== $codeId || $code->revokedAt === null) {
+            throw self::invalidResponse();
+        }
+
+        return $code;
+    }
+
+    public function redeem(string $actorSubject, #[SensitiveParameter] string $code): CodeRedemption
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::code($code);
+        $body = json_encode(['code' => $code], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $redemption = $this->call(self::CODES_PATH.'/redeem', $body, $actorSubject, 200)['redemption'] ?? null;
+        if (! is_array($redemption) || ! is_int($codeId = $redemption['code_id'] ?? null) || $codeId < 1
+            || ! is_bool($admitted = $redemption['admitted'] ?? null) || ! is_bool($redeemed = $redemption['redeemed'] ?? null)
+            || ($admitted && ! $redeemed) || ! array_key_exists('payload', $redemption)) {
+            throw self::invalidResponse();
+        }
+
+        return new CodeRedemption($codeId, $admitted, $redeemed, self::payload($redemption['payload']));
+    }
+
+    public function allowances(string $actorSubject): InviteAllowanceList
+    {
+        InvitationArguments::subject($actorSubject);
+        $data = $this->call(self::ALLOWANCES_PATH.'/list', '{}', $actorSubject, 200, self::LIST_RESPONSE_BYTES);
+        $default = $data['default_allowance'] ?? null;
+        if (! is_bool($inForce = $data['in_force'] ?? null) || ! array_key_exists('default_allowance', $data)
+            || ($default !== null && (! is_int($default) || $default < 0))
+            || ! is_array($allowances = $data['allowances'] ?? null) || ! array_is_list($allowances)) {
+            throw self::invalidResponse();
+        }
+
+        return new InviteAllowanceList($inForce, $default, array_map(self::allowance(...), $allowances));
+    }
+
+    public function setAllowance(string $actorSubject, string $subject, int $remaining, ?DateTimeInterface $expiresAt = null, bool $add = false): InviteAllowance
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::subject($subject);
+        if ($remaining < 0 || $remaining > self::MAX_ALLOWANCE) {
+            throw new \InvalidArgumentException('The allowance must be 0 to '.self::MAX_ALLOWANCE.'.');
+        }
+        $body = json_encode([
+            'subject' => $subject,
+            'remaining' => $remaining,
+            'expires_at' => $expiresAt === null ? null : DateTimeImmutable::createFromInterface($expiresAt)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
+            'add' => $add,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+
+        $allowance = self::allowance($this->call(self::ALLOWANCES_PATH.'/set', $body, $actorSubject, 200)['allowance'] ?? null);
+        if ($allowance->subject !== $subject) {
+            throw self::invalidResponse();
+        }
+
+        return $allowance;
+    }
+
+    public function removeAllowance(string $actorSubject, string $subject): bool
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::subject($subject);
+        $body = json_encode(['subject' => $subject], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $removed = $this->call(self::ALLOWANCES_PATH.'/remove', $body, $actorSubject, 200)['removed'] ?? null;
+        if (! is_bool($removed)) {
+            throw self::invalidResponse();
+        }
+
+        return $removed;
+    }
+
+    /** @throws ApplicationInvitationUnavailable */
+    private static function inviteCode(mixed $code): InviteCode
+    {
+        if (! is_array($code) || ! is_int($id = $code['id'] ?? null) || $id < 1
+            || ! is_string($hint = $code['hint'] ?? null) || $hint === '' || strlen($hint) > 8
+            || ! (($label = $code['label'] ?? null) === null || (is_string($label) && mb_strlen($label) <= self::MAX_LABEL_LENGTH))
+            || ! is_int($maxUses = $code['max_uses'] ?? null) || $maxUses < 1
+            || ! is_int($uses = $code['uses'] ?? null) || $uses < 0
+            || ! in_array($status = $code['status'] ?? null, InviteCode::STATUSES, true)
+            || ! array_key_exists('payload', $code)) {
+            throw self::invalidResponse();
+        }
+
+        return new InviteCode($id, $hint, $label, $maxUses, $uses, self::nullableTime($code, 'expires_at'), self::nullableTime($code, 'revoked_at'),
+            $status, self::payload($code['payload']), self::nullableTime($code, 'created_at'));
+    }
+
+    /** @throws ApplicationInvitationUnavailable */
+    private static function allowance(mixed $allowance): InviteAllowance
+    {
+        if (! is_array($allowance) || ! is_string($subject = $allowance['subject'] ?? null) || preg_match('/^[0-9A-Za-z]{1,64}$/D', $subject) !== 1
+            || ! is_int($remaining = $allowance['remaining'] ?? null) || $remaining < 0
+            || ! is_bool($expired = $allowance['expired'] ?? null)) {
+            throw self::invalidResponse();
+        }
+
+        return new InviteAllowance($subject, $remaining, self::nullableTime($allowance, 'expires_at'), $expired);
+    }
+
+    /**
+     * A payload is a JSON object or null; an empty object decodes as an empty list, which is one.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws ApplicationInvitationUnavailable
+     */
+    private static function payload(mixed $payload): ?array
+    {
+        if ($payload === null || $payload === []) {
+            return $payload;
+        }
+        if (! is_array($payload) || array_is_list($payload)) {
+            throw self::invalidResponse();
+        }
+
+        return $payload;
+    }
+
+    /**
+     * A member that must be present: a UTC time in the contract's form, or null.
+     *
+     * @param  array<mixed>  $data
+     *
+     * @throws ApplicationInvitationUnavailable
+     */
+    private static function nullableTime(array $data, string $key): ?DateTimeImmutable
+    {
+        if (! array_key_exists($key, $data)) {
+            throw self::invalidResponse();
+        }
+        if ($data[$key] === null) {
+            return null;
+        }
+
+        return self::expiresAt($data[$key]) ?? throw self::invalidResponse();
+    }
+
     /**
      * POST one body to one path and return the decoded success answer.
      *
@@ -140,19 +330,19 @@ final class ApplicationInvitationClient implements ApplicationInvitations
      *
      * @throws ApplicationInvitationException
      */
-    private function call(string $path, #[SensitiveParameter] string $body, string $actorSubject, int $expectedStatus): array
+    private function call(string $path, #[SensitiveParameter] string $body, string $actorSubject, int $expectedStatus, int $maxBytes = self::RESPONSE_BYTES): array
     {
         $settings = $this->settings();
         $url = $settings['issuer'].$path;
 
         [$token, $reused] = $this->token($settings);
-        [$status, $data, $retryAfter] = $this->post($settings, $url, $body, $token, $this->sign($settings, $actorSubject, $url, $body));
+        [$status, $data, $retryAfter] = $this->post($settings, $url, $body, $token, $this->sign($settings, $actorSubject, $url, $body), $maxBytes);
         // A reused token the provider no longer accepts (revoked, or its keys rotated) is refused
         // before the assertion is read or anything changes, so one retry with a new token is safe.
         if ($reused && $status === 401 && ApplicationInvitationError::fromProvider($status, $data['error'] ?? null) === ApplicationInvitationError::InvalidToken) {
             $this->forgetToken($settings);
             [$token] = $this->token($settings);
-            [$status, $data, $retryAfter] = $this->post($settings, $url, $body, $token, $this->sign($settings, $actorSubject, $url, $body));
+            [$status, $data, $retryAfter] = $this->post($settings, $url, $body, $token, $this->sign($settings, $actorSubject, $url, $body), $maxBytes);
         }
 
         if ($status >= 200 && $status < 300) {
@@ -241,12 +431,12 @@ final class ApplicationInvitationClient implements ApplicationInvitations
      *
      * @throws ApplicationInvitationUnavailable
      */
-    private function post(#[SensitiveParameter] array $settings, string $url, #[SensitiveParameter] string $body, #[SensitiveParameter] string $token, #[SensitiveParameter] string $assertion): array
+    private function post(#[SensitiveParameter] array $settings, string $url, #[SensitiveParameter] string $body, #[SensitiveParameter] string $token, #[SensitiveParameter] string $assertion, int $maxBytes = self::RESPONSE_BYTES): array
     {
         return $this->send($settings, fn (PendingRequest $request): Response => $request->withToken($token)->acceptJson()
             ->withHeaders([self::ASSERTION_HEADER => $assertion])
             ->withBody($body, 'application/json')
-            ->send('POST', $url));
+            ->send('POST', $url), $maxBytes);
     }
 
     /**
@@ -378,7 +568,7 @@ final class ApplicationInvitationClient implements ApplicationInvitations
      *
      * @throws ApplicationInvitationUnavailable
      */
-    private function send(#[SensitiveParameter] array $settings, #[SensitiveParameter] \Closure $request): array
+    private function send(#[SensitiveParameter] array $settings, #[SensitiveParameter] \Closure $request, int $maxBytes = self::RESPONSE_BYTES): array
     {
         $timeout = $settings['timeout_seconds'];
         $deadline = hrtime(true) + $timeout * 1_000_000_000;
@@ -394,7 +584,7 @@ final class ApplicationInvitationClient implements ApplicationInvitations
         $status = $response->status();
         $retryAfter = self::retryAfter($response->header('Retry-After'));
         try {
-            $bytes = self::readBounded($response->toPsrResponse()->getBody(), $deadline);
+            $bytes = self::readBounded($response->toPsrResponse()->getBody(), $deadline, $maxBytes);
         } catch (ApplicationInvitationException $unreadable) {
             // A refusal is decided by its status; an unreadable body (an oversized error page, say)
             // must not hide it. A success answer has to be read whole.
@@ -562,21 +752,21 @@ final class ApplicationInvitationClient implements ApplicationInvitations
      *
      * @throws ApplicationInvitationUnavailable
      */
-    private static function readBounded(StreamInterface $stream, int $deadline): string
+    private static function readBounded(StreamInterface $stream, int $deadline, int $maxBytes = self::RESPONSE_BYTES): string
     {
         try {
             $bytes = '';
-            while (! $stream->eof() && strlen($bytes) <= self::RESPONSE_BYTES) {
+            while (! $stream->eof() && strlen($bytes) <= $maxBytes) {
                 if (hrtime(true) >= $deadline) {
                     throw self::invalidResponse();
                 }
-                $chunk = $stream->read(min(4096, self::RESPONSE_BYTES + 1 - strlen($bytes)));
+                $chunk = $stream->read(min(65536, $maxBytes + 1 - strlen($bytes)));
                 if ($chunk === '' && ! $stream->eof()) {
                     throw self::invalidResponse();
                 }
                 $bytes .= $chunk;
             }
-            if (hrtime(true) >= $deadline || strlen($bytes) > self::RESPONSE_BYTES) {
+            if (hrtime(true) >= $deadline || strlen($bytes) > $maxBytes) {
                 throw self::invalidResponse();
             }
         } catch (\Throwable) {

@@ -69,7 +69,10 @@ class AuthServiceProvider extends ServiceProvider
             $app['db']->connection(config('bherila-auth.delegated_access.receipt_connection')),
         ));
 
+        // One client class for invitations, invite codes and allowances; the token is shared through the cache.
         $this->app->singletonIf(\BWH\Auth\OAuth\Invitations\ApplicationInvitations::class, \BWH\Auth\OAuth\Invitations\ApplicationInvitationClient::class);
+        $this->app->singletonIf(\BWH\Auth\OAuth\Invitations\ApplicationInviteCodes::class, \BWH\Auth\OAuth\Invitations\ApplicationInvitationClient::class);
+        $this->app->singletonIf(\BWH\Auth\OAuth\Invitations\ApplicationInviteAllowances::class, \BWH\Auth\OAuth\Invitations\ApplicationInvitationClient::class);
 
         $this->app->singleton(\BWH\Auth\OAuth\Server\CredentialLineages::class);
         // Caches the recorded cutover for a minute per process; see ProviderIdentityEnforcement.

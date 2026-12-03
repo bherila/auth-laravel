@@ -4,6 +4,10 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Invite codes and allowances for the application itself, through the invitation client's key and actor assertion: `ApplicationInviteCodes` (create, list, revoke, redeem) and `ApplicationInviteAllowances` (list, set or add, remove), with `FakeApplicationInviteCodes` for tests. Redeeming a code with a payload records the person once and returns the payload every time; `ApplicationAdmissionsClient::redemptions()` and `redemptionsFor()` read every redemption with its payload, wherever it happened. New refusals: `invalid_code` (`ApplicationInviteCodeInvalid`), `administration_not_enabled` and `access_list_inactive` (misconfigured), `code_not_found` and `subject_not_found` (not found). Needs an auth-manager with application administration enabled for the client. See [invite codes and allowances](docs/application-invitations.md#invite-codes-and-allowances).
+
 ## v0.32.5 - 2026-12-01
 
 Retry transient identity-status reads once within their existing total deadline, without replaying reconciliation writes or weakening verification before protected work. Browser 503 refusals and retry attempts now carry privacy-safe structured reasons, HTTP status and bounded attempt metadata. Inactive identities, changed generations and invalid responses remain refused; sessions survive provider outages. Public error responses and existing enforcement/freshness policy are unchanged. See [identity-status outages](docs/provider-status-outages.md) for the retry and diagnostic contract.

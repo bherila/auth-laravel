@@ -27,6 +27,8 @@ final readonly class ApplicationAdmissionsClient
 
     private const PATH = '/api/reconciliation/admissions';
 
+    private const REDEMPTIONS_PATH = '/api/reconciliation/code-redemptions';
+
     /** 500 admissions, each with up to 2 KB of invite-code payload, fit with room to spare. */
     private const PAGE_BYTES = 2_097_152;
 
@@ -74,6 +76,79 @@ final readonly class ApplicationAdmissionsClient
         }
 
         return $admission;
+    }
+
+    /**
+     * Who redeemed this application's invite codes, oldest first, each with the code's payload:
+     * at the provider signed in, by accepting the invitation a code sent them, or through
+     * {@see \BWH\Auth\OAuth\Invitations\ApplicationInviteCodes::redeem()}. Each person appears
+     * once per code. Pass `$subject` for one person's.
+     *
+     * @param  int  $after  the previous page's `nextAfter`, or 0 to start from the oldest
+     *
+     * @throws ApplicationAdmissionsUnavailable
+     */
+    public function redemptions(int $after = 0, int $limit = 200, ?string $subject = null): ApplicationCodeRedemptionPage
+    {
+        if ($limit < 1 || $limit > self::MAX_LIMIT) {
+            throw new \InvalidArgumentException('The redemption page limit must be from 1 through '.self::MAX_LIMIT.'.');
+        }
+        if ($after < 0) {
+            throw new \InvalidArgumentException('The redemption cursor cannot be negative.');
+        }
+        if ($subject !== null && ($subject === '' || strlen($subject) > self::MAX_SUBJECT_LENGTH)) {
+            throw new \InvalidArgumentException('The subject is not one the provider issues.');
+        }
+        $query = ['after' => $after, 'limit' => $limit, ...($subject === null ? [] : ['subject' => $subject])];
+        $data = $this->guard(fn (): array => $this->transport->send('GET', self::REDEMPTIONS_PATH, $query, null, self::PAGE_BYTES, self::PAGE_SECONDS));
+
+        if (($data['contract_version'] ?? null) !== 1
+            || ! is_string($data['application'] ?? null)
+            || ! is_array($items = $data['redemptions'] ?? null) || ! array_is_list($items)
+            || count($items) > $limit || ! array_key_exists('next_after', $data)) {
+            throw self::invalid();
+        }
+        $redemptions = [];
+        $last = $after;
+        foreach ($items as $item) {
+            if (! is_array($item)
+                || ! is_int($id = $item['id'] ?? null) || $id <= $last
+                || ! self::isSubject($person = $item['subject'] ?? null) || ($subject !== null && $person !== $subject)
+                || ! is_int($codeId = $item['code_id'] ?? null) || $codeId < 1
+                || ($redeemedAt = self::timestamp($item['redeemed_at'] ?? null)) === null
+                || ! array_key_exists('payload', $item)
+                || ($item['payload'] !== null && (! is_array($item['payload']) || ($item['payload'] !== [] && array_is_list($item['payload']))))) {
+                throw self::invalid();
+            }
+            $last = $id;
+            $redemptions[] = new ApplicationCodeRedemption($id, $person, $codeId, $redeemedAt, $item['payload']);
+        }
+        $next = $data['next_after'];
+        if ($next !== null && (! is_int($next) || $redemptions === [] || $next !== $last)) {
+            throw self::invalid();
+        }
+
+        return new ApplicationCodeRedemptionPage($redemptions, $next);
+    }
+
+    /**
+     * Every redemption by one person, across pages.
+     *
+     * @return list<ApplicationCodeRedemption>
+     *
+     * @throws ApplicationAdmissionsUnavailable
+     */
+    public function redemptionsFor(string $subject): array
+    {
+        $all = [];
+        $after = 0;
+        do {
+            $page = $this->redemptions($after, self::MAX_LIMIT, $subject);
+            array_push($all, ...$page->redemptions);
+            $after = $page->nextAfter ?? 0;
+        } while ($page->nextAfter !== null);
+
+        return $all;
     }
 
     /** @param array<string, int|string> $query */
