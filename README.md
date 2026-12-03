@@ -18,6 +18,8 @@ Includes:
   [recorded cutover](docs/provider-identity-cutover.md) that keeps enforcement on whatever the configuration says
 - Opt-in [identity tombstone consumption](docs/identity-tombstones.md): apply the identity provider's deletions
   through an application-bound handler and acknowledge each one after local deletion commits
+- [Application admissions](docs/application-admissions.md): read how each person first gained access
+  to this application, and who invited them, from the identity provider, by OAuth subject.
 - [Application-requested admission invitations](docs/application-invitations.md): a client that asks the
   identity provider to invite someone to this application only, with typed results and failures, and an
   in-memory fake for application tests

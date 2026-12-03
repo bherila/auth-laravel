@@ -63,6 +63,14 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 // The application's own check comes first: may this manager invite?
 $issued = app(ApplicationInvitations::class)->create($manager->oauth_subject, $email);
 
+// When the provider's access list sets invite rules, it decides too. Ask before showing the form:
+$authority = app(ApplicationInvitations::class)->authority($manager->oauth_subject);
+$authority->inForce;    // false: no provider rules, the application's own check is the only one
+$authority->allowed;    // whether a create would be accepted now
+$authority->refusal;    // InviteNotPermitted, InviteAllowanceSpent or InviteAllowanceExpired, or null
+$authority->remaining;  // invitations left, or null for no limit
+$authority->expiresAt;  // when they lapse, or null
+
 $issued->id;         // int: keep it for resend and revoke
 $issued->status;     // 'pending'
 $issued->expiresAt;  // DateTimeImmutable, UTC, seven days out
@@ -89,6 +97,58 @@ characters or one that is not UTF-8 is refused before sending (`ApplicationInvit
 a null `status`). An actor subject not in the provider's form, or an invitation id under 1, throws
 `InvalidArgumentException`.
 
+## Invite codes and allowances
+
+The same client, key and actor assertion reach this application's own invite codes and invite
+allowances at the provider. `ApplicationInvitationClient` implements both interfaces; resolve them
+from the container.
+
+```php
+use BWH\Auth\OAuth\Invitations\ApplicationInviteAllowances;
+use BWH\Auth\OAuth\Invitations\ApplicationInviteCodeInvalid;
+use BWH\Auth\OAuth\Invitations\ApplicationInviteCodes;
+
+$codes = app(ApplicationInviteCodes::class);
+
+// Managing needs AUTH_MANAGER_APPLICATION_ADMINISTRATION at the provider, and this application's
+// own decision that the actor may.
+$created = $codes->createCode($admin->oauth_subject, maxUses: 50, code: 'SPRING-2027', label: 'Spring',
+    expiresAt: $season->ends_at, payload: ['season_id' => $season->id]);
+$created->plaintext;       // the code's text: returned only now, the provider keeps a hash
+$created->code;            // InviteCode{id, hint, label, maxUses, uses, expiresAt, revokedAt, status, payload, createdAt}
+$codes->codes($admin->oauth_subject);          // list<InviteCode>, newest first, never their text
+$codes->revokeCode($admin->oauth_subject, $created->code->id);
+
+// Redeeming needs only what invitations need: the person signed in here redeems for themselves.
+try {
+    $redemption = $codes->redeem($user->oauth_subject, $request->input('code'));
+    $redemption->payload;  // the code's payload, every time
+    $redemption->redeemed; // false: they had redeemed it before, or it only admits and they were in
+} catch (ApplicationInviteCodeInvalid) {
+    // unknown, used up, revoked, expired or another application's: one answer for all
+}
+
+$allowances = app(ApplicationInviteAllowances::class);
+$allowances->allowances($admin->oauth_subject);  // InviteAllowanceList{inForce, defaultAllowance, allowances}
+$allowances->setAllowance($admin->oauth_subject, $member->oauth_subject, 5, add: true);  // InviteAllowance
+$allowances->removeAllowance($admin->oauth_subject, $member->oauth_subject);           // false when there was none
+```
+
+- A code with a payload is spent once per person and answers with its payload every time; a code
+  without one spends nothing for someone already admitted. To learn what people redeemed at the
+  provider itself (signed in, or by accepting the invitation a code sent them), read
+  [`ApplicationAdmissionsClient::redemptions()`](application-admissions.md#code-redemptions).
+- `add` adds to what is left now: nothing of a lapsed allowance, the application's default for
+  someone who never had one. The expiry given, or none, covers the whole balance. Invitations then
+  spend it ([Who may invite](#calling-it): `authority()`).
+- Refusals use the same exceptions: `ApplicationInviteCodeInvalid` (`invalid_code`),
+  `ApplicationInvitationMisconfigured` for `administration_not_enabled` and `access_list_inactive`,
+  `ApplicationInvitationNotFound` for `code_not_found` and `subject_not_found`.
+- Arguments are checked before sending (`InvalidArgumentException`): uses 1 to 100,000, a code of
+  at most 64 characters, a label of at most 120, a payload that is a JSON object of at most 2 KiB,
+  an allowance of 0 to 10,000, subjects in the provider's form.
+- A list answer may be up to 2 MiB (500 codes with their payloads); every other answer, 16 KiB.
+
 ## Failures
 
 Every failure is an `ApplicationInvitationException`. Catch the subclass for the kind, and read
@@ -101,6 +161,7 @@ a response body or the transport's exception.
 |---|---|---|
 | `ApplicationInvitationMisconfigured` | `not_configured`, `token_refused` (400/401 from the token endpoint), `invalid_token` (401), `insufficient_scope` (403), `application_not_enabled` (403), `invalid_actor_assertion` (401), `replayed_actor_assertion` (401), `invalid_configuration` (503) | Tell the manager invitations are unavailable and alert an operator; retrying does not help. |
 | `ApplicationInvitationActorNotEligible` | `actor_not_eligible` (403) | The manager cannot sign in to this application at the provider. |
+| `ApplicationInvitationNotPermitted` | `invite_not_permitted` (403), `invite_allowance_spent` (403), `invite_allowance_expired` (403) | The provider's invite rules refuse the manager; `authority()` says why beforehand. |
 | `ApplicationInvitationInvalid` | `invalid_request` (422, or null when refused here) | Show `$e->errors` (messages by field; they never repeat the address). |
 | `ApplicationInvitationNotFound` | `invitation_not_found` (404) | The id was not requested through this application's client. |
 | `ApplicationInvitationConflict` | `invitation_not_pending` (409), `invitation_accepted` (409), `concurrent_invitation` (409) | Refresh the invitation's state; `concurrent_invitation` may be tried again. |
@@ -177,12 +238,20 @@ $invitations->refuseNext('resend', ApplicationInvitationError::InvitationNotPend
 $invitations->respondNext('create', $issuedInvitation);
 
 $invitations->accept(1);            // the recipient accepted: revoke and resend now refuse
+
+// The provider's invite rules for one actor: authority() answers them, create() enforces and spends.
+$invitations->withAuthority($manager->oauth_subject, new InviteAuthority(inForce: true, allowed: true, remaining: 2));
 $invitations->assertResent(1);
 $invitations->assertRevoked(1);
 $invitations->assertNotCreated();
 $invitations->assertNothingRequested();
 $invitations->assertRequestCount(2, 'create');
 ```
+
+`BWH\Auth\Testing\FakeApplicationInviteCodes::swap()` stands in for codes and allowances the same
+way, for a person already admitted: `createCode()`, `redeem()` and the rest behave as the provider
+does, `redeemers($codeId)` and `assertRedeemed($codeId, $subject)` show who redeemed what, and
+`refuseNext($reason)` refuses the next call. It shares no state with `FakeApplicationInvitations`.
 
 Unscripted, the fake behaves as the provider does: ids count up from 1; a create supersedes the
 pending invitation to the same address (case-insensitive) and returns a new link
@@ -191,4 +260,5 @@ pending invitation to the same address (case-insensitive) and returns a new link
 revoke refuses an accepted one and is otherwise idempotent; invitations expire seven days after
 their create or resend (it follows the test clock). It refuses an address that fails
 `FILTER_VALIDATE_EMAIL` with `invalid_request` (422), and checks arguments exactly as the client
-does. It sends nothing over HTTP.
+does. Without `withAuthority()`, `authority()` answers that no provider rules are in force. It
+sends nothing over HTTP.

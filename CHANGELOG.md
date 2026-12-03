@@ -4,6 +4,32 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## v0.32.6 - 2026-12-03
+
+Application admissions, provider invite rules, and invite codes and allowances. Additive, with one
+change for custom implementations: `ApplicationInvitations` gains `authority()`, so a class of your
+own that implements it must add the method (the bundled client and `FakeApplicationInvitations` have it).
+
+- `ApplicationAdmissionsClient` reads, with the application's OAuth client credential, how each person
+  first gained access and who invited them (`page()`, `forSubject()`), including the `payload` of the
+  invite code that admitted them. Failures surface as `ApplicationAdmissionsUnavailable` reasons. See
+  [application admissions](docs/application-admissions.md).
+- `ApplicationInvitations::authority()` answers whether the actor may invite now under the provider's
+  access list, and how many invitations they have left. The refusals `invite_not_permitted`,
+  `invite_allowance_spent` and `invite_allowance_expired` surface as `ApplicationInvitationNotPermitted`.
+  `FakeApplicationInvitations::withAuthority()` sets and enforces rules in tests.
+- Invite codes and allowances for the application itself, through the invitation client's key and actor
+  assertion: `ApplicationInviteCodes` (create, list, revoke, redeem) and `ApplicationInviteAllowances`
+  (list, set or add, remove), with `FakeApplicationInviteCodes` for tests. Redeeming a code with a payload
+  records the person once and returns the payload every time; `ApplicationAdmissionsClient::redemptions()`
+  and `redemptionsFor()` read every redemption with its payload, wherever it happened. New refusals:
+  `invalid_code` (`ApplicationInviteCodeInvalid`), `administration_not_enabled` and
+  `access_list_inactive` (misconfigured), `code_not_found` and `subject_not_found` (not found). See
+  [invite codes and allowances](docs/application-invitations.md#invite-codes-and-allowances).
+
+Needs auth-manager v0.1.24 or later, with application administration enabled for the client for codes
+and allowances. No migrations.
+
 ## v0.32.5 - 2026-12-01
 
 Retry transient identity-status reads once within their existing total deadline, without replaying reconciliation writes or weakening verification before protected work. Browser 503 refusals and retry attempts now carry privacy-safe structured reasons, HTTP status and bounded attempt metadata. Inactive identities, changed generations and invalid responses remain refused; sessions survive provider outages. Public error responses and existing enforcement/freshness policy are unchanged. See [identity-status outages](docs/provider-status-outages.md) for the retry and diagnostic contract.

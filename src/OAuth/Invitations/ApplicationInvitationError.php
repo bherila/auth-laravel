@@ -17,7 +17,27 @@ enum ApplicationInvitationError: string
     case InvalidActorAssertion = 'invalid_actor_assertion';
     case ReplayedActorAssertion = 'replayed_actor_assertion';
     case ActorNotEligible = 'actor_not_eligible';
+
+    /** The application's access list does not let the actor invite (or the actor cannot sign in). */
+    case InviteNotPermitted = 'invite_not_permitted';
+
+    /** The actor has no invitations left for this application. */
+    case InviteAllowanceSpent = 'invite_allowance_spent';
+
+    /** The actor's invitations for this application have expired. */
+    case InviteAllowanceExpired = 'invite_allowance_expired';
     case InvalidRequest = 'invalid_request';
+
+    /** The code is unknown, used up, revoked, expired or another application's; or a chosen code is malformed or taken. */
+    case InvalidCode = 'invalid_code';
+
+    /** The provider does not let this application manage its own invite codes and allowances. */
+    case AdministrationNotEnabled = 'administration_not_enabled';
+
+    /** The application's access list at the provider is not active, so it has no codes. */
+    case AccessListInactive = 'access_list_inactive';
+    case CodeNotFound = 'code_not_found';
+    case SubjectNotFound = 'subject_not_found';
     case InvitationNotFound = 'invitation_not_found';
     case InvitationNotPending = 'invitation_not_pending';
     case InvitationAccepted = 'invitation_accepted';
@@ -44,10 +64,11 @@ enum ApplicationInvitationError: string
     {
         return match ($this) {
             self::InvalidToken, self::InvalidActorAssertion, self::ReplayedActorAssertion => 401,
-            self::InsufficientScope, self::ApplicationNotEnabled, self::ActorNotEligible => 403,
-            self::InvitationNotFound => 404,
-            self::InvitationNotPending, self::InvitationAccepted, self::ConcurrentInvitation => 409,
-            self::InvalidRequest => 422,
+            self::InsufficientScope, self::ApplicationNotEnabled, self::ActorNotEligible,
+            self::InviteNotPermitted, self::InviteAllowanceSpent, self::InviteAllowanceExpired, self::AdministrationNotEnabled => 403,
+            self::InvitationNotFound, self::CodeNotFound, self::SubjectNotFound => 404,
+            self::InvitationNotPending, self::InvitationAccepted, self::ConcurrentInvitation, self::AccessListInactive => 409,
+            self::InvalidRequest, self::InvalidCode => 422,
             self::RateLimited => 429,
             self::MailUnavailable, self::InvalidConfiguration, self::ReplayStorageUnavailable => 503,
             self::NotConfigured, self::TokenRefused, self::Unavailable, self::InvalidResponse => null,

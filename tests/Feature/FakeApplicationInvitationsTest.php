@@ -7,9 +7,11 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationError;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationInvalid;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationNotFound;
+use BWH\Auth\OAuth\Invitations\ApplicationInvitationNotPermitted;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationRateLimited;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationUnavailable;
+use BWH\Auth\OAuth\Invitations\InviteAuthority;
 use BWH\Auth\OAuth\Invitations\IssuedInvitation;
 use BWH\Auth\OAuth\Invitations\RevokedInvitation;
 use BWH\Auth\Testing\FakeApplicationInvitations;
@@ -52,6 +54,35 @@ class FakeApplicationInvitationsTest extends TestCase
             $this->fake->calls());
         $this->fake->assertCreated('Person@Example.test', actor: '42');
         $this->fake->assertRequestCount(1);
+    }
+
+    public function test_without_invite_rules_the_fake_answers_not_in_force(): void
+    {
+        $authority = $this->invitations()->authority('42');
+
+        $this->assertFalse($authority->inForce);
+        $this->assertTrue($authority->allowed);
+    }
+
+    public function test_invite_rules_refuse_and_spend_as_the_provider_does(): void
+    {
+        $this->fake->withAuthority('42', new InviteAuthority(true, true, remaining: 1));
+        $this->fake->withAuthority('43', new InviteAuthority(true, false, ApplicationInvitationError::InviteNotPermitted));
+
+        $this->invitations()->create('42', 'one@example.test');
+        $this->assertSame(0, $this->invitations()->authority('42')->remaining);
+        $this->assertSame(ApplicationInvitationError::InviteAllowanceSpent, $this->invitations()->authority('42')->refusal);
+
+        foreach (['42' => ApplicationInvitationError::InviteAllowanceSpent, '43' => ApplicationInvitationError::InviteNotPermitted] as $actor => $error) {
+            try {
+                $this->invitations()->create((string) $actor, 'two@example.test');
+                $this->fail('The fake did not refuse.');
+            } catch (ApplicationInvitationNotPermitted $refused) {
+                $this->assertSame($error, $refused->error);
+                $this->assertSame(403, $refused->status);
+            }
+        }
+        $this->fake->assertNotCreated('two@example.test');
     }
 
     public function test_a_new_invitation_supersedes_the_pending_one_to_the_same_address(): void
