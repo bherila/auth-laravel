@@ -4,6 +4,11 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- The 2FA "attempt reported" page leaves out **Reset Password** and its advice when
+  `password_resets.request_url` is empty, instead of linking to the current address.
+
 ## v0.32.6 - 2026-12-03
 
 Application admissions, provider invite rules, and invite codes and allowances. Additive, with one

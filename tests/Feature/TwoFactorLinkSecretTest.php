@@ -270,6 +270,35 @@ class TwoFactorLinkSecretTest extends TestCase
         $this->assertGuest();
     }
 
+    /** @return array<string, array{0: ?string, 1: ?string}> */
+    public static function resetUrls(): array
+    {
+        return [
+            'default' => ['/forgot-password', '/forgot-password'],
+            'provider recovery' => ['https://id.example.test/forgot-password', 'https://id.example.test/forgot-password'],
+            'empty' => ['', null],
+            'blank' => ['  ', null],
+            'null' => [null, null],
+        ];
+    }
+
+    #[DataProvider('resetUrls')]
+    public function test_the_reported_page_offers_a_reset_only_where_one_is_configured(?string $configured, ?string $shown): void
+    {
+        config(['bherila-auth.password_resets.request_url' => $configured]);
+        $this->user();
+        $this->passwordStep();
+        $mail = $this->lastMail();
+
+        $page = $this->post($this->relative($mail->reportUrl))->assertOk()->assertSee('Back to login');
+
+        if ($shown === null) {
+            $page->assertDontSee('Reset Password')->assertDontSee('reset your password');
+        } else {
+            $page->assertSee('Reset Password')->assertSee('href="'.e($shown).'"', false);
+        }
+    }
+
     public function test_a_report_after_the_sign_in_completed_flags_nothing(): void
     {
         $this->user();

@@ -178,9 +178,12 @@ class TwoFactorController extends Controller
             ]);
         }
 
+        $passwordResetUrl = config('bherila-auth.password_resets.request_url', '/forgot-password');
+
         return view('bherila-auth::two-factor-reported', [
             'loginUrl' => config('bherila-auth.two_factor.login_url', '/login'),
-            'passwordResetUrl' => config('bherila-auth.password_resets.request_url', '/forgot-password'),
+            // Empty means the application has no reset page to offer: the page leaves the button out.
+            'passwordResetUrl' => is_string($passwordResetUrl) && trim($passwordResetUrl) !== '' ? $passwordResetUrl : null,
         ]);
     }
 
