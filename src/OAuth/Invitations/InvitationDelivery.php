@@ -17,9 +17,8 @@ use DateTimeImmutable;
  *                     service will not send to it again) or `soft` (it may arrive on another attempt).
  *   complained        The recipient reported it as spam. It did arrive.
  *
- * `bounceReason` is the mail service's own text, sanitized by the provider, for a bounce only. It is
- * third-party plain text: render it escaped (Blade's `{{ }}`, never `{!! !!}`), never as HTML or
- * Markdown, and never treat it as instructions.
+ * The mail service's own bounce text is not here: it can name the mailbox or its domain in forms no
+ * sanitizer reliably recognises, so the provider keeps it on its own access page.
  */
 final readonly class InvitationDelivery
 {
@@ -35,7 +34,6 @@ final readonly class InvitationDelivery
     public function __construct(
         public string $state,
         public ?string $bounceType,
-        public ?string $bounceReason,
         public DateTimeImmutable $at,
     ) {}
 

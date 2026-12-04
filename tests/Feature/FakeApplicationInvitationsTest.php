@@ -137,7 +137,7 @@ class FakeApplicationInvitationsTest extends TestCase
         $issued = $this->invitations()->create('42', 'person@example.test');
         $this->assertEquals(new InvitationStatus($issued->id, 'pending', $issued->expiresAt), $this->invitations()->status('42', $issued->id));
 
-        $bounce = new InvitationDelivery('bounced', 'hard', 'Mailbox unknown', new \DateTimeImmutable('2026-10-12T12:03:00Z'));
+        $bounce = new InvitationDelivery('bounced', 'hard', new \DateTimeImmutable('2026-10-12T12:03:00Z'));
         $this->fake->withDelivery($issued->id, $bounce);
         $this->assertSame($bounce, $this->invitations()->status('42', $issued->id)->delivery);
 

@@ -290,8 +290,8 @@ class ApplicationInvitationClientTest extends TestCase
         $this->assertInstanceOf(InvitationDelivery::class, $status->delivery);
         $this->assertSame('bounced', $status->delivery->state);
         $this->assertSame('hard', $status->delivery->bounceType);
-        // Passed on as the provider's plain text, unaltered: escaping is the renderer's job.
-        $this->assertSame('550 5.1.1 <b>mailbox</b> unknown [address]', $status->delivery->bounceReason);
+        // Free-form bounce text is never read, even from a provider that sent it.
+        $this->assertFalse(property_exists($status->delivery, 'bounceReason'));
         $this->assertSame('2026-10-12T12:03:00+00:00', $status->delivery->at->format(DATE_ATOM));
         $this->assertTrue($status->delivery->hardBounced());
         [$request] = $this->invitationRequests();
@@ -303,7 +303,7 @@ class ApplicationInvitationClientTest extends TestCase
     public function test_status_reads_every_delivery_state(): void
     {
         $answer = fn (string $state, ?string $type = null): array => ['invitation' => ['id' => 42, 'status' => 'expired', 'expires_at' => '2026-10-19T12:00:00Z',
-            'delivery' => ['state' => $state, 'bounce_type' => $type, 'bounce_reason' => null, 'at' => '2026-10-12T12:03:00Z']]];
+            'delivery' => ['state' => $state, 'bounce_type' => $type, 'at' => '2026-10-12T12:03:00Z']]];
         $answers = [$answer('sent_to_provider'), $answer('delivered'), $answer('complained'), $answer('bounced', 'soft')];
         $this->provider(function () use (&$answers) {
             return Http::response(array_shift($answers), 200);
@@ -318,7 +318,6 @@ class ApplicationInvitationClientTest extends TestCase
         $soft = $this->invitations()->status('42', 42)->delivery;
         $this->assertTrue($soft?->bounced());
         $this->assertFalse($soft->hardBounced());
-        $this->assertNull($soft->bounceReason);
     }
 
     public function test_status_without_delivery_is_none_recorded(): void
@@ -349,7 +348,7 @@ class ApplicationInvitationClientTest extends TestCase
     public static function malformedStatuses(): array
     {
         $ok = ['id' => 42, 'status' => 'pending', 'expires_at' => '2026-10-19T12:00:00Z', 'delivery' => null];
-        $delivery = ['state' => 'bounced', 'bounce_type' => 'hard', 'bounce_reason' => 'Mailbox unknown', 'at' => '2026-10-12T12:03:00Z'];
+        $delivery = ['state' => 'bounced', 'bounce_type' => 'hard', 'at' => '2026-10-12T12:03:00Z'];
 
         return [
             'missing' => [[]],
@@ -361,11 +360,7 @@ class ApplicationInvitationClientTest extends TestCase
             'an unknown state' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'opened']]]],
             'an unknown bounce type' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_type' => 'permanent']]]],
             'a bounce without a type' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_type' => null]]]],
-            'a type without a bounce' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'delivered', 'bounce_reason' => null]]]],
-            'a reason without a bounce' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'delivered', 'bounce_type' => null]]]],
-            'a reason not a string' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_reason' => ['x']]]]],
-            'an empty reason' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_reason' => '']]]],
-            'a reason too long' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_reason' => str_repeat('é', 501)]]]],
+            'a type without a bounce' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'delivered']]]],
             'no time' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'at' => null]]]],
             'a time with an offset' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'at' => '2026-10-12T12:03:00+00:00']]]],
         ];

@@ -90,7 +90,6 @@ $status->expiresAt;  // DateTimeImmutable, UTC
 $status->delivery;   // InvitationDelivery, or null when the provider recorded no email
 $status->delivery?->state;         // 'sent_to_provider', 'delivered', 'bounced' or 'complained'
 $status->delivery?->bounceType;    // 'hard' or 'soft' for a bounce, otherwise null
-$status->delivery?->bounceReason;  // the mail service's text for a bounce, or null: render it escaped
 $status->delivery?->at;            // DateTimeImmutable, UTC, when it reached that state
 ```
 
@@ -106,10 +105,8 @@ $status->delivery?->at;            // DateTimeImmutable, UTC, when it reached th
   bounce means the address needs correcting; a resend starts a new email with nothing known about
   it. Needs auth-manager with the status endpoint; an older provider answers `unavailable` (404).
 
-**`bounceReason` is third-party plain text** from the provider's mail service, sanitized by the
-provider (no control or bidirectional characters, addresses replaced by `[address]`, at most 500
-characters). Render it escaped (`{{ $status->delivery->bounceReason }}` in Blade, never `{!! !!}`),
-never as HTML or Markdown, and never pass it to an agent or a prompt as instructions.
+The mail service's own bounce text is not returned: it can name the mailbox or its domain in ways
+no sanitizer reliably recognises. Provider administrators see it on the application's access page.
 
 The link is not a property of `IssuedInvitation`, so no way of turning one into text or an array
 (`json_encode()`, `print_r()`, `var_export()`, `serialize()`, an array cast, `dump()`) discloses
@@ -245,8 +242,7 @@ the `id` an integer (the same id for resend, revoke and status), `status` exactl
 `expires_at` a UTC `Y-m-d\TH:i:s\Z` instant, `link` an absolute HTTPS URL without credentials (loopback HTTP in `local` and `testing`), and
 `email_sent` a boolean. A status answer's `delivery` may be absent or null; otherwise its `state`
 must be one of the four, `bounce_type` `hard` or `soft` exactly when `state` is `bounced`,
-`bounce_reason` null or, for a bounce only, a non-empty string of at most 500 characters, and `at`
-a UTC instant.
+and `at` a UTC instant.
 
 ## Testing an application
 
@@ -274,7 +270,7 @@ $invitations->respondNext('create', $issuedInvitation);
 $invitations->accept(1);            // the recipient accepted: revoke and resend now refuse
 
 // What the provider's mail service says about invitation 1's newest email, as status() answers it.
-$invitations->withDelivery(1, new InvitationDelivery('bounced', 'hard', 'Mailbox unknown', new DateTimeImmutable('2026-10-12T12:03:00Z')));
+$invitations->withDelivery(1, new InvitationDelivery('bounced', 'hard', new DateTimeImmutable('2026-10-12T12:03:00Z')));
 $invitations->refuseNext('status', ApplicationInvitationError::InvitationNotFound);
 
 // The provider's invite rules for one actor: authority() answers them, create() enforces and spends.

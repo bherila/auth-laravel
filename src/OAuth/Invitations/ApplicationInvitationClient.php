@@ -67,9 +67,6 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
 
     private const MAX_LINK_LENGTH = 2048;
 
-    /** The provider keeps at most 500 code points of a mail service's bounce text. */
-    private const MAX_BOUNCE_REASON_LENGTH = 500;
-
     private const MAX_TOKEN_LENGTH = 8192;
 
     /** A token is not reused within this many seconds of its expiry. */
@@ -276,8 +273,8 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
     }
 
     /**
-     * The newest email's delivery state, or null. A bounce reason is kept only for a bounce, as
-     * valid UTF-8 of bounded length; it stays third-party plain text.
+     * The newest email's delivery state, or null. Any free-form bounce text is not read: the
+     * provider does not send it to applications.
      *
      * @throws ApplicationInvitationUnavailable
      */
@@ -288,15 +285,12 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         }
         if (! is_array($delivery) || ! in_array($state = $delivery['state'] ?? null, InvitationDelivery::STATES, true)
             || ! in_array($bounceType = $delivery['bounce_type'] ?? null, [null, ...InvitationDelivery::BOUNCE_TYPES], true)
-            || ! (($reason = $delivery['bounce_reason'] ?? null) === null
-                || (is_string($reason) && $reason !== '' && mb_check_encoding($reason, 'UTF-8') && mb_strlen($reason, 'UTF-8') <= self::MAX_BOUNCE_REASON_LENGTH))
             || ($state === 'bounced') !== ($bounceType !== null)
-            || ($reason !== null && $state !== 'bounced')
             || ($at = self::expiresAt($delivery['at'] ?? null)) === null) {
             throw self::invalidResponse();
         }
 
-        return new InvitationDelivery($state, $bounceType, $reason, $at);
+        return new InvitationDelivery($state, $bounceType, $at);
     }
 
     /** @throws ApplicationInvitationUnavailable */

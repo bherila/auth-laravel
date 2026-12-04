@@ -14,9 +14,9 @@ method (the bundled client and `FakeApplicationInvitations` have it).
   invitations (`InvitationStatus`: `id`, `status` of `pending`, `expired`, `revoked` or `accepted`,
   `expiresAt`) and what the provider's mail service last said about its newest email
   (`delivery`, an `InvitationDelivery` with `state` `sent_to_provider`, `delivered`, `bounced` or
-  `complained`, `bounceType` `hard` or `soft`, `bounceReason` and `at`; null when no email was
-  recorded or the provider does not report it). `bounceReason` is third-party plain text: render it
-  escaped. Another application's invitation is `ApplicationInvitationNotFound`.
+  `complained`, `bounceType` `hard` or `soft`, and `at`; null when no email was
+  recorded or the provider does not report it). The mail service's bounce text is not returned. Another
+  application's invitation is `ApplicationInvitationNotFound`.
 - `FakeApplicationInvitations` answers `status()`, `withDelivery()` sets an invitation's delivery,
   and `respondNext()` and `refuseNext()` accept `status`.
 
