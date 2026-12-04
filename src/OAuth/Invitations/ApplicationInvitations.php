@@ -47,6 +47,16 @@ interface ApplicationInvitations
     public function revoke(string $actorSubject, int $invitationId): RevokedInvitation;
 
     /**
+     * One invitation as the provider holds it now, with what its mail service last said about the
+     * newest email for it. Changes nothing. Any id this application's client did not request,
+     * another application's included, is {@see ApplicationInvitationNotFound}.
+     *
+     * @throws ApplicationInvitationException
+     * @throws \InvalidArgumentException when the actor subject or id is out of range
+     */
+    public function status(string $actorSubject, int $invitationId): InvitationStatus;
+
+    /**
      * Whether the provider lets the actor invite now, and how many invitations they have left.
      * Changes nothing.
      *

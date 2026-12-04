@@ -6,6 +6,8 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationError;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 use BWH\Auth\OAuth\Invitations\InvitationArguments;
+use BWH\Auth\OAuth\Invitations\InvitationDelivery;
+use BWH\Auth\OAuth\Invitations\InvitationStatus;
 use BWH\Auth\OAuth\Invitations\InviteAuthority;
 use BWH\Auth\OAuth\Invitations\IssuedInvitation;
 use BWH\Auth\OAuth\Invitations\RevokedInvitation;
@@ -27,7 +29,9 @@ use SensitiveParameter;
  * same address (case-insensitive) and returns a new id and link; resend and revoke answer
  * `invitation_not_found` for an id this fake did not create, resend refuses a revoked or accepted
  * invitation, revoke refuses an accepted one and is idempotent otherwise; invitations expire seven
- * days after their create or resend. Arguments are checked exactly as the provider client checks
+ * days after their create or resend. {@see status()} answers an invitation as it stands, with the
+ * delivery {@see withDelivery()} gave it: none until then, and none again after a resend, as a new
+ * email starts with nothing known. Arguments are checked exactly as the provider client checks
  * them. Script an outcome for the next call of an operation with {@see respondNext()} or
  * {@see refuseNext()}. Every call that reaches the "provider" is recorded, refused or not.
  *
@@ -39,18 +43,18 @@ final class FakeApplicationInvitations implements ApplicationInvitations
 {
     public const LINK_BASE = 'https://identity.example.test/invitations/';
 
-    private const OPERATIONS = ['create', 'resend', 'revoke'];
+    private const OPERATIONS = ['create', 'resend', 'revoke', 'status'];
 
     /**
-     * @var list<array{operation: 'create'|'resend'|'revoke', actor: string, email: string|null, invitation_id: int|null, result: IssuedInvitation|RevokedInvitation|null, error: ApplicationInvitationError|null}>
+     * @var list<array{operation: 'create'|'resend'|'revoke'|'status', actor: string, email: string|null, invitation_id: int|null, result: IssuedInvitation|RevokedInvitation|InvitationStatus|null, error: ApplicationInvitationError|null}>
      */
     private array $calls = [];
 
-    /** @var array<int, array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string}> */
+    /** @var array<int, array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string, delivery?: InvitationDelivery|null}> */
     private array $invitations = [];
 
-    /** @var array<'create'|'resend'|'revoke', list<IssuedInvitation|RevokedInvitation|ApplicationInvitationException>> */
-    private array $scripted = ['create' => [], 'resend' => [], 'revoke' => []];
+    /** @var array<'create'|'resend'|'revoke'|'status', list<IssuedInvitation|RevokedInvitation|InvitationStatus|ApplicationInvitationException>> */
+    private array $scripted = ['create' => [], 'resend' => [], 'revoke' => [], 'status' => []];
 
     private int $tokens = 0;
 
@@ -118,6 +122,7 @@ final class FakeApplicationInvitations implements ApplicationInvitations
             }
             $this->invitations[$invitationId]['expires_at'] = self::expiry();
             $this->invitations[$invitationId]['link'] = $this->link($invitationId);
+            $this->invitations[$invitationId]['delivery'] = null;
 
             return $this->issued($invitationId);
         });
@@ -138,15 +143,44 @@ final class FakeApplicationInvitations implements ApplicationInvitations
         });
     }
 
+    public function status(string $actorSubject, int $invitationId): InvitationStatus
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::id($invitationId);
+
+        return $this->run('status', $actorSubject, null, $invitationId, function () use ($invitationId): InvitationStatus {
+            $invitation = $this->find($invitationId);
+
+            return new InvitationStatus($invitationId, self::currentStatus($invitation), $invitation['expires_at'], $invitation['delivery'] ?? null);
+        });
+    }
+
+    /**
+     * What the provider's mail service says about the invitation's newest email, as {@see status()}
+     * answers it; null for none recorded.
+     */
+    public function withDelivery(int $invitationId, ?InvitationDelivery $delivery): self
+    {
+        $this->find($invitationId);
+        $this->invitations[$invitationId]['delivery'] = $delivery;
+
+        return $this;
+    }
+
     /**
      * Answer the next call of an operation with this result instead of the in-memory provider.
      *
-     * @param  'create'|'resend'|'revoke'  $operation
+     * @param  'create'|'resend'|'revoke'|'status'  $operation
      */
-    public function respondNext(string $operation, IssuedInvitation|RevokedInvitation $result): self
+    public function respondNext(string $operation, IssuedInvitation|RevokedInvitation|InvitationStatus $result): self
     {
-        if (($operation === 'revoke') !== ($result instanceof RevokedInvitation)) {
-            throw new \InvalidArgumentException('Create and resend answer an IssuedInvitation; revoke answers a RevokedInvitation.');
+        $expected = match ($operation) {
+            'revoke' => RevokedInvitation::class,
+            'status' => InvitationStatus::class,
+            default => IssuedInvitation::class,
+        };
+        if (! $result instanceof $expected) {
+            throw new \InvalidArgumentException('Create and resend answer an IssuedInvitation; revoke answers a RevokedInvitation; status answers an InvitationStatus.');
         }
 
         return $this->script($operation, $result);
@@ -156,7 +190,7 @@ final class FakeApplicationInvitations implements ApplicationInvitations
      * Refuse the next call of an operation, with the exception the provider client throws for the
      * reason (the same class, code and status), or with this exception.
      *
-     * @param  'create'|'resend'|'revoke'  $operation
+     * @param  'create'|'resend'|'revoke'|'status'  $operation
      * @param  'application'|'actor'|'recipient'|null  $limit  for {@see ApplicationInvitationError::RateLimited}
      * @param  array<string, list<string>>  $errors  for {@see ApplicationInvitationError::InvalidRequest}
      */
@@ -185,7 +219,7 @@ final class FakeApplicationInvitations implements ApplicationInvitations
      * Every call that reached the fake provider, in order, with what it answered or the reason it
      * was refused.
      *
-     * @return list<array{operation: 'create'|'resend'|'revoke', actor: string, email: string|null, invitation_id: int|null, result: IssuedInvitation|RevokedInvitation|null, error: ApplicationInvitationError|null}>
+     * @return list<array{operation: 'create'|'resend'|'revoke'|'status', actor: string, email: string|null, invitation_id: int|null, result: IssuedInvitation|RevokedInvitation|InvitationStatus|null, error: ApplicationInvitationError|null}>
      */
     public function calls(?string $operation = null): array
     {
@@ -205,7 +239,7 @@ final class FakeApplicationInvitations implements ApplicationInvitations
         }
         $invitation = $this->invitations[$invitationId];
 
-        return ['id' => $invitationId, 'email' => $invitation['email'], 'status' => self::status($invitation),
+        return ['id' => $invitationId, 'email' => $invitation['email'], 'status' => self::currentStatus($invitation),
             'expires_at' => $invitation['expires_at'], 'link' => $invitation['link']];
     }
 
@@ -252,12 +286,12 @@ final class FakeApplicationInvitations implements ApplicationInvitations
     }
 
     /**
-     * @template T of IssuedInvitation|RevokedInvitation
+     * @template T of IssuedInvitation|RevokedInvitation|InvitationStatus
      *
      * @param  \Closure(): T  $provider
      * @return T
      */
-    private function run(string $operation, string $actor, #[SensitiveParameter] ?string $email, ?int $id, #[SensitiveParameter] \Closure $provider): IssuedInvitation|RevokedInvitation
+    private function run(string $operation, string $actor, #[SensitiveParameter] ?string $email, ?int $id, #[SensitiveParameter] \Closure $provider): IssuedInvitation|RevokedInvitation|InvitationStatus
     {
         $call = ['operation' => $operation, 'actor' => $actor, 'email' => $email, 'invitation_id' => $id, 'result' => null, 'error' => null];
         try {
@@ -294,17 +328,17 @@ final class FakeApplicationInvitations implements ApplicationInvitations
         }
     }
 
-    private function script(string $operation, IssuedInvitation|RevokedInvitation|ApplicationInvitationException $outcome): self
+    private function script(string $operation, IssuedInvitation|RevokedInvitation|InvitationStatus|ApplicationInvitationException $outcome): self
     {
         if (! in_array($operation, self::OPERATIONS, true)) {
-            throw new \InvalidArgumentException('The operation must be create, resend or revoke.');
+            throw new \InvalidArgumentException('The operation must be create, resend, revoke or status.');
         }
         $this->scripted[$operation][] = $outcome;
 
         return $this;
     }
 
-    /** @return array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string} */
+    /** @return array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string, delivery?: InvitationDelivery|null} */
     private function find(int $id): array
     {
         return $this->invitations[$id] ?? throw ApplicationInvitationException::for(ApplicationInvitationError::InvitationNotFound);
@@ -323,7 +357,7 @@ final class FakeApplicationInvitations implements ApplicationInvitations
     }
 
     /** @param  array{status: string, expires_at: DateTimeImmutable}  $invitation */
-    private static function status(#[SensitiveParameter] array $invitation): string
+    private static function currentStatus(#[SensitiveParameter] array $invitation): string
     {
         return $invitation['status'] === 'pending' && $invitation['expires_at'] <= self::now() ? 'expired' : $invitation['status'];
     }

@@ -45,6 +45,8 @@ class ApplicationInvitationClientContractTest extends TestCase
                 '/api/application-invitations/42/resend', '{}', self::issuedBody()],
             'revoke' => [fn ($invitations) => $invitations->revoke('42', 42),
                 '/api/application-invitations/42/revoke', '{}', ['invitation' => ['id' => 42, 'status' => 'revoked']]],
+            'status' => [fn ($invitations) => $invitations->status('42', 42),
+                '/api/application-invitations/42/status', '{}', ['invitation' => ['id' => 42, 'status' => 'pending', 'expires_at' => '2026-10-19T12:00:00Z', 'delivery' => null]]],
         ];
     }
 

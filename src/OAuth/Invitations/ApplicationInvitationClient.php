@@ -114,6 +114,22 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         return new RevokedInvitation($invitationId, 'revoked');
     }
 
+    public function status(string $actorSubject, int $invitationId): InvitationStatus
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::id($invitationId);
+
+        $invitation = $this->call(self::PATH.'/'.$invitationId.'/status', '{}', $actorSubject, 200)['invitation'] ?? null;
+        if (! is_array($invitation) || ($invitation['id'] ?? null) !== $invitationId
+            || ! in_array($status = $invitation['status'] ?? null, InvitationStatus::STATUSES, true)
+            || ($expiresAt = self::expiresAt($invitation['expires_at'] ?? null)) === null) {
+            throw self::invalidResponse();
+        }
+
+        // Absent from a provider that does not report delivery: the same as nothing recorded.
+        return new InvitationStatus($invitationId, $status, $expiresAt, self::delivery($invitation['delivery'] ?? null));
+    }
+
     public function authority(string $actorSubject): InviteAuthority
     {
         InvitationArguments::subject($actorSubject);
@@ -254,6 +270,30 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         }
 
         return $removed;
+    }
+
+    /**
+     * The newest email's delivery state, or null. Any free-form bounce text is not read: the
+     * provider does not send it to applications.
+     *
+     * @throws ApplicationInvitationUnavailable
+     */
+    private static function delivery(#[SensitiveParameter] mixed $delivery): ?InvitationDelivery
+    {
+        if ($delivery === null) {
+            return null;
+        }
+        // `bounce_type` is null for every state but `bounced`, and present for all of them: a
+        // delivery without it is a malformed answer, not a delivery that did not bounce.
+        if (! is_array($delivery) || ! array_key_exists('bounce_type', $delivery)
+            || ! in_array($state = $delivery['state'] ?? null, InvitationDelivery::STATES, true)
+            || ! in_array($bounceType = $delivery['bounce_type'], [null, ...InvitationDelivery::BOUNCE_TYPES], true)
+            || ($state === 'bounced') !== ($bounceType !== null)
+            || ($at = self::expiresAt($delivery['at'] ?? null)) === null) {
+            throw self::invalidResponse();
+        }
+
+        return new InvitationDelivery($state, $bounceType, $at);
     }
 
     /** @throws ApplicationInvitationUnavailable */

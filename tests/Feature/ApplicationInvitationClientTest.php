@@ -14,6 +14,7 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationNotPermitted;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationRateLimited;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationUnavailable;
+use BWH\Auth\OAuth\Invitations\InvitationDelivery;
 use BWH\Auth\OAuth\Invitations\IssuedInvitation;
 use BWH\Auth\Tests\Fixtures\ConfiguresApplicationInvitations;
 use BWH\Auth\Tests\TestCase;
@@ -275,6 +276,109 @@ class ApplicationInvitationClientTest extends TestCase
         $this->assertSame(ApplicationInvitationError::InvalidResponse, $refused->error);
     }
 
+    public function test_status_reads_one_invitation_and_its_delivery(): void
+    {
+        $this->provider(['invitation' => ['id' => 42, 'status' => 'pending', 'expires_at' => '2026-10-19T12:00:00Z',
+            'delivery' => ['state' => 'bounced', 'bounce_type' => 'hard', 'bounce_reason' => '550 5.1.1 <b>mailbox</b> unknown [address]',
+                'at' => '2026-10-12T12:03:00Z']]], 200);
+
+        $status = $this->invitations()->status('42', 42);
+
+        $this->assertSame(42, $status->id);
+        $this->assertSame('pending', $status->status);
+        $this->assertSame('2026-10-19T12:00:00+00:00', $status->expiresAt->format(DATE_ATOM));
+        $this->assertInstanceOf(InvitationDelivery::class, $status->delivery);
+        $this->assertSame('bounced', $status->delivery->state);
+        $this->assertSame('hard', $status->delivery->bounceType);
+        // Free-form bounce text is never read, even from a provider that sent it.
+        $this->assertFalse(property_exists($status->delivery, 'bounceReason'));
+        $this->assertSame('2026-10-12T12:03:00+00:00', $status->delivery->at->format(DATE_ATOM));
+        $this->assertTrue($status->delivery->hardBounced());
+        [$request] = $this->invitationRequests();
+        $this->assertSame(self::ISSUER.'/api/application-invitations/42/status', $request->url());
+        $this->assertSame('POST', $request->method());
+        $this->assertSame('{}', $request->body());
+    }
+
+    public function test_status_reads_every_delivery_state(): void
+    {
+        $answer = fn (string $state, ?string $type = null): array => ['invitation' => ['id' => 42, 'status' => 'expired', 'expires_at' => '2026-10-19T12:00:00Z',
+            'delivery' => ['state' => $state, 'bounce_type' => $type, 'at' => '2026-10-12T12:03:00Z']]];
+        $answers = [$answer('sent_to_provider'), $answer('delivered'), $answer('complained'), $answer('bounced', 'soft')];
+        $this->provider(function () use (&$answers) {
+            return Http::response(array_shift($answers), 200);
+        });
+
+        foreach (['sent_to_provider', 'delivered', 'complained'] as $state) {
+            $delivery = $this->invitations()->status('42', 42)->delivery;
+            $this->assertSame($state, $delivery?->state);
+            $this->assertFalse($delivery->bounced());
+            $this->assertNull($delivery->bounceType);
+        }
+        $soft = $this->invitations()->status('42', 42)->delivery;
+        $this->assertTrue($soft?->bounced());
+        $this->assertFalse($soft->hardBounced());
+    }
+
+    public function test_status_without_delivery_is_none_recorded(): void
+    {
+        // Null: no email recorded. Absent: a provider that does not report delivery.
+        $answers = [['delivery' => null], []];
+        $this->provider(function () use (&$answers) {
+            return Http::response(['invitation' => ['id' => 42, 'status' => 'accepted', 'expires_at' => '2026-10-19T12:00:00Z', ...array_shift($answers)]], 200);
+        });
+        foreach ([1, 2] as $_) {
+            $status = $this->invitations()->status('42', 42);
+            $this->assertSame('accepted', $status->status);
+            $this->assertNull($status->delivery);
+        }
+    }
+
+    public function test_status_of_an_invitation_this_client_did_not_request_is_not_found(): void
+    {
+        $this->provider(['error' => 'invitation_not_found', 'message' => 'No such invitation for this client.'], 404);
+
+        $refused = $this->refusal(fn () => $this->invitations()->status('42', 42));
+
+        $this->assertInstanceOf(ApplicationInvitationNotFound::class, $refused);
+        $this->assertSame(ApplicationInvitationError::InvitationNotFound, $refused->error);
+    }
+
+    /** @return array<string, array{array<mixed>}> */
+    public static function malformedStatuses(): array
+    {
+        $ok = ['id' => 42, 'status' => 'pending', 'expires_at' => '2026-10-19T12:00:00Z', 'delivery' => null];
+        $delivery = ['state' => 'bounced', 'bounce_type' => 'hard', 'at' => '2026-10-12T12:03:00Z'];
+
+        return [
+            'missing' => [[]],
+            'another invitation' => [['invitation' => [...$ok, 'id' => 43]]],
+            'a string id' => [['invitation' => [...$ok, 'id' => '42']]],
+            'an unknown status' => [['invitation' => [...$ok, 'status' => 'superseded']]],
+            'no expiry' => [['invitation' => [...$ok, 'expires_at' => null]]],
+            'a delivery list' => [['invitation' => [...$ok, 'delivery' => [$delivery]]]],
+            'an unknown state' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'opened']]]],
+            'an unknown bounce type' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_type' => 'permanent']]]],
+            'a bounce without a type' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_type' => null]]]],
+            'no bounce type member' => [['invitation' => [...$ok, 'delivery' => ['state' => 'delivered', 'at' => '2026-10-12T12:03:00Z']]]],
+            'no time member' => [['invitation' => [...$ok, 'delivery' => ['state' => 'delivered', 'bounce_type' => null]]]],
+            'a type without a bounce' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'delivered']]]],
+            'no time' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'at' => null]]]],
+            'a time with an offset' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'at' => '2026-10-12T12:03:00+00:00']]]],
+        ];
+    }
+
+    #[DataProvider('malformedStatuses')]
+    public function test_a_status_outside_the_contract_is_refused(array $body): void
+    {
+        $this->provider($body, 200);
+
+        $refused = $this->refusal(fn () => $this->invitations()->status('42', 42));
+
+        $this->assertInstanceOf(ApplicationInvitationUnavailable::class, $refused);
+        $this->assertSame(ApplicationInvitationError::InvalidResponse, $refused->error);
+    }
+
     public function test_an_oversized_error_page_keeps_its_status(): void
     {
         $this->provider(fn () => Http::response(str_repeat('<p>Bad gateway</p>', 2000), 502, ['Retry-After' => '30']));
@@ -346,6 +450,8 @@ class ApplicationInvitationClientTest extends TestCase
             fn () => $this->invitations()->create('user@example.test', 'person@example.test'),
             fn () => $this->invitations()->resend('42', 0),
             fn () => $this->invitations()->revoke('42', -1),
+            fn () => $this->invitations()->status('42', 0),
+            fn () => $this->invitations()->status('04-2', 1),
         ] as $call) {
             try {
                 $call();

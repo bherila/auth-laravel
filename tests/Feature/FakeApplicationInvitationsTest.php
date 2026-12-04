@@ -11,6 +11,8 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationNotPermitted;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationRateLimited;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationUnavailable;
+use BWH\Auth\OAuth\Invitations\InvitationDelivery;
+use BWH\Auth\OAuth\Invitations\InvitationStatus;
 use BWH\Auth\OAuth\Invitations\InviteAuthority;
 use BWH\Auth\OAuth\Invitations\IssuedInvitation;
 use BWH\Auth\OAuth\Invitations\RevokedInvitation;
@@ -128,6 +130,36 @@ class FakeApplicationInvitationsTest extends TestCase
         $this->assertSame(ApplicationInvitationError::InvitationAccepted, $this->refusal(fn () => $this->invitations()->revoke('42', $accepted->id))->error);
         $this->assertSame(ApplicationInvitationError::InvitationNotPending, $this->refusal(fn () => $this->invitations()->resend('42', $accepted->id))->error);
         $this->assertSame('accepted', $this->fake->invitation($accepted->id)['status']);
+    }
+
+    public function test_status_answers_the_invitation_as_it_stands_with_the_delivery_given_to_it(): void
+    {
+        $issued = $this->invitations()->create('42', 'person@example.test');
+        $this->assertEquals(new InvitationStatus($issued->id, 'pending', $issued->expiresAt), $this->invitations()->status('42', $issued->id));
+
+        $bounce = new InvitationDelivery('bounced', 'hard', new \DateTimeImmutable('2026-10-12T12:03:00Z'));
+        $this->fake->withDelivery($issued->id, $bounce);
+        $this->assertSame($bounce, $this->invitations()->status('42', $issued->id)->delivery);
+
+        // A resend sends a new email: nothing is known about it yet.
+        $this->invitations()->resend('42', $issued->id);
+        $this->assertNull($this->invitations()->status('42', $issued->id)->delivery);
+
+        $this->travelTo(new \DateTimeImmutable('2026-10-30T12:00:00Z'));
+        $this->assertSame('expired', $this->invitations()->status('42', $issued->id)->status);
+        $this->invitations()->revoke('42', $issued->id);
+        $this->assertSame('revoked', $this->invitations()->status('42', $issued->id)->status);
+
+        $this->assertInstanceOf(ApplicationInvitationNotFound::class, $this->refusal(fn () => $this->invitations()->status('42', 9)));
+        $this->assertCount(6, $this->fake->calls('status'));
+
+        $scripted = new InvitationStatus(99, 'accepted', new \DateTimeImmutable('2026-10-19T00:00:00Z'));
+        $this->fake->respondNext('status', $scripted)->refuseNext('status', ApplicationInvitationError::Unavailable);
+        $this->assertSame($scripted, $this->invitations()->status('42', 99));
+        $this->assertInstanceOf(ApplicationInvitationUnavailable::class, $this->refusal(fn () => $this->invitations()->status('42', 99)));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->fake->respondNext('status', new RevokedInvitation(1, 'revoked'));
     }
 
     public function test_an_invalid_address_is_refused_as_the_provider_and_client_refuse_it(): void
