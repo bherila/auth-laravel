@@ -33,6 +33,7 @@ Includes:
 - [password credential preflight](docs/password-preflight.md) for applications that own their MFA and session flow
 - [same-origin intended destinations](docs/intended-urls.md) with optional relative URLs and stricter decoded checks
 - [invitation secrets and lifecycle](docs/invitations.md): hashed link secrets and derived invitation state for an application's own invitation models
+- [break-glass sign-in over SSH](#break-glass-sign-in-over-ssh): an operator on the application host prints a single-use, short-lived sign-in link for a named account, which works while the identity provider is down
 - policy and audit contracts for app-specific behavior
 
 
@@ -282,6 +283,7 @@ Published config lives at `config/bherila-auth.php`. Important settings:
 - `two_factor.allow_test_code`: allows the configured test code. Defaults to `false`; when enabled it applies only in `two_factor.test_code_environments` and only to accounts flagged `is_test`.
 - `two_factor.test_code_environments`: environments in which the test code may be honoured. Defaults to `['local', 'testing']`; an empty list means any environment.
 - `BHERILA_AUTH_TWO_FACTOR_MAIL_SUBJECT`: optional email 2FA subject override.
+- `sign_in_links.*` (`BHERILA_AUTH_SIGN_IN_LINKS_ENABLED`, off by default): break-glass sign-in links, their lifetimes and the session they make (see [break-glass sign-in over SSH](#break-glass-sign-in-over-ssh)).
 - `passkeys.user_verification`: WebAuthn user verification requirement. Defaults to `preferred`; set to `required` for passkeys used as a stronger security factor.
 - `passkeys.resident_key`: WebAuthn resident key requirement. Defaults to `preferred`.
 - `passkeys.related_origins`: optional map from an existing RP ID to exact HTTPS origins
@@ -338,6 +340,9 @@ With the default prefix, the package registers:
 - `POST /api/passkeys/auth/options`
 - `POST /api/passkeys/auth`
 
+When `sign_in_links.enabled` is true (off by default), it also registers `GET /api/auth/sign-in-link/{token}`
+and `POST /api/auth/sign-in-link/{token}` (see [break-glass sign-in over SSH](#break-glass-sign-in-over-ssh)).
+
 When `audit.routes_enabled` is true (off by default), it also registers `GET /api/auth/audit-log`, `POST /api/auth/audit-log/{id}/suspicious`, and `GET /api/auth/audit-log/all`. See "Login audit logging".
 
 ## Route rate limits
@@ -357,6 +362,7 @@ separate bucket, and a request is refused with 429 when any one is exhausted:
 | `bherila-auth.change-password` | `POST /api/change-password` | 30/min per IP; 6/min per account |
 | `bherila-auth.confirm-password` | `POST /api/auth/confirm-password`, `POST /api/passkeys/confirm/options` and `POST /api/passkeys/confirm` | 30/min per IP; 6/min per account |
 | `bherila-auth.credentials` | issuing API tokens and OAuth apps (`oauth_server.credentials`) | 10/min per account |
+| `bherila-auth.sign-in-link` | `GET` and `POST /api/auth/sign-in-link/{token}` (`sign_in_links`) | 10/min per IP; 5/min per link |
 
 Tune them under `rate_limits` in the published config: each dimension is
 `[max attempts, decay minutes]`, or `null` to leave that one dimension unlimited, and a value
@@ -387,7 +393,9 @@ in through the identity provider leaves passwords, passkeys and recovery at the 
 builds no reset pages, either turns `routes.password_resets` off or, when it keeps a local
 password only for a break-glass account, sets `local_credentials.provider_bound` to `refuse` so
 provider-bound accounts can't use it ([local credentials](docs/relying-party-login.md#local-credentials-for-provider-bound-accounts)),
-and points `password_resets.request_url` at the provider's recovery.
+and points `password_resets.request_url` at the provider's recovery. A
+[break-glass sign-in link](#break-glass-sign-in-over-ssh) replaces that local password and its
+emailed code.
 
 Create pages such as `/forgot-password` and `/reset-password/{token}` and mount
 the shared `bwh-auth` components from the companion `auth-react` repository:
@@ -1151,6 +1159,163 @@ DB::table('users')
 ```
 
 Alternatively, make null mean "approved" and use a different sentinel (e.g. a `pending` boolean), but document the convention clearly.
+
+## Break-glass sign-in over SSH
+
+An application that signs everyone in through the identity provider still needs a way in when
+the provider is down or an account is stuck. Instead of keeping a local password and an emailed
+code for one emergency account, an operator with shell access to the application host prints a
+single-use, short-lived sign-in link for a named account:
+
+```sh
+php artisan bherila-auth:sign-in-link admin@example.com --reason="Provider outage, incident 42"
+```
+
+Shell access is the factor: no password, no email, no remembered device. The provider runs on a
+different host, so this works during a provider outage.
+
+### Turning it on
+
+Off by default. Publish and run the migration (it is in the `bherila-auth-migrations` set and
+creates `auth_sign_in_links`), then:
+
+```
+BHERILA_AUTH_SIGN_IN_LINKS_ENABLED=true
+```
+
+| Setting (`sign_in_links.*`) | Env | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | `BHERILA_AUTH_SIGN_IN_LINKS_ENABLED` | `false` | Registers the routes and lets the command issue links. Turning it off also ends existing break-glass sessions at their next request. |
+| `ttl_minutes` | `BHERILA_AUTH_SIGN_IN_LINK_TTL_MINUTES` | `10` | How long a link lives when the operator gives no `--ttl`. |
+| `max_ttl_minutes` | `BHERILA_AUTH_SIGN_IN_LINK_MAX_TTL_MINUTES` | `30` | The longest `--ttl` the command accepts. |
+| `session_lifetime_minutes` | `BHERILA_AUTH_SIGN_IN_LINK_SESSION_LIFETIME_MINUTES` | `60` | How long the signed-in session lasts, counted from sign-in. `null` or `0` leaves only the application's session lifetime. Lowering it also shortens sessions that already exist. |
+| `redirect` | `BHERILA_AUTH_SIGN_IN_LINK_REDIRECT` | `null` | Where a successful sign-in lands. `null` uses `AuthUserPolicy::redirectAfterLogin()`. |
+| `guard` | | `null` | The session guard the link signs in to. `null` is the default guard. |
+| `middleware_group` | | `web` | The group the package appends `EndExpiredSignInLinkSessions` to. `null` to register it yourself. |
+
+The routes also follow `routes.enabled`, `routes.prefix` and `routes.middleware`. `APP_URL` must
+be the application's public origin: the command builds the link from it, `routes.prefix` and the
+secret.
+
+### Operator procedure
+
+1. On the application host, run the command with the account's id or exact email address and the
+   reason:
+
+   ```sh
+   php artisan bherila-auth:sign-in-link 7 --reason="Provider outage, incident 42" --ttl=5
+   ```
+
+   It refuses while the feature is off, for an argument that matches no account or more than one
+   (ids and addresses are matched exactly), without a reason (at most 255 characters), and for a
+   `--ttl` above `max_ttl_minutes`. It warns, without refusing, when the account's sign-in policy
+   refuses it now; the policy is checked again, authoritatively, when the link is used.
+2. It prints the URL once. Open it in a private window on the device that needs the session.
+   The page names the account (masked) and asks for confirmation. Opening it spends nothing, so a
+   chat previewer or link scanner that fetches it does no harm.
+3. Press **Sign In**. The link is spent at that moment, whatever happens next.
+4. When done, sign out. To withdraw links that were not used:
+
+   ```sh
+   php artisan bherila-auth:sign-in-link 7 --revoke
+   ```
+
+   This revokes every unused, unexpired link for the account, and works with the feature off.
+
+### What happens on use
+
+`GET {prefix}/auth/sign-in-link/{token}` shows the confirmation page for a usable link. An unknown,
+malformed, expired, used or revoked link gets one generic `404` page, "This link can't be used.",
+and nothing is spent or recorded. Both routes carry the `bherila-auth.sign-in-link` limiter and
+answer with `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`, because the URL
+carries the secret.
+
+`POST {prefix}/auth/sign-in-link/{token}`:
+
+1. Spends the link with one conditional update (`WHERE token_hash = ? AND used_at IS NULL AND
+   revoked_at IS NULL AND expires_at > now`), recording `used_at` and `used_ip`. Of two concurrent
+   submissions only one passes; every other request gets the generic page.
+2. Loads the account through the guard's user provider and asks `AuthUserPolicy::canLogin()`. A
+   refusal shows the generic page, and the link stays spent.
+3. Invalidates the session (nothing from an earlier sign-in in that browser carries over), signs
+   the account in without remember-me, and marks the session.
+4. Audits `sign_in_link_used`, writes an application log warning, dispatches
+   `BWH\Auth\Events\SignInLinkUsed($user, $link)`, and redirects.
+
+`LocalCredentialPolicy` is not consulted: the link is not a credential the person holds, so a
+provider-bound account whose local credentials are refused can still be let in this way.
+
+### The session marker
+
+A session signed in with a link carries `SignInLinkSession::SESSION_KEY`
+(`bherila_auth.sign_in_link`):
+
+```php
+['link_id' => 42, 'user' => '7', 'guard' => 'login_web_…', 'link_issued_at' => 1767225600,
+ 'signed_in_at' => 1767225660, 'expires_at' => 1767229260]
+```
+
+Read it with `BWH\Auth\SignInLinks\SignInLinkSession::active($request, $user, $guard)`, which is
+true only while the feature is on, the marker names this account (and guard), and it has not
+expired. Any other sign-in on the same session removes the marker.
+
+- **The lifetime is enforced by the package.** `EndExpiredSignInLinkSessions` is appended to the
+  `web` group. Once a marked session has expired, the feature is off or the marker is malformed, it
+  logs the guard out, invalidates the session and answers like an ended provider session: JSON
+  `401`, or a redirect to `provider_identity.expired_redirect_route` (else `/`). Sessions without
+  a marker pass straight through. If you authenticate sessions on routes outside the `web` group,
+  add the middleware there too (with the guard name as a parameter for a non-default guard).
+- **The package's provider gate lets it through.** `RequireActiveProviderSession` skips the
+  provider check for an active break-glass session, so it keeps working while the provider is
+  unreachable. Once expired it is checked like any other session and, having no provider baseline,
+  ends. Ordinary sessions are checked exactly as before.
+- **Your own provider gates must do the same.** Any middleware of yours that requires a
+  provider-bound session, or logs out sessions without provider tokens, should allow
+  `SignInLinkSession::active($request, $user, $guard)` before it asks the provider or looks for
+  tokens. Code that needs provider tokens (calling the provider's APIs on the person's behalf)
+  has none in this session and should degrade rather than end the session.
+- **Step-up still needs the provider.** `RequireRecentAuthentication` is never satisfied by a
+  break-glass session: it has no provider authentication context.
+- **Signing out stays local.** `RelyingPartyLoginController::signsOutLocallyOnly()` returns true
+  for a marked session by default, so signing out does not hand off to a provider that may be
+  down.
+
+### What is audited
+
+Through the bound `AuthAuditLogger` when it also implements
+`BWH\Auth\Contracts\SignInLinkAuditLogger` (every logger extending `AbstractAuthAuditLogger` does;
+`DatabaseAuthAuditLogger` persists them), all with `auth_method = sign_in_link`:
+
+| Event | When | Detail |
+| --- | --- | --- |
+| `sign_in_link_created` | the command issued a link | `reason` is the operator's reason; `metadata` has `link_id`, `created_by`, `expires_at`; no address (console) |
+| `sign_in_links_revoked` | `--revoke` | `metadata.revoked` (count), `metadata.revoked_by` |
+| `sign_in_link_used` | a link signed in | the request's address, user agent and session, `metadata.link_id` |
+| `sign_in_link_rejected` | a submitted link signed nobody in | `reason`: `unknown`, `expired`, `used`, `revoked`, `refused` (policy) or `missing_account` |
+
+Creation, revocation, use and rejection are also written to the application log. The link row
+itself keeps `reason`, `created_by` (the OS account running the command, with the `sudo` caller
+when there is one), `expires_at`, `used_at`, `used_ip` and `revoked_at`, whatever the audit
+driver. Neither the secret nor its hash is written to the audit log or the application log.
+
+### Threat model
+
+Whoever can run artisan on the application host already holds the database, the application key
+and the session store, and could sign in as anyone without this command. The link gives them
+nothing new except a recorded, bounded way in. It must give nothing to anyone else:
+
+- **The secret.** 32 random bytes, base64url, printed once; only its SHA-256 hash is stored, so a
+  read of the database yields no usable link. It never reaches a log, an audit row or the
+  rate-limiter cache (which keys on its hash).
+- **Interception.** A link is single-use and expires in minutes (at most `max_ttl_minutes`). The
+  GET page does not spend it, so a previewer cannot burn it; signing in takes the POST, with the
+  session's CSRF token. Move it only over a channel you trust; better, copy it from the terminal
+  yourself.
+- **Guessing.** 256-bit secrets, a named per-IP and per-link limiter, and one generic answer for
+  every unusable link.
+- **A long-lived back door.** The session lasts `session_lifetime_minutes` (60 by default), has no
+  remember-me cookie, and ends when the feature is turned off.
+- **Disabled accounts.** `canLogin()` is checked when the link is used, not only when it is issued.
 
 ## Login audit logging
 

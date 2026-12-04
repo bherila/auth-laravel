@@ -186,7 +186,7 @@ from a subject it already recorded for that account.
 | `unverifiedEmailResponse($request, $identity)` | 403 asking the person to verify the address at the provider. Reached only when `oauth_login.refuse_unverified_email` is on and the claim is `false`; nothing has been written. |
 | `disabledAccountResponse($request, $account)` | 403 "This account is disabled." Override to send the person to a page that explains. |
 | `afterSignIn($request, $account, $identity)` | nothing. Runs only for a sign-in that completed. |
-| `signsOutLocallyOnly($request, $user)` | `false`. Return `true` for a session that never involved the provider (Google, a break-glass password), so signing out does not end the person's sessions in every sibling application. |
+| `signsOutLocallyOnly($request, $user)` | `true` for a session signed in with a [break-glass sign-in link](../README.md#break-glass-sign-in-over-ssh), otherwise `false`. Return `true` for a session that never involved the provider (Google, a break-glass password), so signing out does not end the person's sessions in every sibling application. |
 | `afterSignOutUrl($request)` | `url('/')` |
 | `logoutResponse($request, $redirect)` | `away()`: 409 with `X-Inertia-Location` for an Inertia visit, otherwise the redirect. Both the provider sign-out and the local-only sign-out end here. Override to answer a fetch client, e.g. `return $request->expectsJson() ? response()->json(['redirect' => $redirect->getTargetUrl()]) : parent::logoutResponse($request, $redirect);`. |
 | `afterLocalSignOut($request, $user)` | audits the sign-out |
@@ -239,7 +239,9 @@ to choose:
   delete, confirm) answer `403`. Unbound accounts are unaffected.
 
 Use `refuse` when every person signs in through the provider and local accounts exist only
-for break-glass. A local credential would otherwise outlive the provider disabling the
+for break-glass, or replace the break-glass password with
+[sign-in links over SSH](../README.md#break-glass-sign-in-over-ssh), which need no local credential
+at all. A local credential would otherwise outlive the provider disabling the
 account, revoking its grant, or requiring a second factor. An application's own
 password-login controller must call the policy too:
 
