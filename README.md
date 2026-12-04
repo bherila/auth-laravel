@@ -271,6 +271,8 @@ Published config lives at `config/bherila-auth.php`. Important settings:
 - `oauth_login.refuse_unverified_email`: refuse a provider sign-in whose `email_verified` claim is present and not true. Defaults to `true` (see [relying-party login](docs/relying-party-login.md#unverified-provider-addresses)).
 - `oauth_login.require_verified_email`: refuse a provider sign-in unless its `email_verified` claim is true, so an absent claim is refused too. Defaults to `false` (see [requiring proof](docs/relying-party-login.md#requiring-proof)).
 - `password_resets.reset_url`: reset-page URL generated into password reset emails. Defaults to `{APP_URL}/reset-password/{token}?email={email}`.
+- `password_resets.request_url` (`BHERILA_AUTH_PASSWORD_REQUEST_URL`): where the **Reset Password** button on the 2FA "attempt reported" page goes. Defaults to `/forgot-password`, which exists only if the app built that page. An app without local password reset must change it (see "Email 2FA integration").
+- `two_factor.login_url` (`BHERILA_AUTH_LOGIN_URL`): the "attempt reported" page's **Back to login** link. Defaults to `/login`.
 - `password_resets.verify_email_on_reset`: optionally marks verified-email users verified after a successful reset.
 - `password_resets.redirect_after_reset`: JSON redirect returned after a successful reset.
 - `BHERILA_AUTH_PASSWORD_RESET_MAIL_SUBJECT`: optional reset-link mailable subject override.
@@ -378,6 +380,13 @@ The package does include Markdown Blade templates for its mailables under `bheri
 ## Password reset integration
 
 The package owns the JSON API endpoints and mailables. The consuming app owns the pages, including Blade wrappers and Vite entrypoints.
+
+This is for an application whose people hold local passwords. An application that signs people
+in through the identity provider leaves passwords, passkeys and recovery at the provider: it
+builds no reset pages, either turns `routes.password_resets` off or, when it keeps a local
+password only for a break-glass account, sets `local_credentials.provider_bound` to `refuse` so
+provider-bound accounts can't use it ([local credentials](docs/relying-party-login.md#local-credentials-for-provider-bound-accounts)),
+and points `password_resets.request_url` at the provider's recovery.
 
 Create pages such as `/forgot-password` and `/reset-password/{token}` and mount
 the shared `bwh-auth` components from the companion `auth-react` repository:
@@ -527,6 +536,14 @@ from the token. Completing a sign-in from the link needs both:
   offers its form only with the secret.
 - Code and link completion, and the report, each spend the attempt with one conditional update,
   so only one of them wins.
+
+After a report from the email, the `two-factor-reported` page offers **Reset Password**, linked to
+`password_resets.request_url` (default `/forgot-password`), and **Back to login**
+(`two_factor.login_url`, default `/login`). An application with no local reset page must point
+`BHERILA_AUTH_PASSWORD_REQUEST_URL` at the identity provider's recovery: its `/forgot-password`
+where the provider allows self-service reset, otherwise its sign-in page. The button is always
+shown; an empty or null value leaves it linking to the current address. To remove it, publish
+the views (`--tag=bherila-auth-views`) and edit `two-factor-reported`.
 
 The secret needs the `2026_11_15_000000_add_link_secret_hash_to_two_factor_attempts` migration
 (`php artisan vendor:publish --tag=bherila-auth-migrations`, then your reviewed deployment runs
