@@ -167,6 +167,16 @@ An application with its own callback reads `$identity->emailVerified` from
 The binding columns are always written by the package and are dropped from any attribute
 array the application returns, so they need not be fillable.
 
+### Sign-up and existing accounts
+
+An application that takes sign-ups collects no password: it links people to the provider's
+sign-up page (`/sign-up/{application}` on Auth Manager), which proves the address and records
+the admission, and the account is created here at first sign-in. To learn how someone came in,
+or what an invite code entitled them to, read [admissions and code redemptions](application-admissions.md)
+by subject. An existing local account that has never signed in through the provider is never
+adopted by address: an operator links it with `oauth:bind-subject`, or the application binds it
+from a subject it already recorded for that account.
+
 ## Controller hooks
 
 | Hook | Default |

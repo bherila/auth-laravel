@@ -5,8 +5,10 @@ has never signed in. The invitation admits that person to **this application's s
 only**, with no roles. What they may do inside the application is still the application's to
 decide, usually when they first sign in.
 
-This package supplies the client for the provider's three endpoints (create, resend, revoke) and
-an in-memory fake for application tests. Nothing calls the provider until the application does,
+This package supplies the client for the provider's invitation endpoints (create, resend, revoke,
+and the actor's invite authority), for this application's own
+[invite codes and allowances](#invite-codes-and-allowances), and in-memory fakes for application
+tests. Nothing calls the provider until the application does,
 and the provider refuses every application until an operator enables it there.
 
 ## Trust model
@@ -51,7 +53,8 @@ or an invalid mount path (including dot segments, encoded characters or empty se
 
 Resolve `BWH\Auth\OAuth\Invitations\ApplicationInvitations` from the container. Every call names
 the actor by their **provider subject**, the `sub` the provider's user endpoint returned for them
-(a decimal string with no leading zeros), which the application stores in its provider binding.
+(1 to 64 ASCII letters and digits, case-sensitive: a decimal id or an opaque value), which the
+application stores in its provider binding.
 
 ```php
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationConflict;
@@ -175,13 +178,17 @@ supersedes it.
 
 ## What is sent
 
-All three calls `POST` to the issuer:
+The invitation calls `POST` to the issuer:
 
 | Operation | Path | Body | Success |
 |---|---|---|---|
 | Create | `/api/application-invitations` | `{"email":"<address>"}` | `201` |
 | Resend | `/api/application-invitations/{id}/resend` | `{}` | `200` |
 | Revoke | `/api/application-invitations/{id}/revoke` | `{}` | `200` |
+| Authority | `/api/application-invitations/authority` | `{}` | `200` |
+
+Codes and allowances `POST` the same way under `/api/application-invite-codes` and
+`/api/application-invite-allowances`, with the same token and assertion.
 
 Headers: `Authorization: Bearer <token>`, `Actor-Assertion: <JWS>`, `Content-Type:
 application/json`, `Accept: application/json`.
@@ -210,7 +217,7 @@ The package's tests sign with this client and verify with a verbatim copy of the
 verifier, so an assertion the provider would refuse fails the suite.
 
 Requests never follow redirects, are bounded in connect and total time, and read at most 16 KiB of
-any answer. Success answers are checked field by field: the status must be `201` or `200` as above,
+any answer (2 MiB for a code or allowance list). Invitation answers are checked field by field: the status must be `201` or `200` as above,
 the `id` an integer (the same id for resend and revoke), `status` exactly `pending` or `revoked`,
 `expires_at` a UTC `Y-m-d\TH:i:s\Z` instant, `link` an absolute HTTPS URL without credentials (loopback HTTP in `local` and `testing`), and
 `email_sent` a boolean.
