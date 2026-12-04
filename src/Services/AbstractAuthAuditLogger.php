@@ -3,6 +3,7 @@
 namespace BWH\Auth\Services;
 
 use BWH\Auth\Contracts\AuthAuditLogger;
+use BWH\Auth\Contracts\SignInLinkAuditLogger;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 
@@ -12,9 +13,10 @@ use Illuminate\Http\Request;
  * Concrete loggers (e.g. {@see NullAuthAuditLogger}, {@see DatabaseAuthAuditLogger})
  * extend this and override only the events they care about. Providing default
  * no-op bodies here means future additions to the contract do not break existing
- * implementations that extend this class.
+ * implementations that extend this class. It also implements
+ * {@see SignInLinkAuditLogger}, so every logger built on it can record sign-in link events.
  */
-abstract class AbstractAuthAuditLogger implements AuthAuditLogger
+abstract class AbstractAuthAuditLogger implements AuthAuditLogger, SignInLinkAuditLogger
 {
     public function loginSucceeded(Request $request, Authenticatable $user, ?string $method = 'password'): void {}
 
@@ -43,4 +45,12 @@ abstract class AbstractAuthAuditLogger implements AuthAuditLogger
     public function passwordResetCompleted(Request $request, Authenticatable $user): void {}
 
     public function passwordChanged(Request $request, Authenticatable $user): void {}
+
+    public function signInLinkCreated(Authenticatable $user, object $link): void {}
+
+    public function signInLinksRevoked(Authenticatable $user, int $count, ?string $revokedBy): void {}
+
+    public function signInLinkUsed(Request $request, Authenticatable $user, object $link): void {}
+
+    public function signInLinkRejected(Request $request, ?Authenticatable $user, ?object $link, string $reason): void {}
 }

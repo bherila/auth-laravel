@@ -110,6 +110,22 @@ baselines exist before it is turned on. The baseline is the identity's current g
 is safe only because the sign-in is happening now. Never use it to fill in a login that happened
 earlier.
 
+## Break-glass sessions
+
+A session signed in with a [break-glass sign-in link](../README.md#break-glass-sign-in-over-ssh)
+never involved the provider and has no baseline. `RequireActiveProviderSession` lets it through
+without asking the provider while `SignInLinkSession::active()` holds (the feature is on, the
+marker names this account and guard, and the session has not outlived
+`sign_in_links.session_lifetime_minutes`), so it keeps working during a provider outage. Once it
+expires it is checked like any other session and ends. An application gate that requires a
+provider session, or provider tokens, must make the same exception:
+
+```php
+if (SignInLinkSession::active($request, $user, $guard)) {
+    return $next($request);
+}
+```
+
 ## Recovery epoch
 
 Restoring the identity provider's database from a backup rolls its credential generations

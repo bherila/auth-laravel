@@ -4,6 +4,41 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Break-glass sign-in over SSH. Additive and off by default; one new migration.
+
+- `php artisan bherila-auth:sign-in-link {user} --reason=... [--ttl=]` prints a single-use,
+  short-lived sign-in link for the account named by id or exact email address, so an operator with
+  shell access to the application host can sign in without the identity provider, a password or an
+  email, including during a provider outage. `--revoke` revokes the account's unused links. It
+  refuses while `sign_in_links.enabled` (`BHERILA_AUTH_SIGN_IN_LINKS_ENABLED`) is off, for an
+  unknown or ambiguous account, without a reason, and for a `--ttl` above `max_ttl_minutes`.
+  The secret is 32 random bytes and stored only as a SHA-256 hash in the new `auth_sign_in_links`
+  table, with the reason and the OS user that ran the command.
+- `GET|POST {prefix}/auth/sign-in-link/{token}`, registered only when enabled, with their own
+  `bherila-auth.sign-in-link` limiter (`rate_limits.sign_in_link`). The page never spends the
+  link; the form spends it with one conditional update, rechecks `canLogin()`, starts a fresh
+  session without remember-me and marks it (`SignInLinkSession::SESSION_KEY`). Every unusable link
+  gets one generic page.
+- The session lasts `sign_in_links.session_lifetime_minutes` (60). `EndExpiredSignInLinkSessions`
+  enforces it and is appended to the `web` group (`sign_in_links.middleware_group`); it also ends
+  such sessions once the feature is turned off. Sessions without the marker are unaffected.
+- `RequireActiveProviderSession` lets a live break-glass session through without asking the
+  provider, and `RelyingPartyLoginController::signsOutLocallyOnly()` returns `true` for one.
+  Application gates that require a provider session should allow `SignInLinkSession::active()`.
+- Audit events `sign_in_link_created`, `sign_in_links_revoked`, `sign_in_link_used` and
+  `sign_in_link_rejected` (reason `unknown`, `expired`, `used`, `revoked`, `refused` or
+  `missing_account`), through the new `SignInLinkAuditLogger` contract, which
+  `AbstractAuthAuditLogger` implements and `DatabaseAuthAuditLogger` persists. A logger that
+  implements `AuthAuditLogger` directly is unchanged and records none of them. The
+  `SignInLinkUsed` event is dispatched on success.
+
+To adopt: publish the migrations (`--tag=bherila-auth-migrations`) and let the deployment run
+`2026_12_04_000000_create_auth_sign_in_links_table`, set `APP_URL` to the public origin, enable the
+feature, and allow `SignInLinkSession::active()` in any provider-session gate of your own. See
+[break-glass sign-in over SSH](README.md#break-glass-sign-in-over-ssh).
+
 ## v0.32.7 - 2026-12-04
 
 Additive, with one tightening: passkey deletion now answers to `LocalCredentialPolicy`, as registration

@@ -38,6 +38,9 @@ return [
         'confirm_password' => ['ip' => [30, 1], 'account' => [6, 1]],
         // Issuing personal API tokens and OAuth apps (oauth_server.credentials).
         'credentials' => ['account' => [10, 1]],
+        // Break-glass sign-in links (sign_in_links), the page and the form alike. Per link, with
+        // its secret hashed; a link is single-use, so a few tries cover a double-click.
+        'sign_in_link' => ['ip' => [10, 1], 'link' => [5, 1]],
     ],
 
     // RequirePasswordConfirmation and POST {prefix}/auth/confirm-password. Seconds a
@@ -150,6 +153,29 @@ return [
         // through the provider; unbound accounts (break-glass) are unaffected. See
         // BWH\Auth\Contracts\LocalCredentialPolicy.
         'provider_bound' => env('BHERILA_AUTH_LOCAL_CREDENTIALS_PROVIDER_BOUND', 'allow'),
+    ],
+
+    // Break-glass sign-in over SSH: `php artisan bherila-auth:sign-in-link <user> --reason=...`
+    // prints a single-use, short-lived link that signs the named account in without the identity
+    // provider, a password or an email. Shell access to the application host is the factor.
+    // Off by default. See "Break-glass sign-in over SSH" in the README.
+    'sign_in_links' => [
+        // Registers GET|POST {prefix}/auth/sign-in-link/{token} and lets the command issue links.
+        // Turning it off also ends break-glass sessions that already exist at their next request.
+        'enabled' => (bool) env('BHERILA_AUTH_SIGN_IN_LINKS_ENABLED', false),
+        // Minutes a link lives when the operator gives no --ttl, and the most it may ask for.
+        'ttl_minutes' => (int) env('BHERILA_AUTH_SIGN_IN_LINK_TTL_MINUTES', 10),
+        'max_ttl_minutes' => (int) env('BHERILA_AUTH_SIGN_IN_LINK_MAX_TTL_MINUTES', 30),
+        // The longest a session signed in with a link lasts, counted from sign-in. Enforced by
+        // EndExpiredSignInLinkSessions; null or 0 leaves only the application's session lifetime.
+        'session_lifetime_minutes' => env('BHERILA_AUTH_SIGN_IN_LINK_SESSION_LIFETIME_MINUTES', 60),
+        // Where a successful sign-in lands. Null uses AuthUserPolicy::redirectAfterLogin().
+        'redirect' => env('BHERILA_AUTH_SIGN_IN_LINK_REDIRECT'),
+        // The session guard the link signs in to. Null uses the default guard.
+        'guard' => null,
+        // The middleware group the package appends EndExpiredSignInLinkSessions to. Null to
+        // register it yourself on every session-authenticated route.
+        'middleware_group' => 'web',
     ],
 
     // Where RequireRecentAuthentication sends a browser. Must route to

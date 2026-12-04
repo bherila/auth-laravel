@@ -241,11 +241,12 @@ abstract class RelyingPartyLoginController extends Controller
      *
      * For an application with a sign-in that never involved the provider (Google, a local
      * break-glass password): ending the provider session for it would sign the person out
-     * of every sibling application for no reason.
+     * of every sibling application for no reason. A break-glass session signed in with a
+     * sign-in link is one by default.
      */
     protected function signsOutLocallyOnly(Request $request, ?Authenticatable $user): bool
     {
-        return false;
+        return \BWH\Auth\SignInLinks\SignInLinkSession::present($request);
     }
 
     /** Where to come back to after signing out; the provider validates it against its registered origins. */
