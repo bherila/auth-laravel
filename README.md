@@ -271,7 +271,7 @@ Published config lives at `config/bherila-auth.php`. Important settings:
 - `oauth_login.refuse_unverified_email`: refuse a provider sign-in whose `email_verified` claim is present and not true. Defaults to `true` (see [relying-party login](docs/relying-party-login.md#unverified-provider-addresses)).
 - `oauth_login.require_verified_email`: refuse a provider sign-in unless its `email_verified` claim is true, so an absent claim is refused too. Defaults to `false` (see [requiring proof](docs/relying-party-login.md#requiring-proof)).
 - `password_resets.reset_url`: reset-page URL generated into password reset emails. Defaults to `{APP_URL}/reset-password/{token}?email={email}`.
-- `password_resets.request_url` (`BHERILA_AUTH_PASSWORD_REQUEST_URL`): where the **Reset Password** button on the 2FA "attempt reported" page goes. Defaults to `/forgot-password`, which exists only if the app built that page. An app without local password reset must change it (see "Email 2FA integration").
+- `password_resets.request_url` (`BHERILA_AUTH_PASSWORD_REQUEST_URL`): where the **Reset Password** button on the 2FA "attempt reported" page goes. Defaults to `/forgot-password`, which exists only if the app built that page. An app without local password reset points it at the provider's recovery or sets it empty to leave the button out (see "Email 2FA integration").
 - `two_factor.login_url` (`BHERILA_AUTH_LOGIN_URL`): the "attempt reported" page's **Back to login** link. Defaults to `/login`.
 - `password_resets.verify_email_on_reset`: optionally marks verified-email users verified after a successful reset.
 - `password_resets.redirect_after_reset`: JSON redirect returned after a successful reset.
@@ -541,9 +541,9 @@ After a report from the email, the `two-factor-reported` page offers **Reset Pas
 `password_resets.request_url` (default `/forgot-password`), and **Back to login**
 (`two_factor.login_url`, default `/login`). An application with no local reset page must point
 `BHERILA_AUTH_PASSWORD_REQUEST_URL` at the identity provider's recovery: its `/forgot-password`
-where the provider allows self-service reset, otherwise its sign-in page. The button is always
-shown; an empty or null value leaves it linking to the current address. To remove it, publish
-the views (`--tag=bherila-auth-views`) and edit `two-factor-reported`.
+where the provider allows self-service reset, otherwise its sign-in page. An empty or null value
+leaves the button and its advice out, for an application whose only local password belongs to a
+break-glass account recovered some other way.
 
 The secret needs the `2026_11_15_000000_add_link_secret_hash_to_two_factor_attempts` migration
 (`php artisan vendor:publish --tag=bherila-auth-migrations`, then your reviewed deployment runs

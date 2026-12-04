@@ -10,9 +10,11 @@
         <section style="width: min(100%, 420px); background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 32px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); text-align: center;">
             <h1 style="font-size: 24px; margin: 0 0 12px;">Suspicious Activity Reported</h1>
             <p style="margin: 0; color: #475569;">This login attempt has been flagged for review.</p>
+            @if ($passwordResetUrl !== null)
             <p style="margin: 16px 0 0; color: #475569;">If you believe your account may be at risk, reset your password immediately.</p>
 
             <a href="{{ $passwordResetUrl }}" style="display: block; margin-top: 24px; border-radius: 6px; background: #2563eb; color: white; padding: 10px 16px; font-weight: 600; text-decoration: none;">Reset Password</a>
+            @endif
             <a href="{{ $loginUrl }}" style="display: block; margin-top: 16px; color: #475569; font-size: 14px;">Back to login</a>
         </section>
     </main>
