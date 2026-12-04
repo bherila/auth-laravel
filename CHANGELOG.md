@@ -4,7 +4,10 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.32.7 - 2026-12-04
+
+Additive, with one tightening: passkey deletion now answers to `LocalCredentialPolicy`, as registration
+already did. The reset response gains `signed_in`.
 
 - The 2FA "attempt reported" page leaves out **Reset Password** and its advice when
   `password_resets.request_url` is empty, instead of linking to the current address.
