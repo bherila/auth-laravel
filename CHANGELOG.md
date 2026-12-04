@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.32.8 - 2026-12-04
 
 Break-glass sign-in over SSH. Additive and off by default; one new migration.
 
