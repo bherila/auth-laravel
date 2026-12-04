@@ -14,8 +14,9 @@ use Illuminate\Http\Request;
  * can be active and still be one that must only ever sign in there: a local credential would
  * outlive the provider disabling it, revoking its grant, or requiring a second factor.
  *
- * The package's password-reset, change-password, passkey and two-factor paths consult it. An
- * application's own password-login controller must call it too.
+ * The package's password-reset, change-password, passkey (sign-in, confirmation, registration
+ * and deletion) and two-factor paths consult it. An application's own password-login
+ * controller must call it too.
  */
 interface LocalCredentialPolicy
 {

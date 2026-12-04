@@ -8,6 +8,9 @@ the first entry here is in the git history.
 
 - The 2FA "attempt reported" page leaves out **Reset Password** and its advice when
   `password_resets.request_url` is empty, instead of linking to the current address.
+- `DELETE /api/passkeys/{id}` answers to `LocalCredentialPolicy` as registration already did: an
+  account that may not hold local credentials gets the same `403` ("This account signs in
+  through single sign-on.") and its passkey is kept. Nothing changes under the default `allow`.
 
 ## v0.32.6 - 2026-12-03
 
