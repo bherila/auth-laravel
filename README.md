@@ -274,7 +274,8 @@ Published config lives at `config/bherila-auth.php`. Important settings:
 - `password_resets.request_url` (`BHERILA_AUTH_PASSWORD_REQUEST_URL`): where the **Reset Password** button on the 2FA "attempt reported" page goes. Defaults to `/forgot-password`, which exists only if the app built that page. An app without local password reset points it at the provider's recovery or sets it empty to leave the button out (see "Email 2FA integration").
 - `two_factor.login_url` (`BHERILA_AUTH_LOGIN_URL`): the "attempt reported" page's **Back to login** link. Defaults to `/login`.
 - `password_resets.verify_email_on_reset`: optionally marks verified-email users verified after a successful reset.
-- `password_resets.redirect_after_reset`: JSON redirect returned after a successful reset.
+- `password_resets.redirect_after_reset`: JSON redirect returned after a successful reset that signs the person in.
+- `password_resets.sign_in_after_reset` (`BHERILA_AUTH_PASSWORD_RESET_SIGN_IN`): whether a successful reset signs the device in. Defaults to `true`. Set it to `false` when sign-in requires a second factor (see "Resetting without signing in").
 - `BHERILA_AUTH_PASSWORD_RESET_MAIL_SUBJECT`: optional reset-link mailable subject override.
 - `BHERILA_AUTH_PASSWORD_NOTICE_MAIL_SUBJECT`: optional password reset/change notice subject override.
 - `two_factor.expires_minutes`: 2FA code expiry. Defaults to 15 minutes.
@@ -406,6 +407,31 @@ export function ResetPasswordPage({ token, email }: { token: string; email: stri
 
 The reset email uses `password_resets.reset_url`. Set `BHERILA_AUTH_PASSWORD_RESET_URL` when the app uses a different route shape.
 
+A successful `POST /api/auth/reset-password` answers
+`{"success": true, "message": "...", "redirect": "...", "signed_in": true|false}`. By default it
+signs the device in (`signed_in: true`) and `redirect` is `password_resets.redirect_after_reset`.
+An account `canLogin()` refuses still gets its new password but is not signed in
+(`signed_in: false`, `redirect` is `two_factor.login_url`).
+
+### Resetting without signing in
+
+An application that asks for a second factor at sign-in must not let a reset link skip it: the
+link proves only access to the mailbox. Set `password_resets.sign_in_after_reset` to `false`
+(`BHERILA_AUTH_PASSWORD_RESET_SIGN_IN=false`) and a successful reset:
+
+- saves the new password, sends the notice mail, records the audit entry and dispatches
+  `PasswordReset` as before;
+- does not call `Auth::login()` for anyone;
+- answers the same success JSON with `signed_in: false` and `redirect` set to
+  `two_factor.login_url`, the page where the person signs in again with the new password and
+  their second factor;
+- with `sessions.end_other_sessions_on_password_change` on (the default), ends every session of
+  the account through `UserSessions::endAll()`, straight after the save: there is no device to
+  keep signed in, so a device that was already signed in as the account is signed out too. A
+  database failure there is reported, not returned: the password has already changed. With that
+  setting off, sessions are left as they are; the remember token is rotated either way, as every
+  reset does.
+
 ## Authenticated password change
 
 The package registers `POST /api/change-password` behind `auth` middleware. It expects `current_password`, `password`, and `password_confirmation`, updates the authenticated user's password, sends `PasswordResetNoticeMail`, and returns JSON suitable for `bwh-auth`'s `ChangePasswordForm`.
@@ -443,6 +469,35 @@ change and the password reset end the account's other sessions:
 
 Turning the setting off restores the earlier behaviour: a change keeps the remember token and
 every session, and a reset still rotates the token.
+
+### Ending all of an account's sessions
+
+`BWH\Auth\Services\UserSessions` signs an account out everywhere, for an application's own
+"sign out of all devices" action or when it disables an account. Resolve it from the container:
+
+```php
+$deleted = app(UserSessions::class)->endAll($user);
+```
+
+`endAll()` does three things, and runs each even if an earlier one throws (the first failure is
+then rethrown, a database failure as the `QueryException`):
+
+1. With the `database` session driver, deletes every row in the sessions table whose `user_id`
+   is the account's, this device's included. It returns the number deleted: always `0` with any
+   other driver, or when the table has no `user_id` column.
+2. Rotates the remember token, so every remember-me cookie stops working. An account with no
+   token is not given one.
+3. If the current request is signed in as the account on the default guard, signs it out
+   (`logoutCurrentDevice()`, which forgets its remember-me cookie and announces
+   `CurrentDeviceLogout`), invalidates the session and issues a new CSRF token.
+
+It does not change the password and does not revoke OAuth credentials (see
+`OAuthCredentialOwners::revokeAll()`). **With any other session driver, another device's session
+cannot be found:** it ends only when it expires, or, if the password changes too, at its next
+request through Laravel's `authenticateSessions()` middleware.
+
+`deleteDatabaseSessions($user, $exceptSessionId = null)` is step 1 alone, optionally keeping
+one session; the password change and reset use it to end every session but the device's own.
 
 ## Password confirmation
 

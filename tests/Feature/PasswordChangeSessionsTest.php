@@ -4,12 +4,14 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Services\AbstractAuthAuditLogger;
+use BWH\Auth\Services\UserSessions;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Auth\Events\OtherDeviceLogout;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Cookie\CookieValuePrefix;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\AuthenticateSession;
@@ -306,6 +308,185 @@ class PasswordChangeSessionsTest extends TestCase
 
         // Another device's session, signed in under the old password.
         $this->actingAs($user->fresh())->withSession(['password_hash_web' => $oldHash])->getJson('/probe')->assertUnauthorized();
+    }
+
+    // ---- UserSessions::endAll(): every session of the account, this device's included ----
+
+    #[DefineEnvironment('useDatabaseSessions')]
+    public function test_end_all_deletes_every_database_session_of_the_account_and_rotates_its_remember_token(): void
+    {
+        $user = $this->user();
+        $other = User::create(['name' => 'Other', 'email' => 'other@example.com', 'password' => bcrypt('x')]);
+        $this->otherSession('device-a', $user->id);
+        $this->otherSession('device-b', $user->id);
+        $this->otherSession('someone-else', $other->id);
+
+        $this->assertSame(2, app(UserSessions::class)->endAll($user));
+
+        $this->assertSame(['someone-else'], DB::table('sessions')->pluck('id')->all());
+        $this->assertNotSame('old-remember-token', $user->fresh()->remember_token);
+        $this->assertNotNull($user->fresh()->remember_token);
+        $this->assertTrue(Hash::check('old-password', $user->fresh()->password), 'The password is untouched.');
+    }
+
+    public function test_end_all_gives_no_remember_token_to_an_account_without_one(): void
+    {
+        $user = $this->user(null);
+
+        app(UserSessions::class)->endAll($user);
+
+        $this->assertNull($user->fresh()->remember_token);
+    }
+
+    public function test_end_all_with_another_session_driver_deletes_nothing_but_still_rotates_the_token(): void
+    {
+        $user = $this->user();
+
+        $this->assertSame(0, app(UserSessions::class)->endAll($user));
+
+        $this->assertNotSame('old-remember-token', $user->fresh()->remember_token);
+    }
+
+    #[DefineEnvironment('useDatabaseSessions')]
+    public function test_end_all_signs_out_the_device_signed_in_as_the_account(): void
+    {
+        Route::middleware('web')->post('/end-all', fn () => ['ended' => app(UserSessions::class)->endAll(User::query()->firstOrFail())]);
+        $user = $this->user();
+        $this->otherSession('device-a', $user->id);
+        $guard = Auth::guard();
+        $recaller = $user->id.'|old-remember-token|'.$guard->hashPasswordForCookie($user->getAuthPassword());
+
+        $response = $this->actingAs($user)->withCredentials()->withCookie($guard->getRecallerName(), $recaller)
+            ->postJson('/end-all')->assertOk();
+
+        $this->assertGuest();
+        $this->assertFalse(DB::table('sessions')->where('user_id', $user->id)->exists());
+        $cookie = collect($response->headers->getCookies())->first(fn ($cookie): bool => $cookie->getName() === $guard->getRecallerName());
+        $this->assertNotNull($cookie, 'The remember-me cookie is forgotten.');
+        $this->assertTrue($cookie->isCleared());
+    }
+
+    #[DefineEnvironment('useDatabaseSessions')]
+    public function test_end_all_leaves_a_device_signed_in_as_another_account_alone(): void
+    {
+        $user = $this->user();
+        $other = User::create(['name' => 'Other', 'email' => 'other@example.com', 'password' => bcrypt('x')]);
+        Route::middleware('web')->post('/end-all', fn () => ['ended' => app(UserSessions::class)->endAll($user->fresh())]);
+        $this->otherSession('device-a', $user->id);
+
+        $this->actingAs($other)->postJson('/end-all')->assertOk()->assertJson(['ended' => 1]);
+
+        $this->assertAuthenticatedAs($other);
+    }
+
+    #[DefineEnvironment('useDatabaseSessions')]
+    public function test_delete_database_sessions_keeps_the_named_session(): void
+    {
+        $user = $this->user();
+        $this->otherSession('device-a', $user->id);
+        $this->otherSession('device-b', $user->id);
+
+        $this->assertSame(1, app(UserSessions::class)->deleteDatabaseSessions($user, 'device-b'));
+
+        $this->assertSame(['device-b'], DB::table('sessions')->pluck('id')->all());
+        $this->assertSame('old-remember-token', $user->fresh()->remember_token);
+    }
+
+    // ---- password_resets.sign_in_after_reset off ----
+
+    /** @param  Application  $app */
+    protected function resetWithoutSignIn($app): void
+    {
+        $app['config']->set('session.driver', 'database');
+        $app['config']->set('bherila-auth.password_resets.sign_in_after_reset', false);
+        $app['config']->set('bherila-auth.two_factor.login_url', '/sign-in');
+    }
+
+    #[DefineEnvironment('resetWithoutSignIn')]
+    public function test_a_reset_that_does_not_sign_in_ends_every_session_and_points_at_the_login_page(): void
+    {
+        $user = $this->user();
+        $this->otherSession('device-a', $user->id);
+
+        $this->postJson('/api/auth/reset-password', $this->reset($user))
+            ->assertOk()
+            ->assertJson(['success' => true, 'signed_in' => false, 'redirect' => '/sign-in']);
+
+        $this->assertGuest();
+        $this->assertTrue(Hash::check('a-new-password-123', $user->fresh()->password));
+        $this->assertFalse(DB::table('sessions')->where('user_id', $user->id)->exists());
+        $this->assertNotSame('old-remember-token', $user->fresh()->remember_token);
+    }
+
+    #[DefineEnvironment('resetWithoutSignIn')]
+    public function test_a_reset_that_does_not_sign_in_signs_out_a_device_already_signed_in_as_the_account(): void
+    {
+        $user = $this->user();
+        $payload = $this->reset($user);
+
+        $this->actingAs($user)->postJson('/api/auth/reset-password', $payload)
+            ->assertOk()
+            ->assertJson(['success' => true, 'signed_in' => false]);
+
+        $this->assertGuest();
+        $this->assertFalse(DB::table('sessions')->where('user_id', $user->id)->exists());
+    }
+
+    #[DefineEnvironment('resetWithoutSignIn')]
+    public function test_a_reset_that_does_not_sign_in_reissues_no_remember_me_cookie(): void
+    {
+        $user = $this->user();
+        $guard = Auth::guard();
+        $recaller = $user->id.'|old-remember-token|'.$guard->hashPasswordForCookie($user->getAuthPassword());
+        $payload = $this->reset($user);
+
+        $response = $this->withCredentials()->withCookie($guard->getRecallerName(), $recaller)
+            ->postJson('/api/auth/reset-password', $payload)->assertOk();
+
+        $this->assertGuest();
+        $cookie = collect($response->headers->getCookies())->first(fn ($cookie): bool => $cookie->getName() === $guard->getRecallerName());
+        $this->assertTrue($cookie === null || $cookie->isCleared(), 'No usable remember-me cookie is issued.');
+    }
+
+    /** @param  Application  $app */
+    protected function resetWithoutSignInKeepingSessions($app): void
+    {
+        $this->resetWithoutSignIn($app);
+        $app['config']->set('bherila-auth.sessions.end_other_sessions_on_password_change', false);
+    }
+
+    #[DefineEnvironment('resetWithoutSignInKeepingSessions')]
+    public function test_a_reset_that_does_not_sign_in_keeps_sessions_when_ending_them_is_off(): void
+    {
+        $user = $this->user();
+        $this->otherSession('device-a', $user->id);
+
+        $this->postJson('/api/auth/reset-password', $this->reset($user))
+            ->assertOk()
+            ->assertJson(['success' => true, 'signed_in' => false]);
+
+        $this->assertGuest();
+        $this->assertTrue(DB::table('sessions')->where('id', 'device-a')->exists());
+    }
+
+    #[DefineEnvironment('resetWithoutSignIn')]
+    public function test_a_reset_that_does_not_sign_in_whose_session_store_fails_still_succeeds(): void
+    {
+        $user = $this->user();
+        $this->otherSession('device-a', $user->id);
+        DB::connection()->beforeExecuting(function (string $query, array $bindings): void {
+            if (str_starts_with($query, 'delete from "sessions" where "user_id"')) {
+                throw new QueryException('sqlite', $query, $bindings, new RuntimeException('The session store is down.'));
+            }
+        });
+
+        $this->postJson('/api/auth/reset-password', $this->reset($user))
+            ->assertOk()
+            ->assertJson(['success' => true, 'signed_in' => false]);
+
+        $this->assertGuest();
+        $this->assertTrue(Hash::check('a-new-password-123', $user->fresh()->password));
+        $this->assertTrue(DB::table('sessions')->where('id', 'device-a')->exists(), 'The failure was real.');
     }
 
     private function decryptCookie(string $name, string $value): string

@@ -96,7 +96,7 @@ class PasswordResetTest extends TestCase
             'email' => 'user@example.com',
             'password' => 'new-password-1234',
             'password_confirmation' => 'new-password-1234',
-        ])->assertOk()->assertJson(['success' => true]);
+        ])->assertOk()->assertJson(['success' => true, 'signed_in' => true, 'redirect' => '/']);
 
         $this->assertTrue(Hash::check('new-password-1234', $user->fresh()->password));
         $this->assertAuthenticatedAs($user);
@@ -117,11 +117,34 @@ class PasswordResetTest extends TestCase
             'email' => 'user@example.com',
             'password' => 'new-password-1234',
             'password_confirmation' => 'new-password-1234',
-        ])->assertOk()->assertJson(['success' => true]);
+        ])->assertOk()->assertJson(['success' => true, 'signed_in' => false, 'redirect' => '/login']);
 
         // The reset still happens — a disabled account can take its password back —
         // but it does not hand out a session.
         $this->assertTrue(Hash::check('new-password-1234', $user->fresh()->password));
         $this->assertGuest();
+    }
+
+    public function test_with_sign_in_after_reset_off_the_reset_signs_nobody_in(): void
+    {
+        Mail::fake();
+        Event::fake([PasswordReset::class]);
+        config()->set('bherila-auth.password_resets.sign_in_after_reset', false);
+
+        $user = $this->user();
+        $token = Password::broker()->createToken($user);
+
+        $this->postJson('/api/auth/reset-password', [
+            'token' => $token,
+            'email' => 'user@example.com',
+            'password' => 'new-password-1234',
+            'password_confirmation' => 'new-password-1234',
+        ])->assertOk()->assertJson(['success' => true, 'signed_in' => false, 'redirect' => '/login']);
+
+        // The reset is complete, notice and event included; the person signs in afterwards,
+        // second factor and all.
+        $this->assertTrue(Hash::check('new-password-1234', $user->fresh()->password));
+        $this->assertGuest();
+        Event::assertDispatched(PasswordReset::class);
     }
 }

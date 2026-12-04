@@ -434,6 +434,12 @@ return [
         'reset_url' => env('BHERILA_AUTH_PASSWORD_RESET_URL', env('APP_URL', '').'/reset-password/{token}?email={email}'),
         'request_url' => env('BHERILA_AUTH_PASSWORD_REQUEST_URL', '/forgot-password'),
         'redirect_after_reset' => env('BHERILA_AUTH_PASSWORD_RESET_REDIRECT', '/'),
+        // Whether a successful reset signs this device in. Off: nobody is signed in, the
+        // account's sessions end (this device's too, while sessions.end_other_sessions_on_password_change
+        // is on), and the JSON redirect is two_factor.login_url, so the person signs in again,
+        // second factor included. Turn it off when sign-in requires a second factor a reset
+        // link must not bypass.
+        'sign_in_after_reset' => (bool) env('BHERILA_AUTH_PASSWORD_RESET_SIGN_IN', true),
         'mail_subject' => env('BHERILA_AUTH_PASSWORD_RESET_MAIL_SUBJECT', 'Reset your :app password'),
         'notice_subject' => env('BHERILA_AUTH_PASSWORD_NOTICE_MAIL_SUBJECT', 'Your :app password was changed'),
         'verify_email_on_reset' => false,

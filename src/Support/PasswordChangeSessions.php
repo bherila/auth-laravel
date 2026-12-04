@@ -2,12 +2,12 @@
 
 namespace BWH\Auth\Support;
 
+use BWH\Auth\Services\UserSessions;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -20,6 +20,9 @@ use Illuminate\Support\Str;
  * - Any other driver cannot be enumerated. Laravel's `authenticateSessions()` middleware
  *   ends those sessions instead: each stores the password hash it signed in with, and the
  *   session that made the change stores the new one. Applications must enable it.
+ *
+ * The rows are deleted through {@see UserSessions::deleteDatabaseSessions()}, which also
+ * backs {@see UserSessions::endAll()} (every session, this device's included).
  */
 final class PasswordChangeSessions
 {
@@ -103,23 +106,10 @@ final class PasswordChangeSessions
 
     private static function deleteOtherDatabaseSessions(Request $request, Authenticatable $user): void
     {
-        if (config('session.driver') !== 'database') {
-            return;
-        }
-
-        $connection = DB::connection(config('session.connection'));
-        $table = (string) config('session.table', 'sessions');
         $current = $request->hasSession() ? $request->session()->getId() : null;
 
         try {
-            if (! $connection->getSchemaBuilder()->hasColumn($table, 'user_id')) {
-                return;
-            }
-
-            $connection->table($table)
-                ->where('user_id', $user->getAuthIdentifier())
-                ->when($current !== null, fn ($query) => $query->where('id', '!=', $current))
-                ->delete();
+            app(UserSessions::class)->deleteDatabaseSessions($user, $current);
         } catch (QueryException $exception) {
             // The password has already changed; failing the request now would hide that.
             // Sessions still end through authenticateSessions() where it is enabled.
