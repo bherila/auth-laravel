@@ -23,8 +23,8 @@ use InvalidArgumentException;
  * every limiter here unlimited. An application that defines a limiter of the same name keeps
  * its own, whether it defines it before this package boots or after.
  *
- * Addresses and challenge tokens are hashed before they become cache keys, so the cache
- * never holds a mailbox or a live sign-in token.
+ * Addresses, challenge tokens and sign-in link secrets are hashed before they become cache
+ * keys, so the cache never holds a mailbox or a live sign-in token.
  */
 final class RateLimits
 {
@@ -48,6 +48,9 @@ final class RateLimits
 
     /** Issuing personal API tokens and OAuth apps (`oauth_server.credentials`): per account. */
     public const string CREDENTIALS = 'bherila-auth.credentials';
+
+    /** `GET|POST {prefix}/auth/sign-in-link/{token}`: per IP and per link (break-glass sign-in). */
+    public const string SIGN_IN_LINK = 'bherila-auth.sign-in-link';
 
     public static function register(): void
     {
@@ -83,6 +86,11 @@ final class RateLimits
 
         self::define(self::CREDENTIALS, static fn (Request $request): Limit|array => self::limits('credentials', [
             'account' => self::account($request),
+        ]));
+
+        self::define(self::SIGN_IN_LINK, static fn (Request $request): Limit|array => self::limits('sign_in_link', [
+            'ip' => self::ip($request),
+            'link' => self::hashed(self::routeToken($request)),
         ]));
     }
 
@@ -166,6 +174,13 @@ final class RateLimits
     private static function attemptToken(Request $request): ?string
     {
         $token = $request->input('attempt_token');
+
+        return is_string($token) && $token !== '' ? $token : null;
+    }
+
+    private static function routeToken(Request $request): ?string
+    {
+        $token = $request->route('token');
 
         return is_string($token) && $token !== '' ? $token : null;
     }

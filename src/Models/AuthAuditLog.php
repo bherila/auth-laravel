@@ -63,6 +63,14 @@ class AuthAuditLog extends Model
 
     public const EVENT_PASSWORD_CHANGED = 'password_changed';
 
+    public const EVENT_SIGN_IN_LINK_CREATED = 'sign_in_link_created';
+
+    public const EVENT_SIGN_IN_LINKS_REVOKED = 'sign_in_links_revoked';
+
+    public const EVENT_SIGN_IN_LINK_USED = 'sign_in_link_used';
+
+    public const EVENT_SIGN_IN_LINK_REJECTED = 'sign_in_link_rejected';
+
     /**
      * @var list<string>
      */

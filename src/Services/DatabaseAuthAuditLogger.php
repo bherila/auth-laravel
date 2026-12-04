@@ -179,6 +179,57 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
         ]);
     }
 
+    public function signInLinkCreated(Authenticatable $user, object $link): void
+    {
+        $this->recordWithoutRequest([
+            'event' => AuthAuditLog::EVENT_SIGN_IN_LINK_CREATED,
+            'auth_method' => 'sign_in_link',
+            'succeeded' => true,
+            'user_id' => $this->userId($user),
+            'email' => $this->userEmail($user),
+            // The operator's stated reason for issuing the link.
+            'reason' => data_get($link, 'reason'),
+            'metadata' => $this->signInLinkMeta($link),
+        ]);
+    }
+
+    public function signInLinksRevoked(Authenticatable $user, int $count, ?string $revokedBy): void
+    {
+        $this->recordWithoutRequest([
+            'event' => AuthAuditLog::EVENT_SIGN_IN_LINKS_REVOKED,
+            'auth_method' => 'sign_in_link',
+            'succeeded' => true,
+            'user_id' => $this->userId($user),
+            'email' => $this->userEmail($user),
+            'metadata' => array_filter(['revoked' => $count, 'revoked_by' => $revokedBy], static fn ($value): bool => $value !== null),
+        ]);
+    }
+
+    public function signInLinkUsed(Request $request, Authenticatable $user, object $link): void
+    {
+        $this->record($request, [
+            'event' => AuthAuditLog::EVENT_SIGN_IN_LINK_USED,
+            'auth_method' => 'sign_in_link',
+            'succeeded' => true,
+            'user_id' => $this->userId($user),
+            'email' => $this->userEmail($user),
+            'metadata' => $this->signInLinkMeta($link),
+        ]);
+    }
+
+    public function signInLinkRejected(Request $request, ?Authenticatable $user, ?object $link, string $reason): void
+    {
+        $this->record($request, [
+            'event' => AuthAuditLog::EVENT_SIGN_IN_LINK_REJECTED,
+            'auth_method' => 'sign_in_link',
+            'succeeded' => false,
+            'user_id' => $this->userId($user),
+            'email' => $this->userEmail($user),
+            'reason' => $reason,
+            'metadata' => $link !== null ? $this->signInLinkMeta($link) : null,
+        ]);
+    }
+
     /**
      * Persist one audit row. String fields backed by length-limited columns are
      * clamped so that auditing an event (e.g. a failed login whose reason is a
@@ -198,6 +249,27 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
             'ip_address' => ClientIp::resolve($request),
             'user_agent' => $request->userAgent(),
             'session_id' => $request->hasSession() ? $request->session()->getId() : null,
+        ], $attributes));
+    }
+
+    /**
+     * Persist one audit row for an event with no HTTP request (an operator at the console):
+     * no address, user agent or session.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function recordWithoutRequest(array $attributes): void
+    {
+        foreach (['reason' => 255, 'email' => 255] as $key => $limit) {
+            if (isset($attributes[$key]) && is_string($attributes[$key])) {
+                $attributes[$key] = mb_substr($attributes[$key], 0, $limit);
+            }
+        }
+
+        AuthAuditLog::create(array_merge([
+            'ip_address' => null,
+            'user_agent' => null,
+            'session_id' => null,
         ], $attributes));
     }
 
@@ -227,6 +299,24 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
             'credential_id' => data_get($credential, 'credential_id'),
             'aaguid' => data_get($credential, 'aaguid'),
             'name' => data_get($credential, 'name'),
+        ], static fn ($value): bool => $value !== null && $value !== '');
+
+        return $meta === [] ? null : $meta;
+    }
+
+    /**
+     * What identifies a sign-in link in the audit log. Never its secret or the secret's hash.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function signInLinkMeta(object $link): ?array
+    {
+        $expiresAt = data_get($link, 'expires_at');
+
+        $meta = array_filter([
+            'link_id' => data_get($link, 'id'),
+            'created_by' => data_get($link, 'created_by'),
+            'expires_at' => $expiresAt instanceof \DateTimeInterface ? $expiresAt->format(DATE_ATOM) : $expiresAt,
         ], static fn ($value): bool => $value !== null && $value !== '');
 
         return $meta === [] ? null : $meta;

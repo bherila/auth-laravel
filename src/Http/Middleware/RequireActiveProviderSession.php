@@ -7,6 +7,7 @@ use BWH\Auth\OAuth\Session\ProviderIdentityEnforcement;
 use BWH\Auth\OAuth\Session\ProviderSession;
 use BWH\Auth\OAuth\Session\ProviderSessionExpired;
 use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
+use BWH\Auth\SignInLinks\SignInLinkSession;
 use Closure;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\StatefulGuard;
@@ -30,7 +31,8 @@ use Symfony\Component\HttpFoundation\Response;
  * (see ProviderIdentityEnforcement). Only session (stateful)
  * guards are checked here; bearer credentials have their own enforcement. An
  * account the binding resolver reports as unbound is left to the application's
- * login policy. Unsafe methods always check freshly. Application authorization
+ * login policy. A live break-glass session signed in with a sign-in link (see
+ * SignInLinkSession) is let through unchecked. Unsafe methods always check freshly. Application authorization
  * still runs afterwards: an active identity grants nothing by itself.
  *
  * Pass guard names as parameters when the route authenticates with a guard other
@@ -61,6 +63,13 @@ final readonly class RequireActiveProviderSession
             $guard = $this->auth->guard($name);
             $user = $guard->user();
             if (! $guard instanceof StatefulGuard || $user === null) {
+                continue;
+            }
+            // A live break-glass session, signed in with an operator's sign-in link, never
+            // involved the provider and must keep working while it is unreachable. Its lifetime
+            // is bounded by EndExpiredSignInLinkSessions; once it expires it is checked here
+            // like any other session, and having no provider baseline, ends.
+            if (SignInLinkSession::active($request, $user, $guard)) {
                 continue;
             }
 

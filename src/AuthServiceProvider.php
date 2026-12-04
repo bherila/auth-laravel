@@ -100,6 +100,16 @@ class AuthServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class,
             \BWH\Auth\OAuth\Session\AdoptRememberedProviderLogin::class);
 
+        // Only a sign-in through a break-glass link may carry its session marker: any other
+        // sign-in on the session drops it (the link's own sign-in sets it afterwards).
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class,
+            static function (\Illuminate\Auth\Events\Login $event): void {
+                $guard = \Illuminate\Support\Facades\Auth::guard($event->guard);
+                if ($guard instanceof \Illuminate\Auth\SessionGuard) {
+                    \BWH\Auth\SignInLinks\SignInLinkSession::forget($guard->getSession());
+                }
+            });
+
         $this->publishes([
             __DIR__.'/../config/bherila-auth.php' => config_path('bherila-auth.php'),
         ], 'bherila-auth-config');
@@ -136,6 +146,16 @@ class AuthServiceProvider extends ServiceProvider
                 ->group(__DIR__.'/../routes/auth.php');
         }
 
+        if (config('bherila-auth.routes.enabled', true) && \BWH\Auth\SignInLinks\SignInLinks::enabled()) {
+            Route::prefix(config('bherila-auth.routes.prefix', 'api'))
+                ->middleware(config('bherila-auth.routes.middleware', ['web']))
+                ->group(__DIR__.'/../routes/sign-in-links.php');
+        }
+
+        // Whether or not the feature is on: turning it off must end the break-glass sessions that
+        // already exist. A session without the marker passes straight through.
+        $this->registerSignInLinkSessionMiddleware();
+
         if (config('bherila-auth.audit.routes_enabled', false)) {
             Route::prefix(config('bherila-auth.routes.prefix', 'api'))
                 ->middleware(config('bherila-auth.routes.middleware', ['web']))
@@ -160,7 +180,7 @@ class AuthServiceProvider extends ServiceProvider
         // Registered whether or not a handler is bound, so a scheduled run without one
         // reports the missing handler rather than an unknown command.
         if ($this->app->runningInConsole()) {
-            $this->commands([\BWH\Auth\Console\ConsumeIdentityTombstonesCommand::class, \BWH\Auth\Console\BindOAuthSubjectCommand::class, \BWH\Auth\Console\ProviderIdentityCutoverCommand::class]);
+            $this->commands([\BWH\Auth\Console\ConsumeIdentityTombstonesCommand::class, \BWH\Auth\Console\BindOAuthSubjectCommand::class, \BWH\Auth\Console\ProviderIdentityCutoverCommand::class, \BWH\Auth\Console\SignInLinkCommand::class]);
         }
 
         // Opt-in: an application that manages trusted proxies itself, or has no
@@ -223,6 +243,29 @@ class AuthServiceProvider extends ServiceProvider
                     );
                 }
             });
+        }
+    }
+
+    /**
+     * Append EndExpiredSignInLinkSessions to `sign_in_links.middleware_group` (`web`), so the
+     * break-glass session lifetime is enforced without the application wiring anything.
+     */
+    private function registerSignInLinkSessionMiddleware(): void
+    {
+        $group = config('bherila-auth.sign_in_links.middleware_group', 'web');
+        if (! is_string($group) || $group === '') {
+            return;
+        }
+
+        $kernel = $this->app->make(\Illuminate\Contracts\Http\Kernel::class);
+        if (! $kernel instanceof \Illuminate\Foundation\Http\Kernel) {
+            return;
+        }
+
+        try {
+            $kernel->appendMiddlewareToGroup($group, \BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions::class);
+        } catch (\InvalidArgumentException) {
+            // No such group in this application: it registers the middleware itself.
         }
     }
 
