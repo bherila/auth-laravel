@@ -360,6 +360,8 @@ class ApplicationInvitationClientTest extends TestCase
             'an unknown state' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'opened']]]],
             'an unknown bounce type' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_type' => 'permanent']]]],
             'a bounce without a type' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_type' => null]]]],
+            'no bounce type member' => [['invitation' => [...$ok, 'delivery' => ['state' => 'delivered', 'at' => '2026-10-12T12:03:00Z']]]],
+            'no time member' => [['invitation' => [...$ok, 'delivery' => ['state' => 'delivered', 'bounce_type' => null]]]],
             'a type without a bounce' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'delivered']]]],
             'no time' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'at' => null]]]],
             'a time with an offset' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'at' => '2026-10-12T12:03:00+00:00']]]],

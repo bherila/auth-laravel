@@ -283,8 +283,11 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         if ($delivery === null) {
             return null;
         }
-        if (! is_array($delivery) || ! in_array($state = $delivery['state'] ?? null, InvitationDelivery::STATES, true)
-            || ! in_array($bounceType = $delivery['bounce_type'] ?? null, [null, ...InvitationDelivery::BOUNCE_TYPES], true)
+        // `bounce_type` is null for every state but `bounced`, and present for all of them: a
+        // delivery without it is a malformed answer, not a delivery that did not bounce.
+        if (! is_array($delivery) || ! array_key_exists('bounce_type', $delivery)
+            || ! in_array($state = $delivery['state'] ?? null, InvitationDelivery::STATES, true)
+            || ! in_array($bounceType = $delivery['bounce_type'], [null, ...InvitationDelivery::BOUNCE_TYPES], true)
             || ($state === 'bounced') !== ($bounceType !== null)
             || ($at = self::expiresAt($delivery['at'] ?? null)) === null) {
             throw self::invalidResponse();

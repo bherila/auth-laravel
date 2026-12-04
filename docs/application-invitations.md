@@ -241,7 +241,7 @@ the `id` an integer (the same id for resend, revoke and status), `status` exactl
 (any of `pending`, `expired`, `revoked` or `accepted` for status),
 `expires_at` a UTC `Y-m-d\TH:i:s\Z` instant, `link` an absolute HTTPS URL without credentials (loopback HTTP in `local` and `testing`), and
 `email_sent` a boolean. A status answer's `delivery` may be absent or null; otherwise its `state`
-must be one of the four, `bounce_type` `hard` or `soft` exactly when `state` is `bounced`,
+must be one of the four, `bounce_type` present, and `hard` or `soft` exactly when `state` is `bounced` (null otherwise),
 and `at` a UTC instant.
 
 ## Testing an application
