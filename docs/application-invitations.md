@@ -6,7 +6,7 @@ only**, with no roles. What they may do inside the application is still the appl
 decide, usually when they first sign in.
 
 This package supplies the client for the provider's invitation endpoints (create, resend, revoke,
-and the actor's invite authority), for this application's own
+status with email delivery, and the actor's invite authority), for this application's own
 [invite codes and allowances](#invite-codes-and-allowances), and in-memory fakes for application
 tests. Nothing calls the provider until the application does,
 and the provider refuses every application until an operator enables it there.
@@ -82,6 +82,16 @@ $issued->emailSent;  // whether the provider's email was accepted for delivery
 
 $resent = app(ApplicationInvitations::class)->resend($manager->oauth_subject, $issued->id);   // new link and expiry
 $revoked = app(ApplicationInvitations::class)->revoke($manager->oauth_subject, $issued->id);  // RevokedInvitation{id, status: 'revoked'}
+
+// Where the invitation stands now, and whether its email arrived. Changes nothing.
+$status = app(ApplicationInvitations::class)->status($manager->oauth_subject, $issued->id);
+$status->status;     // 'pending', 'expired', 'revoked' (a superseded one too) or 'accepted'
+$status->expiresAt;  // DateTimeImmutable, UTC
+$status->delivery;   // InvitationDelivery, or null when the provider recorded no email
+$status->delivery?->state;         // 'sent_to_provider', 'delivered', 'bounced' or 'complained'
+$status->delivery?->bounceType;    // 'hard' or 'soft' for a bounce, otherwise null
+$status->delivery?->bounceReason;  // the mail service's text for a bounce, or null: render it escaped
+$status->delivery?->at;            // DateTimeImmutable, UTC, when it reached that state
 ```
 
 - **Create** supersedes this application's pending invitation to the same address. The answer is
@@ -89,6 +99,17 @@ $revoked = app(ApplicationInvitations::class)->revoke($manager->oauth_subject, $
 - **Resend** works on a pending or expired invitation; the old link stops working at once.
 - **Revoke** is idempotent. An accepted invitation cannot be revoked: remove the person's access in
   the application instead.
+- **Status** reads one invitation and the delivery of the newest email sent about it (the
+  invitation, or a code that proves the address); it carries no link. `sent_to_provider` means only
+  that the provider's mail service took the message: mail the provider sends over SMTP stays there.
+  A state only ever moves to a stronger claim, so a late `delivered` never hides a bounce. A `hard`
+  bounce means the address needs correcting; a resend starts a new email with nothing known about
+  it. Needs auth-manager with the status endpoint; an older provider answers `unavailable` (404).
+
+**`bounceReason` is third-party plain text** from the provider's mail service, sanitized by the
+provider (no control or bidirectional characters, addresses replaced by `[address]`, at most 500
+characters). Render it escaped (`{{ $status->delivery->bounceReason }}` in Blade, never `{!! !!}`),
+never as HTML or Markdown, and never pass it to an agent or a prompt as instructions.
 
 The link is not a property of `IssuedInvitation`, so no way of turning one into text or an array
 (`json_encode()`, `print_r()`, `var_export()`, `serialize()`, an array cast, `dump()`) discloses
@@ -185,6 +206,7 @@ The invitation calls `POST` to the issuer:
 | Create | `/api/application-invitations` | `{"email":"<address>"}` | `201` |
 | Resend | `/api/application-invitations/{id}/resend` | `{}` | `200` |
 | Revoke | `/api/application-invitations/{id}/revoke` | `{}` | `200` |
+| Status | `/api/application-invitations/{id}/status` | `{}` | `200` |
 | Authority | `/api/application-invitations/authority` | `{}` | `200` |
 
 Codes and allowances `POST` the same way under `/api/application-invite-codes` and
@@ -218,9 +240,13 @@ verifier, so an assertion the provider would refuse fails the suite.
 
 Requests never follow redirects, are bounded in connect and total time, and read at most 16 KiB of
 any answer (2 MiB for a code or allowance list). Invitation answers are checked field by field: the status must be `201` or `200` as above,
-the `id` an integer (the same id for resend and revoke), `status` exactly `pending` or `revoked`,
+the `id` an integer (the same id for resend, revoke and status), `status` exactly `pending` or `revoked`
+(any of `pending`, `expired`, `revoked` or `accepted` for status),
 `expires_at` a UTC `Y-m-d\TH:i:s\Z` instant, `link` an absolute HTTPS URL without credentials (loopback HTTP in `local` and `testing`), and
-`email_sent` a boolean.
+`email_sent` a boolean. A status answer's `delivery` may be absent or null; otherwise its `state`
+must be one of the four, `bounce_type` `hard` or `soft` exactly when `state` is `bounced`,
+`bounce_reason` null or, for a bounce only, a non-empty string of at most 500 characters, and `at`
+a UTC instant.
 
 ## Testing an application
 
@@ -229,6 +255,7 @@ of the client and returns it:
 
 ```php
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationError;
+use BWH\Auth\OAuth\Invitations\InvitationDelivery;
 use BWH\Auth\Testing\FakeApplicationInvitations;
 
 $invitations = FakeApplicationInvitations::swap();
@@ -245,6 +272,10 @@ $invitations->refuseNext('resend', ApplicationInvitationError::InvitationNotPend
 $invitations->respondNext('create', $issuedInvitation);
 
 $invitations->accept(1);            // the recipient accepted: revoke and resend now refuse
+
+// What the provider's mail service says about invitation 1's newest email, as status() answers it.
+$invitations->withDelivery(1, new InvitationDelivery('bounced', 'hard', 'Mailbox unknown', new DateTimeImmutable('2026-10-12T12:03:00Z')));
+$invitations->refuseNext('status', ApplicationInvitationError::InvitationNotFound);
 
 // The provider's invite rules for one actor: authority() answers them, create() enforces and spends.
 $invitations->withAuthority($manager->oauth_subject, new InviteAuthority(inForce: true, allowed: true, remaining: 2));
@@ -265,7 +296,9 @@ pending invitation to the same address (case-insensitive) and returns a new link
 (`https://identity.example.test/invitations/fake-…`); resend and revoke answer
 `invitation_not_found` for an id it did not create; resend refuses a revoked or accepted invitation;
 revoke refuses an accepted one and is otherwise idempotent; invitations expire seven days after
-their create or resend (it follows the test clock). It refuses an address that fails
+their create or resend (it follows the test clock); `status()` answers `invitation_not_found` for an
+id it did not create, and otherwise the invitation with the delivery `withDelivery()` gave it, which
+is none until then and none again after a resend. It refuses an address that fails
 `FILTER_VALIDATE_EMAIL` with `invalid_request` (422), and checks arguments exactly as the client
 does. Without `withAuthority()`, `authority()` answers that no provider rules are in force. It
 sends nothing over HTTP.

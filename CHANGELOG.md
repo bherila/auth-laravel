@@ -6,6 +6,26 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+Invitation status with email delivery. Additive, with one change for custom implementations:
+`ApplicationInvitations` gains `status()`, so a class of your own that implements it must add the
+method (the bundled client and `FakeApplicationInvitations` have it).
+
+- `ApplicationInvitations::status($actorSubject, $invitationId)` reads one of this application's
+  invitations (`InvitationStatus`: `id`, `status` of `pending`, `expired`, `revoked` or `accepted`,
+  `expiresAt`) and what the provider's mail service last said about its newest email
+  (`delivery`, an `InvitationDelivery` with `state` `sent_to_provider`, `delivered`, `bounced` or
+  `complained`, `bounceType` `hard` or `soft`, `bounceReason` and `at`; null when no email was
+  recorded or the provider does not report it). `bounceReason` is third-party plain text: render it
+  escaped. Another application's invitation is `ApplicationInvitationNotFound`.
+- `FakeApplicationInvitations` answers `status()`, `withDelivery()` sets an invitation's delivery,
+  and `respondNext()` and `refuseNext()` accept `status`.
+
+Needs an auth-manager release with `POST /api/application-invitations/{id}/status`; an older
+provider answers `status()` with `ApplicationInvitationUnavailable` (404). Nothing else changes. No
+migrations.
+
+Also in this release:
+
 - The 2FA "attempt reported" page leaves out **Reset Password** and its advice when
   `password_resets.request_url` is empty, instead of linking to the current address.
 

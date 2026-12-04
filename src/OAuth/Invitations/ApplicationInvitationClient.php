@@ -67,6 +67,9 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
 
     private const MAX_LINK_LENGTH = 2048;
 
+    /** The provider keeps at most 500 code points of a mail service's bounce text. */
+    private const MAX_BOUNCE_REASON_LENGTH = 500;
+
     private const MAX_TOKEN_LENGTH = 8192;
 
     /** A token is not reused within this many seconds of its expiry. */
@@ -112,6 +115,22 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         }
 
         return new RevokedInvitation($invitationId, 'revoked');
+    }
+
+    public function status(string $actorSubject, int $invitationId): InvitationStatus
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::id($invitationId);
+
+        $invitation = $this->call(self::PATH.'/'.$invitationId.'/status', '{}', $actorSubject, 200)['invitation'] ?? null;
+        if (! is_array($invitation) || ($invitation['id'] ?? null) !== $invitationId
+            || ! in_array($status = $invitation['status'] ?? null, InvitationStatus::STATUSES, true)
+            || ($expiresAt = self::expiresAt($invitation['expires_at'] ?? null)) === null) {
+            throw self::invalidResponse();
+        }
+
+        // Absent from a provider that does not report delivery: the same as nothing recorded.
+        return new InvitationStatus($invitationId, $status, $expiresAt, self::delivery($invitation['delivery'] ?? null));
     }
 
     public function authority(string $actorSubject): InviteAuthority
@@ -254,6 +273,30 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         }
 
         return $removed;
+    }
+
+    /**
+     * The newest email's delivery state, or null. A bounce reason is kept only for a bounce, as
+     * valid UTF-8 of bounded length; it stays third-party plain text.
+     *
+     * @throws ApplicationInvitationUnavailable
+     */
+    private static function delivery(#[SensitiveParameter] mixed $delivery): ?InvitationDelivery
+    {
+        if ($delivery === null) {
+            return null;
+        }
+        if (! is_array($delivery) || ! in_array($state = $delivery['state'] ?? null, InvitationDelivery::STATES, true)
+            || ! in_array($bounceType = $delivery['bounce_type'] ?? null, [null, ...InvitationDelivery::BOUNCE_TYPES], true)
+            || ! (($reason = $delivery['bounce_reason'] ?? null) === null
+                || (is_string($reason) && $reason !== '' && mb_check_encoding($reason, 'UTF-8') && mb_strlen($reason, 'UTF-8') <= self::MAX_BOUNCE_REASON_LENGTH))
+            || ($state === 'bounced') !== ($bounceType !== null)
+            || ($reason !== null && $state !== 'bounced')
+            || ($at = self::expiresAt($delivery['at'] ?? null)) === null) {
+            throw self::invalidResponse();
+        }
+
+        return new InvitationDelivery($state, $bounceType, $reason, $at);
     }
 
     /** @throws ApplicationInvitationUnavailable */
