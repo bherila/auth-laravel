@@ -7,12 +7,14 @@ use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
 use BWH\Auth\Mail\PasswordResetConfirmationMail;
 use BWH\Auth\Mail\PasswordResetNoticeMail;
+use BWH\Auth\Services\UserSessions;
 use BWH\Auth\Support\PasswordChangeSessions;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\PasswordResetLinkSent;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -81,7 +83,8 @@ class PasswordResetController extends Controller
         $resetUser = null;
         $refused = false;
         $newPassword = $validated['password'];
-        $status = Password::broker()->reset($this->brokerCredentials($validated), function ($user, string $password) use (&$resetUser, &$refused, $request): void {
+        $signIn = (bool) config('bherila-auth.password_resets.sign_in_after_reset', true);
+        $status = Password::broker()->reset($this->brokerCredentials($validated), function ($user, string $password) use (&$resetUser, &$refused, $request, $signIn): void {
             // A token issued before the account was bound to the provider (or before the
             // application started refusing local credentials) must not set a password now.
             if ($user instanceof Authenticatable && ! app(LocalCredentialPolicy::class)->mayUseLocalCredentials($user, $request)) {
@@ -112,8 +115,17 @@ class PasswordResetController extends Controller
             // Straight after the save, which also rotated the remember token: the mail, audit,
             // event and sign-in below can all throw, and the password has already changed.
             // This device signs in afterwards, so its cookie is reissued then.
-            if ($user instanceof Authenticatable) {
+            if ($user instanceof Authenticatable && $signIn) {
                 PasswordChangeSessions::endOtherDatabaseSessions($request, $user);
+            } elseif ($user instanceof Authenticatable && PasswordChangeSessions::enabled()) {
+                // Nobody is signed in by this reset, so no session is kept: this device is
+                // signed out too if it was signed in as the account.
+                try {
+                    app(UserSessions::class)->endAll($user);
+                } catch (QueryException $exception) {
+                    // As endOtherDatabaseSessions(): the password has already changed.
+                    report($exception);
+                }
             }
 
             $resetUser = $user;
@@ -134,6 +146,7 @@ class PasswordResetController extends Controller
         }
 
         $redirect = config('bherila-auth.password_resets.redirect_after_reset', '/');
+        $signedIn = false;
 
         if ($resetUser instanceof Authenticatable) {
             $appName = config('app.name', 'Application');
@@ -145,10 +158,13 @@ class PasswordResetController extends Controller
 
             // The reset itself is allowed to finish — a disabled account should still be
             // able to take its password back — but completing one is not a way around
-            // canLogin(), which gates every login this package performs.
-            if ($this->userPolicy->canLogin($resetUser, $request)) {
+            // canLogin(), which gates every login this package performs. With
+            // sign_in_after_reset off it is not a login at all: an application whose sign-in
+            // asks for a second factor must not let a reset link skip it.
+            if ($signIn && $this->userPolicy->canLogin($resetUser, $request)) {
                 Auth::login($resetUser);
                 $request->session()->regenerate();
+                $signedIn = true;
 
                 // The other sessions ended at the save; this device keeps a remember-me
                 // cookie it already held, now carrying the rotated token.
@@ -162,6 +178,7 @@ class PasswordResetController extends Controller
             'success' => true,
             'message' => __($status),
             'redirect' => $redirect,
+            'signed_in' => $signedIn,
         ]);
     }
 

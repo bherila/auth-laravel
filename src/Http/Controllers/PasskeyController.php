@@ -87,6 +87,10 @@ class PasskeyController extends Controller
 
     public function destroy(Request $request, int $id): JsonResponse
     {
+        // Removing a passkey changes the account's local credentials as adding one does:
+        // an account that may not hold them manages its credentials at the provider.
+        $this->refuseUnlessLocalCredentialsAllowed($request);
+
         $credential = PasskeyCredential::query()
             ->where('id', $id)
             ->where('user_id', Auth::id())
@@ -202,7 +206,10 @@ class PasskeyController extends Controller
         return RequirePasswordConfirmation::refusal($request);
     }
 
-    /** A passkey is a local credential: an account that may not hold one cannot add one. */
+    /**
+     * A passkey is a local credential: an account that may not hold one cannot add or remove
+     * one, or confirm with one. 403 with the message the other local-credential paths use.
+     */
     private function refuseUnlessLocalCredentialsAllowed(Request $request): void
     {
         $user = $request->user();

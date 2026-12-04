@@ -4,6 +4,7 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Contracts\LocalCredentialPolicy;
 use BWH\Auth\Mail\PasswordResetConfirmationMail;
+use BWH\Auth\Models\PasskeyCredential;
 use BWH\Auth\Models\TwoFactorAttempt;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
@@ -171,6 +172,53 @@ final class LocalCredentialPolicyTest extends TestCase
         $this->actingAs($user)->postJson('/api/passkeys/register', ['credential' => ['id' => 'x']])->assertForbidden();
         // Nor can it confirm a password it may not use, so the refusal is not a 423 loop.
         $this->actingAs($user)->postJson('/api/auth/confirm-password', ['password' => 'old-password-1'])->assertForbidden();
+    }
+
+    private function passkey(User $user): PasskeyCredential
+    {
+        return PasskeyCredential::create([
+            'user_id' => $user->id, 'credential_id' => 'credential-'.$user->id, 'public_key' => base64_encode('synthetic-key'),
+            'counter' => 0, 'rp_id' => 'localhost', 'name' => 'Synthetic device',
+        ]);
+    }
+
+    public function test_refuse_answers_every_passkey_management_route_with_the_same_refusal(): void
+    {
+        $this->refuse();
+        $user = $this->user(true);
+        $passkey = $this->passkey($user);
+        $refusal = ['message' => 'This account signs in through single sign-on.'];
+
+        $this->actingAs($user)->postJson('/api/passkeys/register/options')->assertForbidden()->assertJson($refusal);
+        $this->actingAs($user)->postJson('/api/passkeys/register', ['credential' => ['id' => 'x']])->assertForbidden()->assertJson($refusal);
+        $this->actingAs($user)->deleteJson('/api/passkeys/'.$passkey->id)->assertForbidden()->assertJson($refusal);
+
+        $this->assertTrue(PasskeyCredential::query()->whereKey($passkey->id)->exists());
+    }
+
+    public function test_refuse_lets_an_unbound_account_manage_its_passkeys(): void
+    {
+        $this->refuse();
+        $user = $this->user(false);
+        $passkey = $this->passkey($user);
+
+        $this->actingAs($user)->postJson('/api/auth/confirm-password', ['password' => 'old-password-1'])->assertOk();
+        $this->actingAs($user)->postJson('/api/passkeys/register/options')->assertOk();
+        // Past the policy and the confirmation: refused only as an invalid attestation.
+        $this->actingAs($user)->postJson('/api/passkeys/register', ['credential' => ['id' => 'x']])->assertStatus(422);
+        $this->actingAs($user)->deleteJson('/api/passkeys/'.$passkey->id)->assertOk()->assertJson(['success' => true]);
+
+        $this->assertFalse(PasskeyCredential::query()->whereKey($passkey->id)->exists());
+    }
+
+    public function test_by_default_a_bound_account_can_delete_its_passkey(): void
+    {
+        $user = $this->user(true);
+        $passkey = $this->passkey($user);
+
+        $this->actingAs($user)->deleteJson('/api/passkeys/'.$passkey->id)->assertOk();
+
+        $this->assertFalse(PasskeyCredential::query()->whereKey($passkey->id)->exists());
     }
 
     public function test_refuse_fails_a_two_factor_login_for_a_bound_account(): void

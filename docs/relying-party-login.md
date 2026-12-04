@@ -233,9 +233,10 @@ to choose:
 
 - `allow` (default). No change.
 - `refuse`. An account the `ProviderBindingResolver` reports as bound, or whose binding is
-  broken, cannot request or complete a password reset, change its password, add or use a
-  passkey, or finish a two-factor password sign-in. A reset request for it answers exactly
-  like one for an unknown address. Unbound accounts are unaffected.
+  broken, cannot request or complete a password reset, change its password, add, remove or
+  use a passkey, or finish a two-factor password sign-in. A reset request for it answers exactly
+  like one for an unknown address; the signed-in passkey routes (register options, register,
+  delete, confirm) answer `403`. Unbound accounts are unaffected.
 
 Use `refuse` when every person signs in through the provider and local accounts exist only
 for break-glass. A local credential would otherwise outlive the provider disabling the

@@ -8,6 +8,20 @@ the first entry here is in the git history.
 
 - The 2FA "attempt reported" page leaves out **Reset Password** and its advice when
   `password_resets.request_url` is empty, instead of linking to the current address.
+- `UserSessions::endAll($user)` signs an account out everywhere: it deletes all of the
+  account's `database` session rows (returning the count; `0` with other drivers), rotates its
+  remember token and signs out the current device when it is signed in as the account.
+  `deleteDatabaseSessions()` is the row deletion alone, now also behind the password change and
+  reset. See [ending all of an account's sessions](README.md#ending-all-of-an-accounts-sessions).
+- `password_resets.sign_in_after_reset` (`BHERILA_AUTH_PASSWORD_RESET_SIGN_IN`, default `true`).
+  Set to `false`, a successful reset signs nobody in, ends the account's sessions (this device's
+  included, while `sessions.end_other_sessions_on_password_change` is on) and answers with
+  `redirect` set to `two_factor.login_url`, so a reset link cannot bypass a second factor at
+  sign-in. Every successful reset response now carries `signed_in`. See
+  [resetting without signing in](README.md#resetting-without-signing-in).
+- `DELETE /api/passkeys/{id}` answers to `LocalCredentialPolicy` as registration already did: an
+  account that may not hold local credentials gets the same `403` ("This account signs in
+  through single sign-on.") and its passkey is kept. Nothing changes under the default `allow`.
 
 ## v0.32.6 - 2026-12-03
 
