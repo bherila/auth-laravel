@@ -6,6 +6,19 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+Recovery epoch columns on Passport's connection (#150). Run the new migration.
+
+- `2026_11_24_000000_add_provider_epoch_columns` now adds `provider_epoch` to the OAuth tables on
+  Passport's configured connection (`passport.connection`), where Passport reads them, and keeps
+  `provider_remembered_logins.epoch` on the application connection. As published in v0.32.0 it altered
+  the application connection only, so an application with a separate Passport connection issued
+  credentials without an epoch.
+- New migration: `2026_12_05_000000_add_provider_epoch_columns_on_passport_connection` repairs an
+  application that already ran the v0.32.0 copy: that migration is recorded as run, so correcting it
+  cannot reach it. Adds only absent nullable columns, so it is a no-op elsewhere; legacy rows keep a null
+  epoch and are not compared. Rollback is a no-op and keeps captured epochs. Unused `provider_epoch`
+  columns the v0.32.0 copy added on the application connection are left in place.
+
 Provider-issued "view as" (bherila/auth-manager#174). Additive and off by default; no migration. Needs an
 identity provider that offers it.
 

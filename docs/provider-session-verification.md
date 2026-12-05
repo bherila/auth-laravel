@@ -146,8 +146,11 @@ raised on every restore.
   after a restore, against the restored data.
 - Anything captured with no epoch is not compared: credentials from before the provider sent
   one, or from a provider that sends none. It keeps working until it ends on its own.
-- Run the migration `2026_11_24_000000_add_provider_epoch_columns`. Until it runs, credentials
-  and remembered logins are recorded without an epoch. Browser sessions need no migration.
+- Run the migrations `2026_11_24_000000_add_provider_epoch_columns` and
+  `2026_12_05_000000_add_provider_epoch_columns_on_passport_connection`. Until they run,
+  credentials and remembered logins are recorded without an epoch. Browser sessions need no
+  migration. The OAuth columns are added on Passport's connection (`passport.connection`),
+  remembered logins on the application connection.
 
 Provider subjects are opaque strings: an existing account's subject may be its decimal id,
 and a newer account's a random ULID. Never parse or compare a subject as a number.
