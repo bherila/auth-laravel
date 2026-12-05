@@ -16,8 +16,9 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * The signed-in account is the person viewed as; this says who is really at the keyboard, why,
  * and until when. Use {@see banner()} for the page, {@see actor()} for the application's own audit
  * rows, {@see refuseCredentialIssuance()} before minting anything that signs in as the account,
- * and the `NotImpersonating` middleware for routes that must never run as someone else. `EnforceImpersonation` ends the session at its
- * deadline, when the provider says it has ended, or when the feature is turned off.
+ * and the `NotImpersonating` middleware for routes that must never run as someone else.
+ * `EnforceImpersonation` ends the session at its deadline, when the provider says it has ended,
+ * or when the feature is turned off.
  */
 final readonly class ImpersonationContext
 {
