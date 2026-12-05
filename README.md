@@ -727,7 +727,10 @@ API in the same application.
 
 The package migration `2026_09_02_000000_add_oauth_server_metadata` adds the reusable
 Passport client registration fields and authorization-code, access-token, and refresh-token
-resource-binding fields when they are absent. Refresh tokens retain their resource directly,
+resource-binding fields when they are absent, on Passport's configured connection
+(`passport.connection`). An application with a separate Passport connection that ran it before
+it followed that connection also needs `2026_12_05_000000_add_bherila_auth_columns_on_passport_connection`.
+Refresh tokens retain their resource directly,
 so Passport may purge an expired access-token row without invalidating a longer-lived refresh.
 Publish and run migrations before enabling the server. If an application uses custom
 column names or a custom Passport client model, configure `auth_code_resource_column`,
