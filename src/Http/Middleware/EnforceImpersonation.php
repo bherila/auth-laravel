@@ -64,6 +64,10 @@ final readonly class EnforceImpersonation
             } catch (ProviderSessionExpired) {
                 $status = null;
             } catch (ProviderStatusUnavailable $unavailable) {
+                // Ending local access needs no confirmation that it is still valid.
+                if ($this->signsOut($request)) {
+                    return $next($request);
+                }
                 Log::warning('Impersonated session could not be verified.', ['reason' => $unavailable->reason]);
                 abort(503, 'Verification is unavailable. Please retry.', ['Retry-After' => '30', 'Cache-Control' => 'private, no-store']);
             }
@@ -107,7 +111,10 @@ final readonly class EnforceImpersonation
     /** End the session here, then send the browser to end the impersonation at the provider. */
     private function end(Request $request, Guard $guard, ?ImpersonationContext $context): Response
     {
-        if (method_exists($guard, 'logout')) {
+        // This browser only: the target's own remembered logins elsewhere stay valid.
+        if (method_exists($guard, 'logoutCurrentDevice')) {
+            $guard->logoutCurrentDevice();
+        } elseif (method_exists($guard, 'logout')) {
             $guard->logout();
         }
         $request->session()->invalidate();

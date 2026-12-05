@@ -5,6 +5,7 @@ namespace BWH\Auth\Tests\Feature;
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
 use BWH\Auth\Http\Middleware\EnforceImpersonation;
 use BWH\Auth\Http\Middleware\NotImpersonating;
+use BWH\Auth\Http\Middleware\RequirePasswordConfirmation;
 use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Impersonation\ImpersonationLaunch;
@@ -205,6 +206,54 @@ class ImpersonationTest extends TestCase
         $this->actingAs($person)->post('/private')->assertOk();
         $this->get('/billing')->assertOk();
         $this->assertNull(ImpersonationContext::current(request()));
+    }
+
+    public function test_proof_from_an_earlier_login_in_this_browser_does_not_carry_into_a_view_as(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $this->withSession([
+            'auth.password_confirmed_at' => time(),
+            RequirePasswordConfirmation::PASSKEY_SESSION_KEY => ['at' => time()],
+            AuthenticationContext::SESSION_KEY => ['amr' => ['pwd']],
+        ]);
+
+        $this->viewAs()->assertRedirect('/');
+
+        $this->assertNull(session('auth.password_confirmed_at'));
+        $this->assertNull(session(RequirePasswordConfirmation::PASSKEY_SESSION_KEY));
+        $this->assertNull(session(AuthenticationContext::SESSION_KEY));
+        $this->assertNotNull(session(ImpersonationContext::SESSION_KEY));
+    }
+
+    public function test_ending_a_view_as_keeps_the_targets_remembered_logins(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $target->forceFill(['remember_token' => 'synthetic-remember-token'])->save();
+
+        $this->viewAs();
+        $this->post('/logout');
+        $this->assertSame('synthetic-remember-token', $target->fresh()->remember_token);
+
+        $this->viewAs();
+        $this->statusAnswers($this->activeStatus());
+        $this->travelTo(Carbon::parse('2026-12-05T12:15:00Z'));
+        $this->get('/private');
+        $this->assertGuest();
+        $this->assertSame('synthetic-remember-token', $target->fresh()->remember_token);
+    }
+
+    public function test_stop_viewing_as_works_while_the_provider_is_unavailable(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $this->viewAs();
+
+        $this->statusAnswer = 500;
+        $this->travel(61)->seconds();
+        $this->post('/logout')->assertRedirectContains('impersonation='.self::IMPERSONATION);
+        $this->assertGuest();
     }
 
     public function test_stop_viewing_as_ends_the_session_here_and_the_impersonation_at_the_provider(): void

@@ -159,6 +159,16 @@ abstract class RelyingPartyLoginController extends Controller
             app(ProviderSession::class)->prepareRememberedLogin($request, $guard, $account,
                 $identity->provider, $identity->subject, $identity->credentialVersion, $identity->recoveryEpoch);
         }
+        if ($impersonation !== null) {
+            // A view-as session starts from nothing: whatever this browser proved before (a
+            // password or passkey confirmation, a provider authentication context, another
+            // login) must not pass any gate as the target. Only where to land survives.
+            $intended = $request->session()->get('url.intended');
+            $request->session()->invalidate();
+            if (is_string($intended)) {
+                $request->session()->put('url.intended', $intended);
+            }
+        }
         $guard->login($account, $remember);
         $request->session()->regenerate();
 
@@ -212,7 +222,8 @@ abstract class RelyingPartyLoginController extends Controller
         // leaves the actor's own provider session alone and returns them to its directory.
         $impersonation = ImpersonationContext::current($request);
         if ($impersonation !== null) {
-            $this->sessionGuard()->logout();
+            // This browser only: the target's own remembered logins elsewhere stay valid.
+            $this->sessionGuard()->logoutCurrentDevice();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
             $this->afterLocalSignOut($request, $user);
