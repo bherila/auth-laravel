@@ -38,6 +38,28 @@ use BWH\Auth\OAuth\Introspection\RemoteOAuthTokenIntrospector;
 
 class AuthServiceProvider extends ServiceProvider
 {
+    /**
+     * Passport's session routes that read, authorize, mint or manage a person's OAuth
+     * credentials: refused to a session viewing as someone. Denying an authorization stays open.
+     */
+    private const PASSPORT_ROUTES_REFUSED_WHILE_IMPERSONATING = [
+        'passport.authorizations.authorize',
+        'passport.authorizations.approve',
+        'passport.device',
+        'passport.device.authorizations.authorize',
+        'passport.device.authorizations.approve',
+        'passport.token.refresh',
+        'passport.tokens.index',
+        'passport.tokens.destroy',
+        'passport.clients.index',
+        'passport.clients.store',
+        'passport.clients.update',
+        'passport.clients.destroy',
+        'passport.personal.tokens.index',
+        'passport.personal.tokens.store',
+        'passport.personal.tokens.destroy',
+    ];
+
     public function register(): void
     {
         $this->app->bindIf(\BWH\Auth\OAuth\IdentityNamespaceResolver::class, \BWH\Auth\OAuth\ConfiguredIdentityNamespaceResolver::class);
@@ -158,6 +180,7 @@ class AuthServiceProvider extends ServiceProvider
         $this->registerSignInLinkSessionMiddleware();
         // Likewise for a provider-issued "view as": turning it off ends the sessions under one.
         $this->registerImpersonationMiddleware();
+        $this->registerImpersonationGuards();
 
         if (config('bherila-auth.audit.routes_enabled', false)) {
             Route::prefix(config('bherila-auth.routes.prefix', 'api'))
@@ -293,6 +316,34 @@ class AuthServiceProvider extends ServiceProvider
         } catch (\InvalidArgumentException) {
             // No such group in this application: it registers the middleware itself.
         }
+    }
+
+    /**
+     * Deny `impersonation.denied_abilities` to a request running under a provider-issued "view
+     * as", and refuse Passport's session routes that authorize a client or mint a token as the
+     * signed-in person (docs/impersonation.md). Both pass an ordinary session untouched.
+     */
+    private function registerImpersonationGuards(): void
+    {
+        \Illuminate\Support\Facades\Gate::before(static function (mixed $user, string $ability): ?bool {
+            $denied = config('bherila-auth.impersonation.denied_abilities', []);
+            if (! is_array($denied) || ! in_array($ability, $denied, true)) {
+                return null;
+            }
+            $request = app()->bound('request') ? app('request') : null;
+
+            return $request instanceof \Illuminate\Http\Request
+                && \BWH\Auth\OAuth\Impersonation\ImpersonationContext::present($request) ? false : null;
+        });
+
+        if (! class_exists(Passport::class)) {
+            return;
+        }
+        $this->app->booted(function (): void {
+            foreach (self::PASSPORT_ROUTES_REFUSED_WHILE_IMPERSONATING as $routeName) {
+                Route::getRoutes()->getByName($routeName)?->middleware(\BWH\Auth\Http\Middleware\NotImpersonating::class);
+            }
+        });
     }
 
     private function registerOAuthServerBindings(bool $preserveExisting = false): void

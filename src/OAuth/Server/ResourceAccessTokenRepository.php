@@ -3,6 +3,7 @@
 namespace BWH\Auth\OAuth\Server;
 
 use BWH\Auth\OAuth\Credentials\OAuthCredentialOwners;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Introspection\OAuthIntrospectionValidationContext;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
@@ -38,6 +39,12 @@ class ResourceAccessTokenRepository extends PassportAccessTokenRepository implem
         array $scopes,
         ?string $userIdentifier = null,
     ): AccessTokenEntityInterface {
+        // Every token for a person passes here, a personal token included: none is minted from a
+        // browser session viewing as someone (docs/impersonation.md).
+        if ($userIdentifier !== null) {
+            ImpersonationContext::refuseCredentialIssuance($this->request());
+        }
+
         if (! $this->oauthServerEnabled()) {
             $token = parent::getNewToken($clientEntity, $scopes, $userIdentifier);
             app(CredentialLineages::class)->capture($token);

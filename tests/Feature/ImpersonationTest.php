@@ -2,26 +2,32 @@
 
 namespace BWH\Auth\Tests\Feature;
 
+use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
 use BWH\Auth\Http\Middleware\EnforceImpersonation;
 use BWH\Auth\Http\Middleware\NotImpersonating;
+use BWH\Auth\Http\Middleware\RefreshProviderProfile;
 use BWH\Auth\Http\Middleware\RequirePasswordConfirmation;
 use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Impersonation\ImpersonationLaunch;
 use BWH\Auth\OAuth\Session\AuthenticationContext;
 use BWH\Auth\OAuth\Session\ProviderIdentityStatusClient;
+use BWH\Auth\Services\WebAuthnService;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** bherila/auth-manager#174: signing in through a provider-issued "view as". */
 class ImpersonationTest extends TestCase
@@ -34,6 +40,14 @@ class ImpersonationTest extends TestCase
 
     /** What the provider's identity status endpoint answers next: a JSON body, or an HTTP status. */
     private array|int $statusAnswer = 500;
+
+    protected function defineEnvironment($app): void
+    {
+        parent::defineEnvironment($app);
+        // Registered at boot: every route the package ships is loaded.
+        $app['config']->set('bherila-auth.audit.routes_enabled', true);
+        $app['config']->set('bherila-auth.sign_in_links.enabled', true);
+    }
 
     protected function setUp(): void
     {
@@ -66,6 +80,7 @@ class ImpersonationTest extends TestCase
             Route::get('/private', fn () => 'private');
             Route::post('/private', fn () => 'written');
             Route::get('/billing', fn () => 'billing')->middleware(NotImpersonating::class);
+            Route::get('/refreshed', fn () => 'refreshed')->middleware(RefreshProviderProfile::class);
         });
 
         Http::preventStrayRequests();
@@ -396,6 +411,152 @@ class ImpersonationTest extends TestCase
 
         $this->statusAnswers(['contract_version' => 1, 'active' => false]);
         $this->assertNull(app(ProviderIdentityStatusClient::class)->impersonationStatus('target-subject', self::IMPERSONATION));
+    }
+
+    public function test_the_packages_own_sensitive_routes_are_refused_even_to_read(): void
+    {
+        $router = $this->app['router'];
+        $sensitive = [
+            'GET api/passkeys', 'POST api/passkeys/register/options', 'POST api/passkeys/register',
+            'DELETE api/passkeys/{id}', 'POST api/passkeys/confirm/options', 'POST api/passkeys/confirm',
+            'POST api/change-password', 'POST api/auth/confirm-password',
+            'GET api/auth/audit-log', 'POST api/auth/audit-log/{id}/suspicious', 'GET api/auth/audit-log/all',
+            'GET api/auth/sign-in-link/{token}', 'POST api/auth/sign-in-link/{token}',
+        ];
+        foreach ($sensitive as $route) {
+            [$method, $uri] = explode(' ', $route, 2);
+            $match = collect($router->getRoutes()->get($method))->first(fn ($candidate) => $candidate->uri() === $uri);
+            $this->assertNotNull($match, $route);
+            $this->assertContains(NotImpersonating::class, $match->gatherMiddleware(), $route);
+        }
+
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $this->viewAs();
+
+        // A read passes the read-only rule; these are refused all the same.
+        $this->getJson('/api/passkeys')->assertForbidden();
+        $this->getJson('/api/auth/audit-log')->assertForbidden();
+    }
+
+    public function test_no_credential_is_created_as_the_target_even_with_read_only_off(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true, 'bherila-auth.impersonation.read_only' => false]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $this->viewAs();
+
+        $this->postJson('/api/passkeys/register/options')->assertForbidden();
+        $this->postJson('/api/change-password', ['current_password' => 'irrelevant', 'password' => 'Another-Password-1', 'password_confirmation' => 'Another-Password-1'])
+            ->assertForbidden();
+        $this->assertTrue(Hash::check('irrelevant', $target->fresh()->password));
+
+        // In the code path too, for an application calling the service from its own controller.
+        $this->expectViewAsRefusal(fn () => app(WebAuthnService::class)->generateRegistrationOptions($target, request()));
+        $this->expectViewAsRefusal(fn () => app(WebAuthnService::class)->verifyRegistrationResponse($target, request(), [], 'Passkey'));
+        $this->expectViewAsRefusal(fn () => ImpersonationContext::refuseCredentialIssuance());
+    }
+
+    public function test_listed_abilities_are_denied_while_viewing_as(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        Gate::define('owner-only', fn () => true);
+        Gate::define('ordinary', fn () => true);
+
+        $this->actingAs($target);
+        config(['bherila-auth.impersonation.denied_abilities' => ['owner-only']]);
+        $this->assertTrue(Gate::allows('owner-only'));
+
+        $this->viewAs();
+        $this->assertTrue(Gate::allows('ordinary'));
+        $this->assertFalse(Gate::allows('owner-only'));
+        $this->assertFalse(Gate::forUser($target)->allows('owner-only'));
+
+        // Opt-in: with nothing listed, nothing is denied.
+        config(['bherila-auth.impersonation.denied_abilities' => []]);
+        $this->assertTrue(Gate::allows('owner-only'));
+    }
+
+    public function test_audit_rows_name_the_actor(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+
+        $this->assertNull(ImpersonationContext::actor());
+        $this->viewAs();
+
+        $actor = ['actor_subject' => 'actor-subject', 'actor_name' => 'Synthetic Support', 'impersonation_id' => self::IMPERSONATION];
+        $this->assertSame($actor, ImpersonationContext::actor(request()));
+        $this->assertSame($actor, ImpersonationContext::actor());
+        $row = AuthAuditLog::query()->latest('id')->first();
+        $this->assertSame((int) $target->getKey(), (int) $row->user_id);
+        $this->assertSame('impersonation', $row->auth_method);
+        $this->assertSame($actor, $row->metadata['impersonation']);
+
+        // Existing metadata is kept beside it.
+        $this->app->make(AuthAuditLogger::class)
+            ->passkeyLoginFailed(request(), $target, 'credential-example', 'Synthetic failure');
+        $row = AuthAuditLog::query()->latest('id')->first();
+        $this->assertSame(['credential_id' => 'credential-example', 'impersonation' => $actor], $row->metadata);
+
+        // An ordinary sign-in names nobody.
+        $this->post('/logout');
+        $this->app->make(AuthAuditLogger::class)->loginSucceeded(request(), $target, 'oauth');
+        $this->assertNull(AuthAuditLog::query()->latest('id')->value('metadata'));
+    }
+
+    public function test_the_banner_payload_names_the_actor_reason_deadline_and_sign_out(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+
+        $this->actingAs($target)->get('/private');
+        $this->assertNull(ImpersonationContext::banner(request()));
+
+        $this->viewAs();
+        $this->assertSame([
+            'actor_name' => 'Synthetic Support',
+            'reason' => 'Reproducing a reported display problem',
+            'expires_at' => '2026-12-05T12:15:00Z',
+            'sign_out_url' => '/logout',
+            'sign_out_method' => 'POST',
+        ], ImpersonationContext::banner(request()));
+        $this->assertSame('/account/sign-out', ImpersonationContext::banner(request(), '/account/sign-out')['sign_out_url']);
+    }
+
+    public function test_the_profile_is_not_refreshed_while_viewing_as(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true, 'bherila-auth.provider_identity.profile_refresh' => ['enabled' => true, 'interval_seconds' => 60]]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        Http::fake([
+            'identity.example.test/oauth/token' => Http::response(['access_token' => 'token']),
+            'identity.example.test/api/oauth/user*' => Http::response(['sub' => 'target-subject', 'name' => 'Synthetic Member', 'email' => 'member@example.test', 'credential_version' => 0]
+                + $this->claims() + ['profile_refresh' => ['token' => 'synthetic-refresh-credential', 'expires_at' => Carbon::now()->addDay()->getTimestamp()]]),
+        ]);
+        Http::fake(['identity.example.test/api/reconciliation/identity-profile' => Http::response([
+            'contract_version' => 1, 'available' => true, 'subject' => 'target-subject', 'credential_version' => 0,
+            'recovery_epoch' => 1, 'name' => 'Renamed Member', 'email' => 'member@example.test', 'email_verified' => true,
+        ])]);
+        $start = $this->get('/oauth/redirect?impersonation='.self::HANDLE);
+        $this->returnFromProvider((string) $start->headers->get('Location'))->assertRedirect('/');
+        $this->statusAnswers($this->activeStatus());
+
+        $this->travel(61)->seconds();
+        $this->get('/refreshed')->assertOk();
+
+        Http::assertNotSent(fn (HttpRequest $request): bool => str_ends_with($request->url(), '/identity-profile'));
+        $this->assertSame('Synthetic Member', $target->fresh()->name);
+    }
+
+    private function expectViewAsRefusal(Closure $call): void
+    {
+        try {
+            $call();
+            $this->fail('Expected the view-as refusal.');
+        } catch (HttpException $refused) {
+            $this->assertSame(403, $refused->getStatusCode());
+            $this->assertSame('Credentials cannot be created while viewing as another person.', $refused->getMessage());
+        }
     }
 
     private function account(string $name, string $email, string $subject): User

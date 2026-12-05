@@ -5,6 +5,7 @@ namespace BWH\Auth\Http\Controllers;
 use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
 use BWH\Auth\Mail\PasswordResetNoticeMail;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\Support\PasswordChangeSessions;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
@@ -21,6 +22,9 @@ class AuthenticatedPasswordController extends Controller
 
     public function update(Request $request): JsonResponse
     {
+        // A new password is a way back in as the person: never set from a view-as.
+        ImpersonationContext::refuseCredentialIssuance($request);
+
         $validated = $request->validate([
             'current_password' => ['required', 'string'],
             'password' => ['required', 'confirmed', PasswordRule::defaults()],

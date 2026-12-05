@@ -6,13 +6,17 @@ use BWH\Auth\OAuth\OAuthClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+use LogicException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * The provider-issued "view as" this session runs under, if any (docs/impersonation.md).
  *
  * The signed-in account is the person viewed as; this says who is really at the keyboard, why,
- * and until when. Use {@see current()} for a banner, and the `NotImpersonating` middleware for
- * routes that must never run as someone else. `EnforceImpersonation` ends the session at its
+ * and until when. Use {@see banner()} for the page, {@see actor()} for the application's own audit
+ * rows, {@see refuseCredentialIssuance()} before minting anything that signs in as the account,
+ * and the `NotImpersonating` middleware for routes that must never run as someone else. `EnforceImpersonation` ends the session at its
  * deadline, when the provider says it has ended, or when the feature is turned off.
  */
 final readonly class ImpersonationContext
@@ -55,6 +59,68 @@ final readonly class ImpersonationContext
     public static function present(Request $request): bool
     {
         return $request->hasSession() && $request->session()->has(self::SESSION_KEY);
+    }
+
+    /**
+     * Who is really acting in this request, for an audit row the application writes itself:
+     * null for an ordinary session. The package's own audit rows carry the same under
+     * `metadata.impersonation`.
+     *
+     * @return array{actor_subject: string, actor_name: string, impersonation_id: string}|null
+     */
+    public static function actor(?Request $request = null): ?array
+    {
+        $request ??= self::request();
+        $context = $request === null ? null : self::current($request);
+
+        return $context === null ? null : [
+            'actor_subject' => $context->actorSubject,
+            'actor_name' => $context->actorName,
+            'impersonation_id' => $context->id,
+        ];
+    }
+
+    /**
+     * What a "Viewing as" banner needs, to share with the page (Blade, Inertia, a view
+     * composer); null for an ordinary session. The banner's "Stop viewing as" submits a form to
+     * `sign_out_url` with `sign_out_method` and the CSRF token.
+     *
+     * @param  string|null  $signOutUrl  where "Stop viewing as" posts; the route named
+     *                                   `logout` when not given
+     * @return array{actor_name: string, reason: string, expires_at: string, sign_out_url: string, sign_out_method: 'POST'}|null
+     *
+     * @throws LogicException when no sign-out URL is given and no route is named `logout`
+     */
+    public static function banner(Request $request, ?string $signOutUrl = null): ?array
+    {
+        $context = self::current($request);
+        if ($context === null) {
+            return null;
+        }
+        if ($signOutUrl === null) {
+            if (! Route::has('logout')) {
+                throw new LogicException('Name the sign-out route `logout`, or pass its URL to ImpersonationContext::banner().');
+            }
+            $signOutUrl = route('logout', [], false);
+        }
+
+        return [...$context->toArray(), 'sign_out_url' => $signOutUrl, 'sign_out_method' => 'POST'];
+    }
+
+    /**
+     * Refuse to create anything that signs in as the account (an API token, an OAuth
+     * authorization, a passkey, a password) while this request runs under a view-as, well
+     * formed or not, whatever `impersonation.read_only` says: the actor may look, never leave
+     * with a way back in as the person.
+     *
+     * @throws HttpException (403)
+     */
+    public static function refuseCredentialIssuance(?Request $request = null): void
+    {
+        $request ??= self::request();
+        if ($request !== null && self::present($request)) {
+            throw new HttpException(403, 'Credentials cannot be created while viewing as another person.');
+        }
     }
 
     /** Mark the session just signed in as `$account` as running under `$claims`. */
@@ -150,5 +216,12 @@ final readonly class ImpersonationContext
 
         return new self($data['user'], $data['subject'], $data['actor_subject'], $data['actor_name'], $data['id'],
             $data['expires_at'], $data['reason'], $data['checked_at']);
+    }
+
+    private static function request(): ?Request
+    {
+        $request = app()->bound('request') ? app('request') : null;
+
+        return $request instanceof Request ? $request : null;
     }
 }

@@ -11,6 +11,7 @@ use BWH\Auth\Events\PasskeyLoginSucceeded;
 use BWH\Auth\Events\PasskeyRegistered;
 use BWH\Auth\Http\Middleware\RequirePasswordConfirmation;
 use BWH\Auth\Models\PasskeyCredential;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\Services\WebAuthnService;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
@@ -39,6 +40,7 @@ class PasskeyController extends Controller
 
     public function registrationOptions(Request $request): JsonResponse
     {
+        ImpersonationContext::refuseCredentialIssuance($request);
         $this->refuseUnlessLocalCredentialsAllowed($request);
 
         if (($refusal = $this->passwordConfirmationRefusal($request)) !== null) {
@@ -50,6 +52,8 @@ class PasskeyController extends Controller
 
     public function register(Request $request): JsonResponse
     {
+        // Before the catch-all below, which would answer 422.
+        ImpersonationContext::refuseCredentialIssuance($request);
         $this->refuseUnlessLocalCredentialsAllowed($request);
 
         if (($refusal = $this->passwordConfirmationRefusal($request)) !== null) {

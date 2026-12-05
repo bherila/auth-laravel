@@ -3,6 +3,7 @@
 namespace BWH\Auth\OAuth\Server;
 
 use BWH\Auth\OAuth\Credentials\OAuthCredentialOwners;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Laravel\Passport\Bridge\AuthCodeRepository as PassportAuthCodeRepository;
@@ -27,6 +28,9 @@ class ResourceAuthCodeRepository extends PassportAuthCodeRepository implements A
 
     final public function persistNewAuthCode(AuthCodeEntityInterface $authCodeEntity): void
     {
+        // An authorization approved from a session viewing as someone would let the actor's
+        // client in as them (docs/impersonation.md).
+        ImpersonationContext::refuseCredentialIssuance($this->request());
         $model = Passport::authCode();
         $resourceColumn = $this->resourceColumn();
         $hasResourceColumn = $this->hasColumn($model->getTable(), $resourceColumn);

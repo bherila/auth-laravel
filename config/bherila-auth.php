@@ -229,6 +229,9 @@ return [
         'read_only' => (bool) env('BHERILA_AUTH_IMPERSONATION_READ_ONLY', true),
         // Route names allowed to write while read-only: only ones that end access.
         'allowed_write_routes' => ['logout'],
+        // Gate abilities denied while viewing as someone, whatever else would allow them
+        // (registered as a Gate::before hook). For what only the person may do or see.
+        'denied_abilities' => [],
         // Seconds between two provider checks of a view-as session (at least 15).
         'status_interval_seconds' => (int) env('BHERILA_AUTH_IMPERSONATION_STATUS_INTERVAL', 60),
         // The group EnforceImpersonation is appended to.

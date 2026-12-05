@@ -24,6 +24,25 @@ identity provider that offers it.
 
 See [provider-issued "view as"](docs/impersonation.md).
 
+"View as" hardening (#173). Additive; no migration. Only a session under a view-as changes behaviour.
+
+- The package's own credential and history routes carry `NotImpersonating`, reads included: passkey
+  management and confirmation, change and confirm password, the sign-in history (audit) routes, sign-in
+  link pages and every API credential route. So do Passport's session routes that authorize a client or
+  list, mint or manage a person's tokens and clients (denying an authorization stays open).
+- No credential is minted as the person viewed as, even with `impersonation.read_only` off:
+  `ImpersonationContext::refuseCredentialIssuance()` (403) runs in `ApiCredentialService::issueToken()` and
+  `registerApp()`, in `ResourceAccessTokenRepository::getNewToken()` for any token with a user (personal
+  tokens included), in `ResourceAuthCodeRepository::persistNewAuthCode()`, in passkey registration
+  (`WebAuthnService` and `PasskeyController`) and in `AuthenticatedPasswordController::update()`.
+- `impersonation.denied_abilities` (default `[]`): a `Gate::before` hook denies the listed abilities while
+  viewing as someone.
+- Audit rows written during a view-as carry `metadata.impersonation` (`actor_subject`, `actor_name`,
+  `impersonation_id`); `ImpersonationContext::actor()` returns the same for an application's own audit rows.
+- `ImpersonationContext::banner($request, $signOutUrl = null)` returns what a "Viewing as" banner needs,
+  with the sign-out URL (the `logout` route by default) and method.
+- `RefreshProviderProfile` leaves the account alone during a view-as.
+
 Provider profile refresh between sign-ins (bherila/auth-manager#46). Additive and off by default; no
 migration. Needs an identity provider that offers `POST /api/reconciliation/identity-profile`.
 
