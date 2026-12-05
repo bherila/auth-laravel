@@ -143,13 +143,13 @@ class ProviderProfileRefreshTest extends TestCase
         $this->assertArrayNotHasKey('profile_refresh', $this->request->session()->get('bherila_auth.provider_session'));
     }
 
-    public function test_an_answer_for_another_subject_generation_or_epoch_is_never_adopted(): void
+    public function test_an_answer_for_another_subject_generation_or_epoch_or_without_the_epoch_is_never_adopted(): void
     {
         $override = [];
         Http::fake([self::ENDPOINT => function () use (&$override) {
             return Http::response($this->profile($override));
         }]);
-        foreach ([['credential_version' => 8], ['recovery_epoch' => 2], ['subject' => 'subject-other']] as $override) {
+        foreach ([['credential_version' => 8], ['recovery_epoch' => 2], ['recovery_epoch' => null], ['subject' => 'subject-other']] as $override) {
             $this->signIn();
             $this->assertNull($this->refresh(force: true));
             $state = $this->request->session()->get('bherila_auth.provider_session');

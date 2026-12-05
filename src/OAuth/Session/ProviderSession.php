@@ -288,10 +288,11 @@ final readonly class ProviderSession
             return $this->forgetProfileRefresh($request, $state);
         }
         $epoch = $state['epoch'] ?? null;
-        // The sign-in's generation and epoch are immutable. An answer under another one is never
-        // adopted; whether the session itself has ended is assertActive()'s to decide.
+        // The sign-in's generation and epoch are immutable. An answer under another one, or one
+        // that omits the epoch the sign-in recorded, is never adopted; whether the session itself
+        // has ended is assertActive()'s to decide.
         if ($profile->subject !== $subject || $profile->credentialVersion !== $state['generation']
-            || ($epoch !== null && $profile->recoveryEpoch !== null && $profile->recoveryEpoch !== $epoch)) {
+            || ($epoch !== null && $profile->recoveryEpoch !== $epoch)) {
             return null;
         }
 
