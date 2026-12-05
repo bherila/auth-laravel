@@ -22,7 +22,7 @@ final class ProviderEpochColumnsMigrationTest extends TestCase
 
     private const ORIGINAL = '2026_11_24_000000_add_provider_epoch_columns.php';
 
-    private const CORRECTIVE = '2026_12_05_000000_add_provider_epoch_columns_on_passport_connection.php';
+    private const CORRECTIVE = '2026_12_05_000000_add_bherila_auth_columns_on_passport_connection.php';
 
     /** Each test builds exactly the schema it needs. */
     protected function defineDatabaseMigrations(): void {}

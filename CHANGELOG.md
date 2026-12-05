@@ -6,18 +6,22 @@ the first entry here is in the git history.
 
 ## Unreleased
 
-Recovery epoch columns on Passport's connection (#150). Run the new migration.
+Package columns on Passport's connection (#150). Run the new migration.
 
-- `2026_11_24_000000_add_provider_epoch_columns` now adds `provider_epoch` to the OAuth tables on
-  Passport's configured connection (`passport.connection`), where Passport reads them, and keeps
-  `provider_remembered_logins.epoch` on the application connection. As published in v0.32.0 it altered
-  the application connection only, so an application with a separate Passport connection issued
-  credentials without an epoch.
-- New migration: `2026_12_05_000000_add_provider_epoch_columns_on_passport_connection` repairs an
-  application that already ran the v0.32.0 copy: that migration is recorded as run, so correcting it
-  cannot reach it. Adds only absent nullable columns, so it is a no-op elsewhere; legacy rows keep a null
-  epoch and are not compared. Rollback is a no-op and keeps captured epochs. Unused `provider_epoch`
-  columns the v0.32.0 copy added on the application connection are left in place.
+- `2026_09_02_000000_add_oauth_server_metadata`, `2026_10_11_000000_add_provider_identity_to_oauth_credentials`
+  and `2026_11_24_000000_add_provider_epoch_columns` now alter Passport's tables on its configured
+  connection (`passport.connection`), where Passport reads them. `provider_remembered_logins.epoch` stays on
+  the application connection. Up to v0.32.x they altered the application connection only, so in an
+  application with a separate Passport connection the tables Passport reads had no client registration
+  metadata, resource binding, provider identity stamp or recovery epoch columns, and credentials were
+  issued without them.
+- New migration: `2026_12_05_000000_add_bherila_auth_columns_on_passport_connection` repairs an
+  application that already ran those migrations: they are recorded as run, so correcting them cannot reach
+  it. It adds only absent columns, with the same definitions and the same default
+  `oauth_refresh_tokens_provider_user_id_index` index, so it is a no-op elsewhere. Legacy rows keep null
+  values: credentials without a stamp are treated as before (retired once provider identity enforcement
+  is on), and those without an epoch are not compared. Rollback is a no-op and keeps captured values.
+  Unused columns the earlier copies added on the application connection are left in place.
 
 Provider-issued "view as" (bherila/auth-manager#174). Additive and off by default; no migration. Needs an
 identity provider that offers it.
