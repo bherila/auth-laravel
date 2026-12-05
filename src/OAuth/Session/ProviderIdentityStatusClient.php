@@ -2,6 +2,8 @@
 
 namespace BWH\Auth\OAuth\Session;
 
+use BWH\Auth\OAuth\Impersonation\ImpersonationClaims;
+use BWH\Auth\OAuth\Impersonation\ImpersonationStatus;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationFailure;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationTransport;
 use Illuminate\Http\Client\Factory;
@@ -55,6 +57,47 @@ final readonly class ProviderIdentityStatusClient
         return new ProviderIdentityStatus($subject, $data['credential_version'], $epoch);
     }
 
+    /**
+     * The status of an impersonated session (docs/impersonation.md): the person viewed as and the
+     * impersonation together. Null means definitively ended, for either reason; failures never
+     * become an active result.
+     */
+    public function impersonationStatus(string $subject, string $impersonation): ?ImpersonationStatus
+    {
+        if ($subject === '' || strlen($subject) > 191 || preg_match('/^[A-Za-z0-9]{1,64}$/D', $impersonation) !== 1) {
+            throw new ProviderSessionExpired('The provider session binding is invalid.');
+        }
+
+        [$data, $attempts] = $this->statusData($subject, ['impersonation' => $impersonation]);
+        $invalid = static fn (): ProviderStatusUnavailable => new ProviderStatusUnavailable('The provider status response is invalid.',
+            reason: 'invalid_response', httpStatus: 200, attempts: $attempts);
+        if (($data['contract_version'] ?? null) !== 1 || ! is_bool($data['active'] ?? null)
+            || (array_key_exists('subject', $data) && $data['subject'] !== $subject)) {
+            throw $invalid();
+        }
+        if (! $data['active']) {
+            return null;
+        }
+
+        $answer = $data['impersonation'] ?? null;
+        $actor = is_array($answer) ? ($answer['actor'] ?? null) : null;
+        $expiresAt = is_array($answer) ? ImpersonationClaims::timestamp($answer['expires_at'] ?? null) : null;
+        $epoch = $data['recovery_epoch'] ?? null;
+        if (($data['subject'] ?? null) !== $subject
+            || ! is_int($data['credential_version'] ?? null) || $data['credential_version'] < 0
+            || ($epoch !== null && (! is_int($epoch) || $epoch < 1))
+            || ! is_array($answer) || ($answer['id'] ?? null) !== $impersonation || $expiresAt === null
+            || ! is_array($actor) || ! is_string($actor['subject'] ?? null) || $actor['subject'] === ''
+            || ! is_int($actor['credential_version'] ?? null) || $actor['credential_version'] < 0) {
+            // An active answer without the impersonation is from a provider that does not know the
+            // request: it cannot vouch for it, so it is not taken as active.
+            throw $invalid();
+        }
+
+        return new ImpersonationStatus($subject, $data['credential_version'], $impersonation, $expiresAt,
+            $actor['subject'], $actor['credential_version'], $epoch);
+    }
+
     /** Pin cached session verification to this configured provider and client. */
     public function context(): string
     {
@@ -66,15 +109,16 @@ final readonly class ProviderIdentityStatusClient
      * operations. Both attempts and their jitter share the original five-second budget,
      * which also stays within the existing refresh-lock lease and waiter deadline.
      *
+     * @param  array<string, string>  $extra  further request members, e.g. `impersonation`
      * @return array{array<mixed>, int}
      */
-    private function statusData(string $subject): array
+    private function statusData(string $subject, array $extra = []): array
     {
         $started = hrtime(true);
         $deadline = $started + 5_000_000_000;
         for ($attempt = 1; ; $attempt++) {
             try {
-                return [$this->transport->send('POST', '/api/reconciliation/identity-status', [], ['subject' => $subject], 16_384, 5, $deadline), $attempt];
+                return [$this->transport->send('POST', '/api/reconciliation/identity-status', [], ['subject' => $subject, ...$extra], 16_384, 5, $deadline), $attempt];
             } catch (ReconciliationFailure $failure) {
                 $delayMs = $failure->retryAfter !== null ? $failure->retryAfter * 1000 : random_int(50, 100);
                 $retryable = in_array($failure->diagnostic, [ReconciliationFailure::TIMEOUT, ReconciliationFailure::CONNECTION_ERROR, ReconciliationFailure::EMPTY_BODY, ReconciliationFailure::INCOMPLETE_BODY], true)

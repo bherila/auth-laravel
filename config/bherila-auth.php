@@ -210,6 +210,22 @@ return [
         'bearer_guard' => 'api',
     ],
 
+    // Provider-issued "view as" (docs/impersonation.md): a provider administrator opens this
+    // application signed in as another person, read-only and for a few minutes. Off by default;
+    // needs an identity provider that offers it and provider identity status access.
+    'impersonation' => [
+        'enabled' => (bool) env('BHERILA_AUTH_IMPERSONATION_ENABLED', false),
+        // Refuse every request that is not a read, except signing out. Keep it on unless every
+        // write route that must not run as someone else carries NotImpersonating.
+        'read_only' => (bool) env('BHERILA_AUTH_IMPERSONATION_READ_ONLY', true),
+        // Route names allowed to write while read-only: only ones that end access.
+        'allowed_write_routes' => ['logout'],
+        // Seconds between two provider checks of a view-as session (at least 15).
+        'status_interval_seconds' => (int) env('BHERILA_AUTH_IMPERSONATION_STATUS_INTERVAL', 60),
+        // The group EnforceImpersonation is appended to.
+        'middleware_group' => 'web',
+    ],
+
     // Optional OAuth authorization-server helpers for applications exposing an
     // MCP or other protected API through Laravel Passport. Routes remain owned
     // by the application so this package never enables an authorization server

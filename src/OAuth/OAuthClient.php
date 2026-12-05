@@ -6,6 +6,7 @@ use BWH\Auth\OAuth\Client\AuthorizationServer;
 use BWH\Auth\OAuth\Client\AuthorizationServerMetadata;
 use BWH\Auth\OAuth\Client\OAuthHttpTransport;
 use BWH\Auth\OAuth\Client\PendingFlow;
+use BWH\Auth\OAuth\Impersonation\ImpersonationCallback;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationFailure;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationTransport;
 use Carbon\CarbonImmutable;
@@ -246,6 +247,9 @@ final class OAuthClient
         )) {
             throw new OAuthCallbackRejected(OAuthCallbackFailure::AuthenticationRequirementUnmet);
         }
+
+        // A provider-issued "view as" (docs/impersonation.md), for the sign-in to accept or refuse.
+        app(ImpersonationCallback::class)->capture($this->server === null ? $identityResponse->json() : null);
 
         return $identity;
     }

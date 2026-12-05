@@ -4,6 +4,26 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Provider-issued "view as" (bherila/auth-manager#174). Additive and off by default; no migration. Needs an
+identity provider that offers it.
+
+- `impersonation.enabled` (`BHERILA_AUTH_IMPERSONATION_ENABLED`): `RelyingPartyLoginController::redirect()`
+  forwards a launch URL's `impersonation` handle on a new authorization flow, and the callback accepts an
+  identity carrying `act` and `impersonation` only from that flow. The session is marked
+  (`ImpersonationContext::current()`), never remembered, and carries no recent-authentication proof.
+- `EnforceImpersonation`, appended to the `web` group whether or not the feature is on, ends a view-as
+  session at its deadline, when the provider says it has ended (`ProviderIdentityStatusClient::impersonationStatus()`,
+  checked every `impersonation.status_interval_seconds`), or when the feature is turned off, and keeps it
+  read-only (`impersonation.read_only`, default on).
+- `NotImpersonating` middleware refuses a route to a view-as session.
+- Signing out of a view-as session ends it at the provider (`end-session?impersonation=<id>`) without
+  signing the actor out there.
+- With the feature off, `OAuthClient::identityFromCallback()` refuses any identity carrying `act`.
+
+See [provider-issued "view as"](docs/impersonation.md).
+
 ## v0.32.8 - 2026-12-04
 
 Break-glass sign-in over SSH. Additive and off by default; one new migration.

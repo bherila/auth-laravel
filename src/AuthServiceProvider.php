@@ -61,6 +61,7 @@ class AuthServiceProvider extends ServiceProvider
         });
         $this->app->bind(LoginThrottle::class, AuthAuditLogLoginThrottle::class);
         $this->app->scoped(OAuthIntrospectionValidationContext::class);
+        $this->app->scoped(\BWH\Auth\OAuth\Impersonation\ImpersonationCallback::class);
         $this->app->bind(OAuthTokenIntrospector::class, RemoteOAuthTokenIntrospector::class);
         $this->app->bindIf(NonceStore::class, fn ($app): NonceStore => new DatabaseNonceStore(
             $app['db']->connection(config('bherila-auth.delegated_access.nonce_connection')),
@@ -155,6 +156,8 @@ class AuthServiceProvider extends ServiceProvider
         // Whether or not the feature is on: turning it off must end the break-glass sessions that
         // already exist. A session without the marker passes straight through.
         $this->registerSignInLinkSessionMiddleware();
+        // Likewise for a provider-issued "view as": turning it off ends the sessions under one.
+        $this->registerImpersonationMiddleware();
 
         if (config('bherila-auth.audit.routes_enabled', false)) {
             Route::prefix(config('bherila-auth.routes.prefix', 'api'))
@@ -264,6 +267,29 @@ class AuthServiceProvider extends ServiceProvider
 
         try {
             $kernel->appendMiddlewareToGroup($group, \BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions::class);
+        } catch (\InvalidArgumentException) {
+            // No such group in this application: it registers the middleware itself.
+        }
+    }
+
+    /**
+     * Append EnforceImpersonation to `impersonation.middleware_group` (`web`), so a view-as session
+     * keeps to its deadline, the provider's word and read-only without the application wiring it.
+     */
+    private function registerImpersonationMiddleware(): void
+    {
+        $group = config('bherila-auth.impersonation.middleware_group', 'web');
+        if (! is_string($group) || $group === '') {
+            return;
+        }
+
+        $kernel = $this->app->make(\Illuminate\Contracts\Http\Kernel::class);
+        if (! $kernel instanceof \Illuminate\Foundation\Http\Kernel) {
+            return;
+        }
+
+        try {
+            $kernel->appendMiddlewareToGroup($group, \BWH\Auth\Http\Middleware\EnforceImpersonation::class);
         } catch (\InvalidArgumentException) {
             // No such group in this application: it registers the middleware itself.
         }
