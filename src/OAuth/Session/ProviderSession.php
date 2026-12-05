@@ -6,8 +6,10 @@ use BWH\Auth\OAuth\OAuthIdentity;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 
 /** Explicit consumer integration: never globally enables middleware or local login. */
@@ -30,6 +32,7 @@ final readonly class ProviderSession
         private ProviderIdentityStatusClient $client,
         private ProviderIdentityPolicy $policy,
         private RememberedProviderLogins $remembered,
+        private ?ProviderProfileClient $profiles = null,
     ) {}
 
     /**
@@ -227,7 +230,133 @@ final readonly class ProviderSession
             'checked_at' => Carbon::now()->getTimestamp(),
             'name' => $identity->name,
             'email' => $identity->email,
+            ...self::profileRefreshState($identity),
         ]);
+    }
+
+    /**
+     * Read the person's current name and email from the provider, between sign-ins, with the
+     * credential their sign-in gave this session (docs/provider-profile-refresh.md).
+     *
+     * Off unless `provider_identity.profile_refresh.enabled`. Pass binding values from the
+     * authenticated local user, never request input. At most once per
+     * `profile_refresh.interval_seconds` unless `$force`. Returns the refreshed identity, which
+     * {@see assertActive()} also reports from then on, or null when nothing was refreshed: off,
+     * no credential (a sign-in made before opting in, a remembered or observed sign-in), not
+     * due, refused, unavailable, or an answer that does not match this session's subject,
+     * generation and recovery epoch. Never ends the session and never changes its generation or
+     * epoch: liveness stays {@see assertActive()}'s answer. A refused or expired credential is
+     * forgotten; the session keeps its sign-in profile until the next sign-in.
+     *
+     * Email follows the sign-in rules: a changed address is not adopted when the provider reports
+     * it unverified (`oauth_login.refuse_unverified_email`) or, with
+     * `oauth_login.require_verified_email`, unless it is proven.
+     */
+    public function refreshProfile(Request $request, string $provider, string $subject, bool $force = false): ?OAuthIdentity
+    {
+        if (! ProviderProfileRefresh::enabled() || ! $request->hasSession()) {
+            return null;
+        }
+        $state = $request->session()->get(self::KEY);
+        if (! is_array($state) || ($state['context'] ?? null) !== $this->client->context()
+            || ($state['provider'] ?? null) !== $provider || ($state['subject'] ?? null) !== $subject
+            || ! is_int($state['generation'] ?? null) || $state['generation'] < 0
+            || ! is_string($state['name'] ?? null) || ! is_string($state['email'] ?? null)
+            || ! self::validEpoch($state['epoch'] ?? null) || ! is_array($state['profile_refresh'] ?? null)) {
+            return null;
+        }
+        $refresh = $state['profile_refresh'];
+        $now = Carbon::now()->getTimestamp();
+        $token = self::decryptToken($refresh['token'] ?? null);
+        if ($token === null || ! is_int($refresh['expires_at'] ?? null) || $refresh['expires_at'] <= $now) {
+            return $this->forgetProfileRefresh($request, $state);
+        }
+        $checkedAt = $refresh['checked_at'] ?? null;
+        if (! $force && is_int($checkedAt) && $checkedAt <= $now && $now - $checkedAt < ProviderProfileRefresh::intervalSeconds()) {
+            return null;
+        }
+        // Spent before asking, so neither an outage nor a refusal is retried on every request.
+        $state['profile_refresh']['checked_at'] = $now;
+        $request->session()->put(self::KEY, $state);
+
+        try {
+            $profile = ($this->profiles ?? app(ProviderProfileClient::class))->profile($subject, $token);
+        } catch (ProviderStatusUnavailable) {
+            return null;
+        }
+        if ($profile === null) {
+            return $this->forgetProfileRefresh($request, $state);
+        }
+        $epoch = $state['epoch'] ?? null;
+        // The sign-in's generation and epoch are immutable. An answer under another one is never
+        // adopted; whether the session itself has ended is assertActive()'s to decide.
+        if ($profile->subject !== $subject || $profile->credentialVersion !== $state['generation']
+            || ($epoch !== null && $profile->recoveryEpoch !== null && $profile->recoveryEpoch !== $epoch)) {
+            return null;
+        }
+
+        $email = $state['email'];
+        if ($profile->email !== $email && ! self::emailAdoptable($profile)) {
+            $profile = new ProviderProfile($profile->subject, $profile->credentialVersion, $profile->recoveryEpoch,
+                $profile->name, $email, null, false);
+        }
+        $state['name'] = $profile->name;
+        $state['email'] = $profile->email;
+        $request->session()->put(self::KEY, $state);
+
+        return new OAuthIdentity($provider, $subject, $profile->name, $profile->email,
+            credentialVersion: $state['generation'], recoveryEpoch: $epoch,
+            emailVerified: $profile->emailVerified, emailVerifiedNative: $profile->emailVerifiedNative);
+    }
+
+    /** @return array{profile_refresh?: array{token: string, expires_at: int, checked_at: int}} */
+    private static function profileRefreshState(OAuthIdentity $identity): array
+    {
+        if ($identity->profileRefreshToken === null || $identity->profileRefreshExpiresAt === null
+            || ! ProviderProfileRefresh::validToken($identity->profileRefreshToken)) {
+            return [];
+        }
+
+        // Encrypted, so a session store read elsewhere does not hold a usable credential.
+        return ['profile_refresh' => [
+            'token' => Crypt::encryptString($identity->profileRefreshToken),
+            'expires_at' => $identity->profileRefreshExpiresAt,
+            // The sign-in just read the profile.
+            'checked_at' => Carbon::now()->getTimestamp(),
+        ]];
+    }
+
+    private static function decryptToken(mixed $encrypted): ?string
+    {
+        if (! is_string($encrypted) || $encrypted === '') {
+            return null;
+        }
+        try {
+            $token = Crypt::decryptString($encrypted);
+        } catch (DecryptException) {
+            return null;
+        }
+
+        return ProviderProfileRefresh::validToken($token) ? $token : null;
+    }
+
+    /** Whether a changed address may replace the session's, under the sign-in's email rules. */
+    private static function emailAdoptable(ProviderProfile $profile): bool
+    {
+        if ($profile->emailVerified === false && (bool) config('bherila-auth.oauth_login.refuse_unverified_email', true)) {
+            return false;
+        }
+
+        return $profile->emailVerifiedNative || ! (bool) config('bherila-auth.oauth_login.require_verified_email', false);
+    }
+
+    /** @param array<string, mixed> $state */
+    private function forgetProfileRefresh(Request $request, array $state): null
+    {
+        unset($state['profile_refresh']);
+        $request->session()->put(self::KEY, $state);
+
+        return null;
     }
 
     /**
@@ -235,10 +364,10 @@ final readonly class ProviderSession
      * Consumers must catch Expired to end local auth and Unavailable to return 503.
      * Use fresh=true for privileged writes. Application policy still runs separately.
      *
-     * The returned identity is the login-time projection remembered at sign-in. A
-     * status check confirms liveness and generation only; it never refreshes name or
-     * email, because the status endpoint is authenticated by the client credential
-     * rather than by the person. Refresh projections from the next login response.
+     * The returned identity is the login-time projection remembered at sign-in, or the one
+     * {@see refreshProfile()} last adopted. A status check confirms liveness and generation
+     * only; it never refreshes name or email, because the status endpoint is authenticated
+     * by the client credential rather than by the person.
      */
     public function assertActive(Request $request, string $provider, string $subject, bool $fresh = false): OAuthIdentity
     {

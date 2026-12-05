@@ -258,7 +258,9 @@ Because the request is authenticated by this application's client credential
 rather than by the person, the provider does not release profile data through
 it, and the client never reads `name` or `email` from a status response even if
 one is present. Refresh name/email projections from the bearer-authenticated
-login identity response at sign-in, using explicit provider/subject binding.
+login identity response at sign-in, using explicit provider/subject binding, or
+between sign-ins with the opt-in [profile refresh](provider-profile-refresh.md),
+which needs a credential bound to that person's own sign-in.
 
 The client uses the configured OAuth provider base URL, static client ID and
 client secret to POST one subject to `/api/reconciliation/identity-status`.
