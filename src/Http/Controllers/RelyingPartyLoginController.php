@@ -5,6 +5,10 @@ namespace BWH\Auth\Http\Controllers;
 use BWH\Auth\Concerns\LogsAuthEvents;
 use BWH\Auth\Concerns\SignsOutThroughProvider;
 use BWH\Auth\Contracts\AuthUserPolicy;
+use BWH\Auth\OAuth\Impersonation\ImpersonationCallback;
+use BWH\Auth\OAuth\Impersonation\ImpersonationClaims;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
+use BWH\Auth\OAuth\Impersonation\ImpersonationLaunch;
 use BWH\Auth\OAuth\Login\AccountConflict;
 use BWH\Auth\OAuth\Login\AccountNotProvisioned;
 use BWH\Auth\OAuth\Login\ApplicationAccessDenied;
@@ -24,6 +28,7 @@ use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
@@ -65,6 +70,12 @@ abstract class RelyingPartyLoginController extends Controller
 
     public function redirect(Request $request, OAuthClient $oauth): Response
     {
+        // A provider-issued "view as" (docs/impersonation.md): always a new authorization, never
+        // the session already here, and never a return page.
+        if (ImpersonationLaunch::requested($request)) {
+            return $this->away($request, ImpersonationLaunch::start($request, $oauth));
+        }
+
         if ($this->returnParameter !== null) {
             IntendedUrl::remember($request, $this->returnParameter);
         }
@@ -82,7 +93,21 @@ abstract class RelyingPartyLoginController extends Controller
 
     public function callback(Request $request, OAuthClient $oauth): Response
     {
+        // Read before the callback consumes its state.
+        $launched = ImpersonationLaunch::pull($request);
         $identity = $oauth->identityFromCallback($request);
+        $impersonation = app(ImpersonationCallback::class)->pull();
+
+        // A view-as identity is accepted only from the flow this application launched for one,
+        // and that flow accepts nothing else. Refused before anything is written.
+        if ($launched || $impersonation !== null) {
+            $refusal = $this->impersonationRefusal($launched, $impersonation, $identity);
+            if ($refusal !== null) {
+                $this->auditLoginFailed($request, null, null, $refusal, 'impersonation');
+
+                return $this->impersonationRefusedResponse($request, $identity);
+            }
+        }
 
         // Before anything is created, linked or updated from an address the provider itself
         // says it has not verified. An identity without the claim is unaffected unless the
@@ -125,14 +150,26 @@ abstract class RelyingPartyLoginController extends Controller
         }
 
         $guard = $this->sessionGuard();
-        if ($this->remember) {
+        // Never remembered while viewing as someone: it ends with the browser, if not before.
+        $remember = $this->remember && $impersonation === null;
+        if ($remember) {
             // Before login sets the cookie: a remember token shared with a cookie issued under
             // an earlier login generation is replaced, so only this login's baseline is
             // recorded for it (ProviderSession::prepareRememberedLogin()).
             app(ProviderSession::class)->prepareRememberedLogin($request, $guard, $account,
                 $identity->provider, $identity->subject, $identity->credentialVersion, $identity->recoveryEpoch);
         }
-        $guard->login($account, $this->remember);
+        if ($impersonation !== null) {
+            // A view-as session starts from nothing: whatever this browser proved before (a
+            // password or passkey confirmation, a provider authentication context, another
+            // login) must not pass any gate as the target. Only where to land survives.
+            $intended = $request->session()->get('url.intended');
+            $request->session()->invalidate();
+            if (is_string($intended)) {
+                $request->session()->put('url.intended', $intended);
+            }
+        }
+        $guard->login($account, $remember);
         $request->session()->regenerate();
 
         // The provider credential generation this login was made under, the baseline every
@@ -152,11 +189,22 @@ abstract class RelyingPartyLoginController extends Controller
         // Only once the application has admitted the person: a refused sign-in leaves
         // nothing behind in the visitor's session.
         ProviderApplications::remember($request, $identity->apps);
-        AuthenticationContext::remember($request, $identity, $account);
+        if ($impersonation === null) {
+            AuthenticationContext::remember($request, $identity, $account);
+        } else {
+            // How the actor authenticated is not the account's: no recent-authentication gate
+            // passes on it. The session says who is really here instead.
+            ImpersonationContext::start($request, $account, $identity->subject, $impersonation);
+            Log::notice('Signed in through a provider-issued impersonation.', [
+                'impersonation' => $impersonation->id,
+                'subject' => $identity->subject,
+                'actor_subject' => $impersonation->actorSubject,
+            ]);
+        }
 
         $this->afterSignIn($request, $account, $identity);
 
-        $this->auditLoginSucceeded($request, $account, 'oauth');
+        $this->auditLoginSucceeded($request, $account, $impersonation === null ? 'oauth' : 'impersonation');
 
         return redirect()->intended($this->landingUrl($request, $account));
     }
@@ -169,6 +217,21 @@ abstract class RelyingPartyLoginController extends Controller
     public function logout(Request $request, OAuthClient $oauth): Response
     {
         $user = $this->sessionGuard()->user();
+
+        // "Stop viewing as": end the session here, then the impersonation at the provider, which
+        // leaves the actor's own provider session alone and returns them to its directory.
+        $impersonation = ImpersonationContext::current($request);
+        if ($impersonation !== null) {
+            // This browser only: the target's own remembered logins elsewhere stay valid.
+            $this->sessionGuard()->logoutCurrentDevice();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            $this->afterLocalSignOut($request, $user);
+
+            return $this->logoutResponse($request, OAuthClient::isConfigured()
+                ? redirect()->away($impersonation->endSessionUrl($oauth))
+                : redirect($this->afterSignOutUrl($request)));
+        }
 
         if ($this->signsOutLocallyOnly($request, $user)) {
             $this->sessionGuard()->logout();
@@ -225,6 +288,29 @@ abstract class RelyingPartyLoginController extends Controller
         return app(ApplicationAccessDenied::class)->respond($request,
             'Your identity provider has not verified the email address on your account. Verify it with the provider, then sign in again.',
             new ProviderBinding($identity->provider, $identity->subject));
+    }
+
+    /**
+     * The answer to a view-as sign-in this application refused: not launched here, launched but
+     * answered with an ordinary identity, already expired, or naming the actor as the person
+     * viewed as. Nothing has been written and no session exists.
+     */
+    protected function impersonationRefusedResponse(Request $request, OAuthIdentity $identity): Response
+    {
+        abort(403, 'This view-as sign-in was refused.');
+    }
+
+    /** Why a view-as sign-in is refused, or null to accept it. */
+    private function impersonationRefusal(bool $launched, ?ImpersonationClaims $impersonation, OAuthIdentity $identity): ?string
+    {
+        return match (true) {
+            ! ImpersonationContext::enabled() => 'Impersonation not enabled',
+            ! $launched => 'Impersonation not launched by this application',
+            $impersonation === null => 'Impersonation launched but not issued by provider',
+            $impersonation->actorSubject === $identity->subject => 'Impersonation names the actor as target',
+            $impersonation->expiresAt <= Carbon::now()->getTimestamp() => 'Impersonation expired',
+            default => null,
+        };
     }
 
     /**
