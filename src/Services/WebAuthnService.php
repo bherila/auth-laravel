@@ -3,6 +3,7 @@
 namespace BWH\Auth\Services;
 
 use BWH\Auth\Models\PasskeyCredential;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use Cose\Algorithm\Signature\ECDSA\ES256;
 use Cose\Algorithm\Signature\RSA\RS256;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -42,6 +43,8 @@ class WebAuthnService
 
     public function generateRegistrationOptions(Authenticatable $user, Request $request): array
     {
+        // No passkey is enrolled for a person from a session viewing as them (docs/impersonation.md).
+        ImpersonationContext::refuseCredentialIssuance($request);
         $rpId = $this->getRpId($request);
         $rpEntity = PublicKeyCredentialRpEntity::create(
             config('bherila-auth.passkeys.rp_name', config('app.name', 'App')),
@@ -86,6 +89,7 @@ class WebAuthnService
 
     public function verifyRegistrationResponse(Authenticatable $user, Request $request, array $credentialData, string $name): PasskeyCredential
     {
+        ImpersonationContext::refuseCredentialIssuance($request);
         $serializedOptions = $request->session()->pull(self::SESSION_REGISTER_OPTIONS);
         if (! $serializedOptions) {
             throw new RuntimeException('No pending registration options found.');

@@ -112,6 +112,7 @@ final readonly class EnforceImpersonation
     /** End the session here, then send the browser to end the impersonation at the provider. */
     private function end(Request $request, Guard $guard, ?ImpersonationContext $context): Response
     {
+        ImpersonationContext::endingInThisRequest($request);
         // This browser only: the target's own remembered logins elsewhere stay valid.
         if (method_exists($guard, 'logoutCurrentDevice')) {
             $guard->logoutCurrentDevice();

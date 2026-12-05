@@ -3,6 +3,7 @@
 namespace BWH\Auth\Services;
 
 use BWH\Auth\Models\AuthAuditLog;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\Support\ClientIp;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
@@ -235,6 +236,9 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
      * clamped so that auditing an event (e.g. a failed login whose reason is a
      * raw exception message) can never throw and escalate the request to a 500.
      *
+     * A row written while the session runs under a provider-issued "view as" names who was
+     * really acting, under `metadata.impersonation` ({@see ImpersonationContext::actor()}).
+     *
      * @param  array<string, mixed>  $attributes
      */
     protected function record(Request $request, array $attributes): void
@@ -243,6 +247,12 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
             if (isset($attributes[$key]) && is_string($attributes[$key])) {
                 $attributes[$key] = mb_substr($attributes[$key], 0, $limit);
             }
+        }
+
+        $actor = ImpersonationContext::actor($request);
+        if ($actor !== null) {
+            $metadata = $attributes['metadata'] ?? null;
+            $attributes['metadata'] = [...(is_array($metadata) ? $metadata : []), 'impersonation' => $actor];
         }
 
         AuthAuditLog::create(array_merge([

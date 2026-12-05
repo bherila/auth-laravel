@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Http\Middleware;
 
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Login\AccountConflict;
 use BWH\Auth\OAuth\Login\RelyingPartyAccounts;
 use BWH\Auth\OAuth\Login\SubjectBoundAccounts;
@@ -47,7 +48,9 @@ final readonly class RefreshProviderProfile
 
     public function handle(Request $request, Closure $next, string ...$guards): Response
     {
-        if (! ProviderProfileRefresh::enabled()) {
+        // A view-as session (docs/impersonation.md) changes nothing about the person, their
+        // profile included.
+        if (! ProviderProfileRefresh::enabled() || ImpersonationContext::present($request)) {
             return $next($request);
         }
 

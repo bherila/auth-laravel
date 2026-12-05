@@ -68,8 +68,31 @@ $viewAs = ImpersonationContext::current($request); // null for an ordinary sessi
 $viewAs?->toArray(); // ['actor_name' => ..., 'reason' => ..., 'expires_at' => '2026-12-05T12:15:00Z']
 ```
 
-Show a banner whenever it is not null: who is viewing, why, until when, and a **Stop viewing as**
-button that posts to the application's logout route.
+### The banner
+
+Show a banner whenever the session runs under a view-as. `ImpersonationContext::banner()` returns what
+it needs, or null for an ordinary session; share it with the page the way the application shares
+anything else (a view composer, Inertia's shared props):
+
+```php
+// e.g. in HandleInertiaRequests::share()
+'viewAs' => ImpersonationContext::banner($request),
+```
+
+```json
+{
+  "actor_name": "Synthetic Support",
+  "reason": "Reproducing a reported display problem",
+  "expires_at": "2026-12-05T12:15:00Z",
+  "sign_out_url": "/logout",
+  "sign_out_method": "POST"
+}
+```
+
+`sign_out_url` is the route named `logout` unless you pass another URL as the second argument; with
+neither, `banner()` throws, so a misnamed route is found the first time the banner renders. The **Stop
+viewing as** button submits an ordinary form (not `fetch`) with the CSRF token to that URL, because
+the response leaves for the provider. bwh-auth's `ViewAsBanner` component renders it.
 
 `EnforceImpersonation` is appended to `impersonation.middleware_group` (`web`) whether the feature
 is on or not. For a session with the marker it:
@@ -98,6 +121,82 @@ use BWH\Auth\Http\Middleware\NotImpersonating;
 Route::get('/billing', BillingController::class)->middleware(['auth', NotImpersonating::class]);
 ```
 
+### What the package refuses itself
+
+Its own routes that read or manage the person's credentials or sign-in history carry
+`NotImpersonating`, reads included:
+
+- passkeys: the list, registration, removal and confirmation (`/api/passkeys/...`);
+- `POST /api/change-password` and `POST /api/auth/confirm-password`;
+- the sign-in history (`/api/auth/audit-log...`), when `audit.routes_enabled`;
+- sign-in link pages (`/api/auth/sign-in-link/{token}`), when `sign_in_links.enabled`;
+- every API credential route (`oauth_server.credentials`): tokens, apps and connections;
+- Passport's session routes that authorize a client or list, mint or manage tokens and clients
+  (`passport.authorizations.authorize` and `.approve`, the device authorization routes,
+  `passport.token.refresh`, and the JSON API routes when registered). Denying an authorization stays
+  open.
+
+`RefreshProviderProfile` leaves the account alone during a view-as: nothing about the person changes.
+
+### No credential is minted as the person
+
+Whatever `read_only` says, nothing that would let the actor back in as the person is created while
+the session carries the marker, well formed or not. `ImpersonationContext::refuseCredentialIssuance()`
+answers 403, and runs in the code paths themselves, not only behind route middleware, so an
+application calling them from its own controller is covered:
+
+- `ApiCredentialService::issueToken()` and `registerApp()`;
+- `ResourceAccessTokenRepository::getNewToken()` for any token with a user, so a direct
+  `$user->createToken()` is refused too;
+- `ResourceAuthCodeRepository::persistNewAuthCode()` (bound with the OAuth server or credential
+  lineages; Passport's own repository is covered by the route middleware above);
+- passkey registration (`WebAuthnService::generateRegistrationOptions()` and
+  `verifyRegistrationResponse()`, and `PasskeyController`);
+- `AuthenticatedPasswordController::update()`.
+
+Call it before anything of the application's own that mints a credential:
+
+```php
+ImpersonationContext::refuseCredentialIssuance($request);
+```
+
+### Owner-only abilities
+
+List abilities only the person may exercise, and a `Gate::before` hook the package registers denies
+them while viewing as, whatever the application's own gates and policies say. Opt-in: nothing is denied
+until something is listed.
+
+```php
+// config/bherila-auth.php
+'impersonation' => [
+    'denied_abilities' => ['billing.update', 'account.delete', 'data.export'],
+],
+```
+
+Names match exactly. The hook returns `false` for a listed ability and `null` otherwise, so it never
+grants anything. Laravel stops at the first `before` hook that answers, and the package's is
+registered when it boots: with package discovery, before the application's own providers, so an
+application `Gate::before` that grants everything to an administrator does not override it. An
+application that registers this provider by hand must list it before any provider that adds such a
+hook.
+
+### Audit attribution
+
+Every row the package's audit logger writes during a view-as carries who was really acting, beside any
+metadata the row already had:
+
+```json
+{"impersonation": {"actor_subject": "17", "actor_name": "Synthetic Support", "impersonation_id": "<opaque id>"}}
+```
+
+`user_id` stays the person viewed as; `acting_user_id` is left alone, because the actor is a provider
+subject that need not have an account here. Use `ImpersonationContext::actor()` for the application's
+own audit rows: the same array, or null for an ordinary session.
+
+```php
+$actor = ImpersonationContext::actor($request); // or ImpersonationContext::actor() for the current request
+```
+
 `ProviderIdentityStatusClient::impersonationStatus($subject, $id)` is the check itself, for an
 application that wants to make it before a sensitive read.
 
@@ -120,6 +219,11 @@ sent.
   silently become an ordinary sign-in.
 - Read-only by default, because the provider's token is `identity:read` only and the request was to
   *view*. Turning it off is a decision to protect each write route with `NotImpersonating`.
+- Credentials are refused in the code that mints them, not only behind middleware: a route the
+  application adds, or a cached route collection that the package's route changes cannot reach, still
+  mints nothing as the person.
+- The actor goes in audit metadata, not `acting_user_id`: the actor is identified by the provider, and
+  may have no account in this application. No migration is needed.
 - Never remembered, and no recent-authentication proof carried over.
 - An unavailable provider stops the session from being used but does not end it: the deadline still
   does.
