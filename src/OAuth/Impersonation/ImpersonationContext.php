@@ -24,6 +24,9 @@ final readonly class ImpersonationContext
 {
     public const SESSION_KEY = 'bherila_auth.impersonation';
 
+    /** A request attribute, never stored: the actor of a view-as this request ended. */
+    public const ENDING_ATTRIBUTE = 'bherila_auth.impersonation_ending';
+
     public function __construct(
         /** The local account signed in: the person viewed as. */
         public string $user,
@@ -72,13 +75,35 @@ final readonly class ImpersonationContext
     public static function actor(?Request $request = null): ?array
     {
         $request ??= self::request();
-        $context = $request === null ? null : self::current($request);
+        if ($request === null) {
+            return null;
+        }
+        $context = self::current($request);
+        if ($context === null) {
+            // Ended earlier in this request: the session is gone, but its sign-out row is not
+            // written yet ({@see self::endingInThisRequest()}).
+            $ending = $request->attributes->get(self::ENDING_ATTRIBUTE);
 
-        return $context === null ? null : [
+            return is_array($ending) ? $ending : null;
+        }
+
+        return [
             'actor_subject' => $context->actorSubject,
             'actor_name' => $context->actorName,
             'impersonation_id' => $context->id,
         ];
+    }
+
+    /**
+     * Keep who was acting for the rest of this request, before the session that held it is
+     * invalidated, so the audit rows written after (the sign-out row above all) still name them.
+     */
+    public static function endingInThisRequest(Request $request): void
+    {
+        $actor = self::actor($request);
+        if ($actor !== null) {
+            $request->attributes->set(self::ENDING_ATTRIBUTE, $actor);
+        }
     }
 
     /**

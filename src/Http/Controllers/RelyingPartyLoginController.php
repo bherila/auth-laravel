@@ -222,6 +222,8 @@ abstract class RelyingPartyLoginController extends Controller
         // leaves the actor's own provider session alone and returns them to its directory.
         $impersonation = ImpersonationContext::current($request);
         if ($impersonation !== null) {
+            // The sign-out row is written after the session is gone and still names the actor.
+            ImpersonationContext::endingInThisRequest($request);
             // This browser only: the target's own remembered logins elsewhere stay valid.
             $this->sessionGuard()->logoutCurrentDevice();
             $request->session()->invalidate();

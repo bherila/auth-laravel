@@ -19,6 +19,7 @@ use BWH\Auth\Tests\TestCase;
 use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -297,6 +298,10 @@ class ImpersonationTest extends TestCase
         $this->assertSame(['client_id' => 'test-client', 'impersonation' => self::IMPERSONATION], $this->queryOf($location));
         $this->assertGuest();
         $this->assertNull(session(ImpersonationContext::SESSION_KEY));
+        // The sign-out row still names who was really acting.
+        $loggedOut = AuthAuditLog::query()->where('event', AuthAuditLog::EVENT_LOGGED_OUT)->sole();
+        $this->assertSame('actor-subject', $loggedOut->metadata['impersonation']['actor_subject'] ?? null);
+        $this->assertSame(self::IMPERSONATION, $loggedOut->metadata['impersonation']['impersonation_id'] ?? null);
     }
 
     public function test_the_deadline_ends_it(): void
@@ -499,9 +504,11 @@ class ImpersonationTest extends TestCase
         $row = AuthAuditLog::query()->latest('id')->first();
         $this->assertSame(['credential_id' => 'credential-example', 'impersonation' => $actor], $row->metadata);
 
-        // An ordinary sign-in names nobody.
+        // An ordinary sign-in, in a later request, names nobody.
         $this->post('/logout');
-        $this->app->make(AuthAuditLogger::class)->loginSucceeded(request(), $target, 'oauth');
+        $later = Request::create('/');
+        $later->setLaravelSession($this->app['session.store']);
+        $this->app->make(AuthAuditLogger::class)->loginSucceeded($later, $target, 'oauth');
         $this->assertNull(AuthAuditLog::query()->latest('id')->value('metadata'));
     }
 
