@@ -16,6 +16,8 @@ Includes:
   resolution, `oauth:bind-subject`, the binding-column migration and the opt-in local-credential policy
 - Opt-in [provider browser-session generation verification](docs/provider-session-verification.md), with a
   [recorded cutover](docs/provider-identity-cutover.md) that keeps enforcement on whatever the configuration says
+- Opt-in [provider profile refresh](docs/provider-profile-refresh.md): a central name or email change reaches a
+  signed-in session before the next sign-in, read with a credential bound to that person's own sign-in
 - Opt-in [identity tombstone consumption](docs/identity-tombstones.md): apply the identity provider's deletions
   through an application-bound handler and acknowledge each one after local deletion commits
 - [Application admissions](docs/application-admissions.md): read how each person first gained access

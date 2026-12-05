@@ -4,6 +4,26 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Provider profile refresh between sign-ins (bherila/auth-manager#46). Additive and off by default; no
+migration. Needs an identity provider that offers `POST /api/reconciliation/identity-profile`.
+
+- `provider_identity.profile_refresh.enabled` (`BHERILA_AUTH_PROVIDER_PROFILE_REFRESH_ENABLED`) makes the
+  sign-in ask the provider for a credential bound to that sign-in (`GET {identity_path}?profile_refresh=1`).
+  `OAuthIdentity` gains `profileRefreshToken` (redacted from dumps) and `profileRefreshExpiresAt`;
+  `ProviderSession::remember()` keeps the credential encrypted in the session.
+- `ProviderSession::refreshProfile($request, $provider, $subject, force: false)` reads the person's
+  current name and email with it, at most once per `profile_refresh.interval_seconds` (900), and adopts
+  an answer only for the session's subject, generation and recovery epoch. A refused or expired
+  credential is forgotten; an outage changes nothing.
+- `RefreshProviderProfile` middleware applies the answer to the bound account through the new
+  `SubjectBoundAccounts::refresh()`, with the application's `RelyingPartyAccounts::refreshedAttributes()`,
+  never by email and never creating an account; an address another account holds is refused.
+
+To adopt: set the variable, then add `RefreshProviderProfile` after `RequireActiveProviderSession`, or
+call `refreshProfile()` yourself. See [provider profile refresh](docs/provider-profile-refresh.md).
+
 ## v0.32.8 - 2026-12-04
 
 Break-glass sign-in over SSH. Additive and off by default; one new migration.
