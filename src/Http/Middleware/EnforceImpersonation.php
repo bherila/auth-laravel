@@ -8,6 +8,7 @@ use BWH\Auth\OAuth\OAuthClient;
 use BWH\Auth\OAuth\Session\ProviderIdentityStatusClient;
 use BWH\Auth\OAuth\Session\ProviderSessionExpired;
 use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
+use BWH\Auth\Support\ExternalRedirect;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
@@ -127,6 +128,10 @@ final readonly class EnforceImpersonation
 
         $target = $context !== null && OAuthClient::isConfigured() ? $context->endSessionUrl($this->oauth) : url('/');
 
-        return redirect()->away($target)->header('Cache-Control', 'private, no-store');
+        // An Inertia visit cannot follow a cross-origin redirect: it is told to navigate instead.
+        $response = ExternalRedirect::respond($request, redirect()->away($target));
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        return $response;
     }
 }

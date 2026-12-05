@@ -244,6 +244,20 @@ class ImpersonationTest extends TestCase
         $this->assertSame('synthetic-remember-token', $target->fresh()->remember_token);
     }
 
+    public function test_an_inertia_visit_after_the_deadline_is_told_to_navigate_to_the_provider(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $this->viewAs();
+
+        $this->travelTo(Carbon::parse('2026-12-05T12:15:00Z'));
+        $response = $this->get('/private', ['X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'text/html, application/xhtml+xml']);
+
+        $response->assertStatus(409)->assertHeader('Cache-Control', 'no-store, private');
+        $this->assertStringContainsString('impersonation='.self::IMPERSONATION, (string) $response->headers->get('X-Inertia-Location'));
+        $this->assertGuest();
+    }
+
     public function test_stop_viewing_as_works_while_the_provider_is_unavailable(): void
     {
         config(['bherila-auth.impersonation.enabled' => true]);
