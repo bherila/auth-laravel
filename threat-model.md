@@ -58,6 +58,7 @@ Out of scope:
 - Browser/client to the OAuth authorization server and consent UI.
 - OAuth authorization server to the Passport token database and protected resource endpoint.
 - Laravel app to the identity provider's reconciliation API, authenticated with the static OAuth client credential (trusted HTTPS base URL, no redirects, bounded time and response size, strict response validation).
+- Laravel app to the identity provider's profile refresh endpoint (opt-in), authenticated with the static OAuth client credential plus a credential bound to that person's own sign-in, kept encrypted in the session; the sign-in's generation and recovery epoch are never changed by an answer.
 - Laravel app to the identity provider's application invitation endpoints, authenticated with a client credentials token and a per-request signed actor assertion (same transport bounds as above).
 - Composer dependency supply chain to deployed package code.
 - App-specific policy layer through `AuthUserPolicy` and `AuthAuditLogger`.

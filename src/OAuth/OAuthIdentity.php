@@ -20,6 +20,11 @@ final readonly class OAuthIdentity
      * @param  int|null  $recoveryEpoch  the provider's recovery epoch at sign-in, when it reports
      *   one. A provider raises it whenever it is restored from a backup; a session or credential
      *   captured under another epoch is treated as ended. Null from a provider that sends none.
+     * @param  string|null  $profileRefreshToken  the credential the provider bound to this sign-in
+     *   for reading this person's current profile before their next sign-in, when the application
+     *   asked for one (`provider_identity.profile_refresh.enabled`). A secret: kept out of dumps
+     *   and stored encrypted by {@see Session\ProviderSession}.
+     * @param  int|null  $profileRefreshExpiresAt  when that credential stops working, a Unix time.
      */
     public function __construct(
         public string $provider,
@@ -34,5 +39,18 @@ final readonly class OAuthIdentity
         public ?bool $emailVerified = null,
         public bool $emailVerifiedNative = false,
         public ?int $recoveryEpoch = null,
+        #[\SensitiveParameter] public ?string $profileRefreshToken = null,
+        public ?int $profileRefreshExpiresAt = null,
     ) {}
+
+    /** @return array<string, mixed> */
+    public function __debugInfo(): array
+    {
+        $properties = get_object_vars($this);
+        if ($this->profileRefreshToken !== null) {
+            $properties['profileRefreshToken'] = '[redacted]';
+        }
+
+        return $properties;
+    }
 }

@@ -208,6 +208,15 @@ return [
         // The guard that authenticates OAuth bearer tokens; its user provider resolves a
         // token's owner for the provider binding check.
         'bearer_guard' => 'api',
+        // Refresh a signed-in person's name and email between sign-ins, with a credential bound to
+        // their own sign-in (ProviderSession::refreshProfile(), RefreshProviderProfile). Off by
+        // default; needs a provider that offers it. Independent of `enabled` above. See
+        // docs/provider-profile-refresh.md.
+        'profile_refresh' => [
+            'enabled' => (bool) env('BHERILA_AUTH_PROVIDER_PROFILE_REFRESH_ENABLED', false),
+            // Seconds between two refreshes of one session's profile (at least 60).
+            'interval_seconds' => (int) env('BHERILA_AUTH_PROVIDER_PROFILE_REFRESH_INTERVAL', 900),
+        ],
     ],
 
     // Provider-issued "view as" (docs/impersonation.md): a provider administrator opens this

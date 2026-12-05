@@ -4,6 +4,7 @@ namespace BWH\Auth\OAuth\Login;
 
 use BWH\Auth\OAuth\OAuthIdentity;
 use BWH\Auth\OAuth\PendingAccount;
+use BWH\Auth\OAuth\Session\ProviderSession;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -44,6 +45,51 @@ final class SubjectBoundAccounts
     public function resolve(OAuthIdentity $identity, RelyingPartyAccounts $accounts): Model
     {
         return $this->attempt($identity, $accounts, retryPending: true);
+    }
+
+    /**
+     * Apply a profile the provider reported between sign-ins ({@see ProviderSession::refreshProfile()})
+     * to the account bound to that subject, under the same rules as a returning sign-in: found by
+     * (provider, subject) only, the application's {@see RelyingPartyAccounts::refreshedAttributes()},
+     * and an address another account holds is refused ({@see AccountConflict}) rather than taken.
+     *
+     * Never creates an account. Returns null when no account is bound to the subject, and the
+     * account unchanged, without a write, when it already carries this profile.
+     */
+    public function refresh(OAuthIdentity $identity, RelyingPartyAccounts $accounts): ?Model
+    {
+        try {
+            return DB::connection($this->connection($accounts))->transaction(function () use ($identity, $accounts): ?Model {
+                $account = $this->bound($identity, $accounts, lock: true);
+                if ($account === null || $accounts->assertsSameProfile($account, $identity)) {
+                    return $account;
+                }
+
+                $attributes = $accounts->refreshedAttributes($account, $identity);
+                unset($attributes[$accounts->providerColumn()], $attributes[$accounts->subjectColumn()]);
+
+                $holder = $this->addressHolder($accounts, $account, $attributes);
+                if ($holder !== null) {
+                    throw AccountConflict::emailHeldByAnotherAccount($identity->provider, $account->getKey(), $holder->getKey());
+                }
+
+                $account->forceFill($attributes)->save();
+
+                return $account;
+            }, self::ATTEMPTS);
+        } catch (QueryException $exception) {
+            if (! in_array($exception->errorInfo[0] ?? null, self::UNIQUE_VIOLATION, true)) {
+                throw $exception;
+            }
+
+            // Another account took the address between the check and the write.
+            $holder = $accounts->query()->where($accounts->emailColumn(), $identity->email)->first();
+            if ($holder === null) {
+                throw $exception;
+            }
+
+            throw AccountConflict::emailHeldByAnotherAccount($identity->provider, $this->bound($identity, $accounts, lock: false)?->getKey(), $holder->getKey());
+        }
     }
 
     private function attempt(OAuthIdentity $identity, RelyingPartyAccounts $accounts, bool $retryPending): Model

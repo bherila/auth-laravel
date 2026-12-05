@@ -9,6 +9,7 @@ use BWH\Auth\OAuth\Client\PendingFlow;
 use BWH\Auth\OAuth\Impersonation\ImpersonationCallback;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationFailure;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationTransport;
+use BWH\Auth\OAuth\Session\ProviderProfileRefresh;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -233,9 +234,12 @@ final class OAuthClient
         $url = $this->authorizationServer()->endpoint('identity_path');
         $request = Http::acceptJson()->withToken($tokens->accessToken);
         $outbound = ($this->transport ?? null)?->prepare($request, $url) ?? $request;
-        $identityResponse = $outbound->get($url);
+        // Only the sign-in provider, and only when the application opted in, is asked for the
+        // credential that refreshes this person's profile between sign-ins (ProviderSession).
+        $profileRefresh = $this->server === null && ProviderProfileRefresh::enabled();
+        $identityResponse = $outbound->get($url, $profileRefresh ? ['profile_refresh' => '1'] : []);
 
-        $identity = $this->validatedIdentity($identityResponse);
+        $identity = $this->validatedIdentity($identityResponse, $profileRefresh);
 
         // The enforcement: a provider that ignored the request is refused here.
         if ($flow->requirement !== null && ! $flow->requirement->satisfiedBy(
@@ -518,7 +522,7 @@ final class OAuthClient
         }
     }
 
-    private function validatedIdentity(Response $response): OAuthIdentity
+    private function validatedIdentity(Response $response, bool $profileRefresh = false): OAuthIdentity
     {
         abort_unless($response->successful(), 502, 'The identity provider did not return an account.');
 
@@ -555,6 +559,8 @@ final class OAuthClient
             'The identity provider returned an invalid authentication context.',
         );
 
+        $refresh = $profileRefresh ? ProviderProfileRefresh::credentialFrom($identity['profile_refresh'] ?? null) : [];
+
         return new OAuthIdentity(
             provider: $this->providerName(),
             subject: $identity['sub'],
@@ -568,6 +574,8 @@ final class OAuthClient
             emailVerified: self::emailVerified($identity),
             emailVerifiedNative: ($identity['email_verified'] ?? null) === true,
             recoveryEpoch: $epoch,
+            profileRefreshToken: $refresh['profileRefreshToken'] ?? null,
+            profileRefreshExpiresAt: $refresh['profileRefreshExpiresAt'] ?? null,
         );
     }
 
