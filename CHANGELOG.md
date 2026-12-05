@@ -59,12 +59,8 @@ To adopt: publish the migrations (`--tag=bherila-auth-migrations`) and let the d
 feature, and allow `SignInLinkSession::active()` in any provider-session gate of your own. See
 [break-glass sign-in over SSH](README.md#break-glass-sign-in-over-ssh).
 
-## v0.32.7 - 2026-12-04
-
-Additive, with one tightening: passkey deletion now answers to `LocalCredentialPolicy`, as registration
-already did. The reset response gains `signed_in`.
-
-Invitation status with email delivery. Additive, with one change for custom implementations:
+Also in this release (once listed under v0.32.7 by mistake; v0.32.7 does not have it), invitation
+status with email delivery. Additive, with one change for custom implementations:
 `ApplicationInvitations` gains `status()`, so a class of your own that implements it must add the
 method (the bundled client and `FakeApplicationInvitations` have it).
 
@@ -82,7 +78,10 @@ Needs an auth-manager release with `POST /api/application-invitations/{id}/statu
 provider answers `status()` with `ApplicationInvitationUnavailable` (404). Nothing else changes. No
 migrations.
 
-Also in this release:
+## v0.32.7 - 2026-12-04
+
+Additive, with one tightening: passkey deletion now answers to `LocalCredentialPolicy`, as registration
+already did. The reset response gains `signed_in`.
 
 - The 2FA "attempt reported" page leaves out **Reset Password** and its advice when
   `password_resets.request_url` is empty, instead of linking to the current address.
