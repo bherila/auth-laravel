@@ -3,12 +3,13 @@
 namespace BWH\Auth\Services;
 
 use BWH\Auth\Contracts\AuthAuditLogger;
+use BWH\Auth\Events\AuthMailSent;
+use BWH\Auth\Mail\AuthMailer;
 use BWH\Auth\Mail\TwoFactorLoginMail;
 use BWH\Auth\Models\TwoFactorAttempt;
 use BWH\Auth\Support\TwoFactorRoutes;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Mail;
 
 class TwoFactorService
 {
@@ -33,13 +34,13 @@ class TwoFactorService
         // (the column has not been migrated) the email carries the code only.
         $secret = $attempt->linkSecret();
 
-        Mail::to($email)->send(new TwoFactorLoginMail(
+        AuthMailer::send(AuthMailSent::SIGN_IN_CODE, $email, new TwoFactorLoginMail(
             $user,
             $attempt,
             $secret === null ? null : $this->routeFromAppUrl(TwoFactorRoutes::name('confirm'), ['token' => $attempt->token, 'secret' => $secret]),
             $secret === null ? null : $this->routeFromAppUrl(TwoFactorRoutes::name('report'), ['token' => $attempt->token, 'secret' => $secret]),
             $appName,
-        ));
+        ), $user);
 
         $this->auditLogger->twoFactorChallengeCreated($request, $user, $attempt);
 

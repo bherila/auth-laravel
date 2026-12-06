@@ -5,6 +5,8 @@ namespace BWH\Auth\Http\Controllers;
 use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
+use BWH\Auth\Events\AuthMailSent;
+use BWH\Auth\Mail\AuthMailer;
 use BWH\Auth\Mail\PasswordResetConfirmationMail;
 use BWH\Auth\Mail\PasswordResetNoticeMail;
 use BWH\Auth\Services\UserSessions;
@@ -20,7 +22,6 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
@@ -53,7 +54,7 @@ class PasswordResetController extends Controller
             $email = data_get($user, $emailAttribute);
             $resetUrl = $this->resetUrl($token, (string) $email);
 
-            Mail::to($email)->send(new PasswordResetConfirmationMail($user, $resetUrl, config('app.name', 'Application')));
+            AuthMailer::send(AuthMailSent::PASSWORD_RESET_LINK, $email, new PasswordResetConfirmationMail($user, $resetUrl, config('app.name', 'Application')), $user);
 
             if ($user instanceof Authenticatable) {
                 $this->auditLogger->passwordResetRequested($request, $user);
@@ -152,7 +153,7 @@ class PasswordResetController extends Controller
             $appName = config('app.name', 'Application');
             $emailAttribute = config('bherila-auth.users.email_attribute', 'email');
 
-            Mail::to(data_get($resetUser, $emailAttribute))->send(new PasswordResetNoticeMail($resetUser, $appName));
+            AuthMailer::send(AuthMailSent::PASSWORD_RESET_NOTICE, data_get($resetUser, $emailAttribute), new PasswordResetNoticeMail($resetUser, $appName), $resetUser);
             $this->auditLogger->passwordResetCompleted($request, $resetUser);
             event(new PasswordReset($resetUser));
 
