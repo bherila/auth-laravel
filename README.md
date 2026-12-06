@@ -30,6 +30,7 @@ Includes:
 - WebAuthn/passkey registration and login
 - email-code 2FA challenge service, API routes, mailables, [route-name namespaces](docs/two-factor-route-names.md) and [destination proof](docs/two-factor-destinations.md)
 - password reset request/reset/change API routes and mailables
+- [sent-mail reporting](docs/sent-mail.md): an `AuthMailSent` event with the kind, account and transport message id of each message the package sends, so an application can attach delivery feedback to it
 - passkey and 2FA database tables
 - login audit logging: an owned `auth_audit_log` table, a default database logger, binary IP storage, optional read endpoints, and opt-in retention (see "Login audit logging")
 - [password credential preflight](docs/password-preflight.md) for applications that own their MFA and session flow
@@ -636,6 +637,8 @@ Included mailables for password reset, password reset/change notices, and email 
 - `BWH\Auth\Mail\PasswordResetNoticeMail`
 
 Views are loaded from the `bherila-auth::emails.*` namespace and can be overridden by publishing Laravel views if needed.
+
+Each message the package sends is reported as `BWH\Auth\Events\AuthMailSent`, with its kind, the account and the transport's message id, but no address or secret. See [sent-mail reporting](docs/sent-mail.md).
 
 ## App Integration
 

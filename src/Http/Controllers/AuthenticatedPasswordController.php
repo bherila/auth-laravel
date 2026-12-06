@@ -4,6 +4,8 @@ namespace BWH\Auth\Http\Controllers;
 
 use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
+use BWH\Auth\Events\AuthMailSent;
+use BWH\Auth\Mail\AuthMailer;
 use BWH\Auth\Mail\PasswordResetNoticeMail;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\Support\PasswordChangeSessions;
@@ -13,7 +15,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 
 class AuthenticatedPasswordController extends Controller
@@ -71,7 +72,7 @@ class AuthenticatedPasswordController extends Controller
         $email = data_get($user, $emailAttribute);
 
         if ($email) {
-            Mail::to($email)->send(new PasswordResetNoticeMail($user, $appName));
+            AuthMailer::send(AuthMailSent::PASSWORD_CHANGED_NOTICE, $email, new PasswordResetNoticeMail($user, $appName), $user);
         }
 
         $this->auditLogger->passwordChanged($request, $user);

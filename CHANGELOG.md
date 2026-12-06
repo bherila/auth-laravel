@@ -4,6 +4,23 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Sent-mail reporting (#177). Additive; no migration. Nothing changes without a listener.
+
+- `BWH\Auth\Events\AuthMailSent` is dispatched after each message the package sends: the email second
+  factor (`sign_in_code`), the password reset link (`password_reset_link`) and the reset and change notices
+  (`password_reset_notice`, `password_changed_notice`). It carries the kind, the account's
+  `getAuthIdentifier()`, its provider subject when the record has one, and the transport's message id
+  (`SentMessage::getMessageId()`) without angle brackets. No address, code, link or token.
+- `AuthMailSent::normalizeMessageId()` gives delivery feedback ids the same spelling. An API transport such as
+  Brevo's reports the provider's own id; Laravel's SES transports report the generated `Message-ID` header,
+  not Amazon's id.
+- A listener that throws is reported with `report()` and does not fail the sign-in, reset or password change.
+  Nothing is dispatched when no message reached a transport (`Mail::fake()`, for example).
+
+See [sent-mail reporting](docs/sent-mail.md).
+
 ## v0.32.9 - 2026-12-05
 
 Package columns on Passport's connection (#150). Run the new migration.
