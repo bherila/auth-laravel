@@ -47,7 +47,17 @@ class ResourceRefreshTokenRepository extends PassportRefreshTokenRepository impl
         }
 
         app(CredentialLineages::class)->persistRefresh($refreshTokenEntity, $model,
-            fn () => $this->persistResourceRefreshToken($refreshTokenEntity, $resource, $hasResourceColumn));
+            fn () => app(RefreshTokenFamilies::class)->persistRefresh($refreshTokenEntity,
+                fn () => $this->persistResourceRefreshToken($refreshTokenEntity, $resource, $hasResourceColumn)));
+    }
+
+    /**
+     * Rotation consumes the presented refresh token exactly once; presenting it again revokes
+     * its family (see RefreshTokenFamilies). Other callers revoke the row as Passport does.
+     */
+    final public function revokeRefreshToken(string $tokenId): void
+    {
+        app(RefreshTokenFamilies::class)->consume($tokenId);
     }
 
     protected function persistResourceRefreshToken(
@@ -84,6 +94,20 @@ class ResourceRefreshTokenRepository extends PassportRefreshTokenRepository impl
     }
 
     final public function isRefreshTokenRevoked(string $tokenId): bool
+    {
+        $families = app(RefreshTokenFamilies::class);
+        if ($this->refreshTokenRefused($tokenId)) {
+            // A token an earlier rotation consumed is reuse: its whole family is revoked.
+            $families->refused($tokenId);
+
+            return true;
+        }
+        $families->validated($tokenId);
+
+        return false;
+    }
+
+    private function refreshTokenRefused(string $tokenId): bool
     {
         if (parent::isRefreshTokenRevoked($tokenId)) {
             return true;

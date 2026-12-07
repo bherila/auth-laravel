@@ -101,6 +101,44 @@ trait AssertsAgentOAuthContract
     }
 
     /**
+     * Refresh once, present the rotated refresh token again, and assert the whole grant ended
+     * (RFC 9700 section 4.14): the replay and the newer refresh token are refused and the newer
+     * access token no longer reaches `$protectedPath`. Fails until the refresh-token families
+     * migration has run on Passport's connection. Run it especially if the application
+     * overrides the package's token repositories.
+     */
+    protected function assertRefreshTokenReuseRevokesGrant(Authenticatable $user, string $scope, string $method, string $protectedPath, string $redirectUri = 'http://127.0.0.1:3210/callback'): void
+    {
+        $clientId = (string) $this->postJson('/oauth/register', [
+            'client_name' => 'Refresh reuse contract client',
+            'redirect_uris' => [$redirectUri],
+            'grant_types' => ['authorization_code', 'refresh_token'],
+            'response_types' => ['code'],
+            'token_endpoint_auth_method' => 'none',
+            'scope' => $scope,
+        ])->assertCreated()->json('client_id');
+        $refresh = fn (string $token): TestResponse => $this->post('/oauth/token', [
+            'grant_type' => 'refresh_token',
+            'client_id' => $clientId,
+            'refresh_token' => $token,
+        ], ['Accept' => 'application/json']);
+
+        $first = $this->agentOAuthCodeFlow($user, $clientId, $scope, $redirectUri)->assertOk()->json();
+        $this->app['auth']->forgetGuards();
+        $second = $refresh((string) $first['refresh_token'])->assertOk()->json();
+        $this->app['auth']->forgetGuards();
+        $this->agentOAuthProbe($method, $protectedPath, ['Authorization' => 'Bearer '.$second['access_token']])->assertSuccessful();
+
+        $this->app['auth']->forgetGuards();
+        $this->assertSame('invalid_grant', $refresh((string) $first['refresh_token'])->assertStatus(400)->json('error'), 'A rotated refresh token is refused');
+        $this->app['auth']->forgetGuards();
+        $this->assertSame('invalid_grant', $refresh((string) $second['refresh_token'])->assertStatus(400)->json('error'),
+            'Presenting a rotated refresh token again revokes the newer refresh token (is the refresh-token families migration installed?)');
+        $this->app['auth']->forgetGuards();
+        $this->agentOAuthProbe($method, $protectedPath, ['Authorization' => 'Bearer '.$second['access_token']])->assertUnauthorized();
+    }
+
+    /**
      * Probe a protected endpoint with a body no JSON-RPC transport mistakes for a batch.
      *
      * A bare `[]` (what `json()` sends with no data) is a JSON-RPC batch to an MCP endpoint,

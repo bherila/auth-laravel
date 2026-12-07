@@ -246,6 +246,10 @@ return [
         'enabled' => false,
         // Opt in after migrating Passport's connection. Lineage records outlive token purge.
         'revocation' => ['enabled' => false],
+        // RFC 9700 refresh-token reuse detection: presenting a rotated refresh token again
+        // revokes its whole grant. Active once the oauth_refresh_token_families migration has
+        // run on Passport's connection. The agent preset turns it on.
+        'refresh_token_reuse' => ['enabled' => (bool) env('OAUTH_REFRESH_TOKEN_REUSE_DETECTION', false)],
         'issuer' => env('APP_URL', 'http://localhost'),
         'resource' => rtrim((string) env('APP_URL', 'http://localhost'), '/').'/api/v1',
         'authorization_endpoint' => rtrim((string) env('APP_URL', 'http://localhost'), '/').'/oauth/authorize',

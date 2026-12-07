@@ -77,7 +77,8 @@ class ResourceAccessTokenRepository extends PassportAccessTokenRepository implem
     {
         if (! $this->oauthServerEnabled()) {
             app(CredentialLineages::class)->persist('access', $accessTokenEntity, Passport::token(),
-                fn () => $this->persistUnboundAccessToken($accessTokenEntity));
+                fn () => app(RefreshTokenFamilies::class)->persistAccess($accessTokenEntity,
+                    fn () => $this->persistUnboundAccessToken($accessTokenEntity)));
             // Recorded on this path too, so stale-client pruning never mistakes
             // a client that just got a token for an unused one.
             $this->recordDynamicClientUse($accessTokenEntity->getClient()->getIdentifier());
@@ -124,7 +125,8 @@ class ResourceAccessTokenRepository extends PassportAccessTokenRepository implem
         }
 
         app(CredentialLineages::class)->persist('access', $accessTokenEntity, $model,
-            fn () => $this->persistResourceAccessToken($accessTokenEntity, $resource, $hasResourceColumn));
+            fn () => app(RefreshTokenFamilies::class)->persistAccess($accessTokenEntity,
+                fn () => $this->persistResourceAccessToken($accessTokenEntity, $resource, $hasResourceColumn)));
     }
 
     /**
