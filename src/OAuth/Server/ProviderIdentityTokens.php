@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\OAuth\Server;
 
+use BWH\Auth\OAuth\Credentials\OAuthCredentialOwners;
 use BWH\Auth\OAuth\Session\ProviderBindingResolver;
 use BWH\Auth\OAuth\Session\ProviderIdentityEnforcement;
 use BWH\Auth\OAuth\Session\ProviderIdentityPolicy;
@@ -10,6 +11,7 @@ use BWH\Auth\OAuth\Session\ProviderSessionExpired;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Laravel\Passport\Passport;
 use RuntimeException;
 
 /**
@@ -158,7 +160,7 @@ final readonly class ProviderIdentityTokens
             return false;
         }
 
-        $user = app(\BWH\Auth\OAuth\Credentials\OAuthCredentialOwners::class)->find($userId);
+        $user = app(OAuthCredentialOwners::class)->find($userId);
         if ($user === null) {
             return true;
         }
@@ -198,7 +200,7 @@ final readonly class ProviderIdentityTokens
      */
     public function verifyUser(Authenticatable $user, string $tokenId, bool $fresh = true): bool
     {
-        $token = \Laravel\Passport\Passport::token()->newQuery()->whereKey($tokenId)->first();
+        $token = Passport::token()->newQuery()->whereKey($tokenId)->first();
         if ($token === null || (string) $token->getAttribute('user_id') !== (string) $user->getAuthIdentifier()) {
             return ! self::enabled();
         }
@@ -211,7 +213,7 @@ final readonly class ProviderIdentityTokens
     {
         $user = $request?->user();
         if ($user === null || ! $request->hasSession()) {
-            $user = app(\BWH\Auth\OAuth\Credentials\OAuthCredentialOwners::class)->find($userId);
+            $user = app(OAuthCredentialOwners::class)->find($userId);
             if ($user !== null && $this->bindings->binding($user) === null) {
                 return self::unboundStamp();
             }
@@ -246,5 +248,4 @@ final readonly class ProviderIdentityTokens
     {
         return ['subject' => self::UNBOUND_SUBJECT, 'generation' => 0, 'epoch' => null];
     }
-
 }

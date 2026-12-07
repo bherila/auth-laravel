@@ -13,10 +13,10 @@ use BWH\Auth\OAuth\Invitations\ApplicationInviteCodeInvalid;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteCodes;
 use BWH\Auth\Tests\Fixtures\ConfiguresApplicationInvitations;
 use BWH\Auth\Tests\TestCase;
-use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /** The provider client for this application's invite codes and allowances. */
 class ApplicationInviteCodesClientTest extends TestCase
@@ -154,7 +154,7 @@ class ApplicationInviteCodesClientTest extends TestCase
         ];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('invalidRedemptions')]
+    #[DataProvider('invalidRedemptions')]
     public function test_a_redemption_outside_the_contract_is_refused(array $redemption): void
     {
         $this->answer(['redemption' => $redemption], 200);

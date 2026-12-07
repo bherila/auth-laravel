@@ -6,6 +6,7 @@ use BWH\Auth\AuthServiceProvider;
 use BWH\Auth\OAuth\Credentials\ApiCredentialService;
 use BWH\Auth\OAuth\Credentials\ScopeGroup;
 use BWH\Auth\OAuth\Credentials\ScopePresentation;
+use BWH\Auth\OAuth\Credentials\ScopePresentationResolver;
 use BWH\Auth\OAuth\Credentials\ScopePreset;
 use BWH\Auth\OAuth\Credentials\UngroupedScopePresentation;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
@@ -238,7 +239,7 @@ final class ScopePresentationTest extends TestCase
         $this->bind([new ScopeGroup('time', 'Time', ['time:read'])]);
 
         // A plain-list catalog entry such as '123' becomes an integer array key.
-        $groups = app(\BWH\Auth\OAuth\Credentials\ScopePresentationResolver::class)
+        $groups = app(ScopePresentationResolver::class)
             ->groups(['time:read' => 'Read time', '123' => 'Numbered scope']);
 
         $this->assertSame(['123'], end($groups)['scopes']);

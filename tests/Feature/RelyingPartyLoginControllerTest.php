@@ -17,8 +17,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
@@ -27,6 +27,8 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * The shared sign-in: which local account an identity reaches, and what a sign-in leaves
@@ -183,7 +185,7 @@ class RelyingPartyLoginControllerTest extends TestCase
         ];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('verifiedEmailClaims')]
+    #[DataProvider('verifiedEmailClaims')]
     public function test_a_verified_email_claim_signs_in_and_reaches_the_identity(mixed $claim, bool $expected): void
     {
         $this->signIn('subject-ev1', 'Person', 'person@example.test', claims: ['email_verified' => $claim])->assertRedirect('/');
@@ -213,7 +215,7 @@ class RelyingPartyLoginControllerTest extends TestCase
         ];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('unverifiedEmailClaims')]
+    #[DataProvider('unverifiedEmailClaims')]
     public function test_an_unverified_email_claim_is_refused_before_any_account_is_created(mixed $claim): void
     {
         $this->signIn('subject-ev3', 'Person', 'person@example.test', claims: ['email_verified' => $claim])->assertForbidden();
@@ -262,7 +264,7 @@ class RelyingPartyLoginControllerTest extends TestCase
     }
 
     /** @param  array<string, mixed>  $claims */
-    #[\PHPUnit\Framework\Attributes\DataProvider('unprovenEmailClaims')]
+    #[DataProvider('unprovenEmailClaims')]
     public function test_required_proof_refuses_every_identity_without_a_true_claim_before_any_write(array $claims): void
     {
         config(['bherila-auth.oauth_login.require_verified_email' => true]);
@@ -779,7 +781,7 @@ class TestLoginController extends RelyingPartyLoginController
 
 class JsonLogoutController extends TestLoginController
 {
-    protected function logoutResponse(Request $request, \Illuminate\Http\RedirectResponse $redirect): \Symfony\Component\HttpFoundation\Response
+    protected function logoutResponse(Request $request, RedirectResponse $redirect): Response
     {
         return $request->expectsJson()
             ? response()->json(['redirect' => $redirect->getTargetUrl()])
@@ -819,17 +821,17 @@ class NeverProvisions extends RelyingPartyAccounts
 
 class ExplainsRefusals extends TestLoginController
 {
-    protected function unknownIdentityResponse(Request $request, OAuthIdentity $identity): \Symfony\Component\HttpFoundation\Response
+    protected function unknownIdentityResponse(Request $request, OAuthIdentity $identity): Response
     {
         return redirect('/login')->with('refused', 'unknown');
     }
 
-    protected function disabledAccountResponse(Request $request, Authenticatable $account): \Symfony\Component\HttpFoundation\Response
+    protected function disabledAccountResponse(Request $request, Authenticatable $account): Response
     {
         return redirect('/login')->with('refused', 'disabled');
     }
 
-    protected function unverifiedEmailResponse(Request $request, OAuthIdentity $identity): \Symfony\Component\HttpFoundation\Response
+    protected function unverifiedEmailResponse(Request $request, OAuthIdentity $identity): Response
     {
         return redirect('/login')->with('refused', 'unverified');
     }

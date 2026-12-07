@@ -45,6 +45,4 @@ final class ApplicationOAuthRepositoryProvider extends ServiceProvider
     }
 }
 
-final class ApplicationRepositoryOverride
-{
-}
+final class ApplicationRepositoryOverride {}

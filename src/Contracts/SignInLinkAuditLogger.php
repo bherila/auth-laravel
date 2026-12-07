@@ -2,6 +2,9 @@
 
 namespace BWH\Auth\Contracts;
 
+use BWH\Auth\Models\SignInLink;
+use BWH\Auth\Services\AbstractAuthAuditLogger;
+use BWH\Auth\Services\DatabaseAuthAuditLogger;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 
@@ -11,10 +14,10 @@ use Illuminate\Http\Request;
  * A separate contract so that adding it changes nothing for an application's own
  * {@see AuthAuditLogger}: the package records these events only through a bound logger that
  * also implements this interface. Loggers extending
- * {@see \BWH\Auth\Services\AbstractAuthAuditLogger} implement it with no-op bodies, and
- * {@see \BWH\Auth\Services\DatabaseAuthAuditLogger} persists them.
+ * {@see AbstractAuthAuditLogger} implement it with no-op bodies, and
+ * {@see DatabaseAuthAuditLogger} persists them.
  *
- * `$link` is the {@see \BWH\Auth\Models\SignInLink} row. No method receives the link's
+ * `$link` is the {@see SignInLink} row. No method receives the link's
  * secret; an implementation must never try to reconstruct or record it.
  */
 interface SignInLinkAuditLogger

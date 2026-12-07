@@ -3,6 +3,7 @@
 namespace BWH\Auth\Models;
 
 use BWH\Auth\Casts\BinaryIpAddressCast;
+use BWH\Auth\Services\DatabaseAuthAuditLogger;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
@@ -11,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * Append-only audit record for authentication events.
  *
- * Written by {@see \BWH\Auth\Services\DatabaseAuthAuditLogger}. The table name
+ * Written by {@see DatabaseAuthAuditLogger}. The table name
  * is configurable via `bherila-auth.audit.table` so consuming apps can point it
  * at an existing table during migration.
  *

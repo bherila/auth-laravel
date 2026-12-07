@@ -10,12 +10,16 @@ use Carbon\CarbonImmutable;
 use DateInterval;
 use DomainException;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Laravel\Passport\Bridge\AccessTokenRepository;
 use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
+use Laravel\Passport\PersonalAccessTokenResult;
 use Laravel\Passport\Token;
 use RuntimeException;
 use Throwable;
@@ -251,7 +255,7 @@ final class ApiCredentialService
         $previous = Passport::$personalAccessTokensExpireIn;
         Passport::personalAccessTokensExpireIn($expiresAt);
         try {
-            /** @var \Laravel\Passport\PersonalAccessTokenResult $issued */
+            /** @var PersonalAccessTokenResult $issued */
             $issued = $owner->createToken($this->prefix().trim($name), array_values(array_unique($scopes)));
         } finally {
             Passport::$personalAccessTokensExpireIn = $previous;
@@ -582,9 +586,9 @@ final class ApiCredentialService
      * retained legacy `user_id` column - which Passport's own repository also
      * detects and writes through when it registers the app.
      *
-     * @return \Illuminate\Database\Eloquent\Builder<Client>|\Illuminate\Database\Eloquent\Relations\MorphMany<Client, Model>
+     * @return Builder<Client>|MorphMany<Client, Model>
      */
-    private function ownedClients(Model $owner): \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Eloquent\Relations\MorphMany
+    private function ownedClients(Model $owner): Builder|MorphMany
     {
         $client = Passport::client();
         if ($client->getConnection()->getSchemaBuilder()->hasColumn($client->getTable(), 'user_id')) {
@@ -683,7 +687,7 @@ final class ApiCredentialService
             $decoded = json_decode($value, true);
             $value = is_array($decoded) ? $decoded : [];
         }
-        if ($value instanceof \Illuminate\Support\Collection) {
+        if ($value instanceof Collection) {
             $value = $value->all();
         }
 

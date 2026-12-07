@@ -261,8 +261,10 @@ final class RefreshTokenFamilies
         $client = $row?->getAttribute('client_id') ?? $access?->getAttribute('client_id');
         $owner = $access?->getAttribute('user_id') ?? $row?->getAttribute(ProviderIdentityTokens::OWNER_COLUMN);
         $family = $this->newFamily($client === null ? null : (string) $client, $owner === null ? null : (string) $owner);
-        if ($accessId !== null) {
-            $this->join($family, 'access', (string) $accessId, $access?->getAttribute('expires_at'));
+        // An access token Passport has already purged has nothing left to revoke, and a member
+        // without an expiry would never be pruned, keeping its family forever.
+        if ($access !== null) {
+            $this->join($family, 'access', (string) $accessId, $access->getAttribute('expires_at'));
         }
         $this->join($family, 'refresh', $tokenId, $row?->getAttribute('expires_at'));
         $this->connection()->table(self::FAMILIES)->where('id', $family)->update(['expires_at' => $row?->getAttribute('expires_at')]);

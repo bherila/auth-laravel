@@ -138,7 +138,7 @@ class OAuthTokenResponseContextTest extends TestCase
 
     public static function invalidContextValues(): array
     {
-        return [['synthetic-private'.str_repeat('x', 2048)], [["synthetic-private"]], [4], [false], [1.5],
+        return [['synthetic-private'.str_repeat('x', 2048)], [['synthetic-private']], [4], [false], [1.5],
             ["synthetic-private\n"], ["synthetic-private\x7f"], ['synthetic-privateé']];
     }
 

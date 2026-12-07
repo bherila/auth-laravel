@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\OAuth\Admissions;
 
+use BWH\Auth\OAuth\Invitations\ApplicationInviteCodes;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationFailure;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationTransport;
 use DateTimeImmutable;
@@ -81,7 +82,7 @@ final readonly class ApplicationAdmissionsClient
     /**
      * Who redeemed this application's invite codes, oldest first, each with the code's payload:
      * at the provider signed in, by accepting the invitation a code sent them, or through
-     * {@see \BWH\Auth\OAuth\Invitations\ApplicationInviteCodes::redeem()}. Each person appears
+     * {@see ApplicationInviteCodes::redeem()}. Each person appears
      * once per code. Pass `$subject` for one person's.
      *
      * @param  int  $after  the previous page's `nextAfter`, or 0 to start from the oldest

@@ -7,12 +7,16 @@ use BWH\Auth\Http\Middleware\EnforceOAuthPkce;
 use BWH\Auth\Http\Middleware\EnforceOAuthResourceIndicator;
 use BWH\Auth\Http\Middleware\EnsureOAuthServerEnabled;
 use BWH\Auth\Http\Middleware\ExpectOAuthResource;
+use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Laravel\Passport\ClientRepository;
+use Laravel\Passport\Contracts\AuthorizationViewResponse;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
 
@@ -84,7 +88,7 @@ final class AgentOAuthServerPresetTest extends TestCase
         $this->assertTrue($config['assume_omitted_resource']);
         $this->assertSame(['none'], $config['token_endpoint_auth_methods'], 'An overriding list replaces the preset list');
         $this->assertSame(['app_name' => 'Example'], $config['consent']);
-        $this->assertSame([EnsureOAuthServerEnabled::class, \BWH\Auth\Http\Middleware\OAuthEndpointCors::class, EnforceOAuthPkce::class, EnforceOAuthResourceIndicator::class, 'x'], AgentOAuthServer::passportMiddleware(['x']));
+        $this->assertSame([EnsureOAuthServerEnabled::class, OAuthEndpointCors::class, EnforceOAuthPkce::class, EnforceOAuthResourceIndicator::class, 'x'], AgentOAuthServer::passportMiddleware(['x']));
     }
 
     /** RFC 9728: the well-known segment goes before the path of a path-mounted resource. */
@@ -127,7 +131,7 @@ final class AgentOAuthServerPresetTest extends TestCase
         $this->assertFalse(Passport::$deviceCodeGrantEnabled, 'The device grant bypasses the PKCE gate');
         $this->assertNull(Route::getRoutes()->getByName('passport.device'));
         $this->assertTrue(Passport::hasScope('items:read'));
-        $this->assertTrue(app()->bound(\Laravel\Passport\Contracts\AuthorizationViewResponse::class));
+        $this->assertTrue(app()->bound(AuthorizationViewResponse::class));
     }
 
     public function test_the_metadata_url_follows_an_overridden_resource_and_a_path_issuer(): void
@@ -140,7 +144,7 @@ final class AgentOAuthServerPresetTest extends TestCase
 
         config(['bherila-auth.oauth_server.issuer' => self::APP.'/tenant']);
         AgentOAuthServer::routes();
-        $this->assertNotNull(Route::getRoutes()->match(\Illuminate\Http\Request::create('/.well-known/oauth-authorization-server/tenant')));
+        $this->assertNotNull(Route::getRoutes()->match(Request::create('/.well-known/oauth-authorization-server/tenant')));
     }
 
     public function test_discovery_advertises_the_profile(): void
@@ -228,7 +232,7 @@ final class AgentOAuthServerPresetTest extends TestCase
     }
 
     /** @param array<string, string> $tokenExtras */
-    private function codeFlow(User $user, string $clientId, string $scope, array $tokenExtras = []): \Illuminate\Testing\TestResponse
+    private function codeFlow(User $user, string $clientId, string $scope, array $tokenExtras = []): TestResponse
     {
         $verifier = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
         $authorize = $this->actingAs($user)->get('/oauth/authorize?'.http_build_query([

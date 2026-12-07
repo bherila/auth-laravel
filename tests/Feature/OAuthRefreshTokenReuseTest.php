@@ -46,6 +46,8 @@ final class OAuthRefreshTokenReuseTest extends TestCase
 
     private bool $durableRevocation = false;
 
+    private bool $serverSwitch = true;
+
     protected function getPackageProviders($app): array
     {
         return [AuthServiceProvider::class, PassportServiceProvider::class];
@@ -63,6 +65,7 @@ final class OAuthRefreshTokenReuseTest extends TestCase
         $app['config']->set('passport.middleware', AgentOAuthServer::passportMiddleware(['web']));
         $app['config']->set('auth.guards.api', ['driver' => 'passport', 'provider' => 'users']);
         $app['config']->set('bherila-auth.oauth_server', AgentOAuthServer::config(['items:read' => 'Read items'], [
+            'enabled' => $this->serverSwitch,
             'revocation' => ['enabled' => $this->durableRevocation],
         ], self::APP));
     }
@@ -72,6 +75,13 @@ final class OAuthRefreshTokenReuseTest extends TestCase
     {
         $this->durableRevocation = true;
         $app['config']->set('bherila-auth.oauth_server.revocation.enabled', true);
+    }
+
+    /** Detection on, but neither the server switch nor durable revocation. */
+    protected function withOnlyReuseDetection($app): void
+    {
+        $this->serverSwitch = false;
+        $app['config']->set('bherila-auth.oauth_server.enabled', false);
     }
 
     protected function defineDatabaseMigrations(): void
@@ -289,6 +299,37 @@ final class OAuthRefreshTokenReuseTest extends TestCase
 
         $this->api($second)->assertUnauthorized();
         $this->assertCount(1, $this->detections);
+    }
+
+    #[DefineEnvironment('withOnlyReuseDetection')]
+    public function test_detection_alone_binds_the_refresh_repository_it_relies_on(): void
+    {
+        $this->assertFalse((bool) config('bherila-auth.oauth_server.enabled'));
+        $this->assertFalse((bool) config('bherila-auth.oauth_server.revocation.enabled'));
+        // The access repository is bound in every configuration and joins each rotation to the
+        // parent this repository records; with Passport's own bridge here instead, every refresh
+        // would be refused. (The consent routes are off with the server switch, so the flow
+        // itself is exercised by the tests above, through this same repository.)
+        $this->assertInstanceOf(ResourceRefreshTokenRepository::class, app(RefreshTokenRepository::class));
+    }
+
+    public function test_adopting_a_token_whose_access_token_was_purged_leaves_nothing_unprunable(): void
+    {
+        Passport::tokensExpireIn(new \DateInterval('PT1H'));
+        Passport::refreshTokensExpireIn(new \DateInterval('P30D'));
+        [$user, $client] = $this->userAndClient();
+        config(['bherila-auth.oauth_server.refresh_token_reuse.enabled' => false]);
+        $first = $this->connect($user, $client)->assertOk();
+        Passport::token()->newQuery()->whereKey($this->accessId($first))->delete();
+        config(['bherila-auth.oauth_server.refresh_token_reuse.enabled' => true]);
+
+        $this->refresh($client, $first)->assertOk();
+
+        $this->assertSame(0, DB::table(RefreshTokenFamilies::MEMBERS)->whereNull('expires_at')->count());
+        $this->travel(40)->days();
+        $this->artisan('bherila-auth:prune-refresh-token-families')->assertSuccessful();
+        $this->assertSame(0, DB::table(RefreshTokenFamilies::MEMBERS)->count());
+        $this->assertSame(0, DB::table(RefreshTokenFamilies::FAMILIES)->count());
     }
 
     public function test_without_its_migration_rotation_behaves_as_before(): void

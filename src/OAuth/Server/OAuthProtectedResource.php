@@ -192,7 +192,7 @@ final class OAuthProtectedResource
 
     private static function quoted(string $value): string
     {
-        return '"'.addcslashes($value, "\\\"").'"';
+        return '"'.addcslashes($value, '\\"').'"';
     }
 
     private static function headerValue(string $value): string

@@ -23,6 +23,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 class OAuthExplicitServerTest extends TestCase
 {
     private ?string $metadataIssuer = null;
+
     protected function setUp(): void
     {
         parent::setUp();

@@ -88,7 +88,7 @@ final class ResourceAccessToken implements AccessTokenEntityInterface
         }
 
         $this->jwtConfiguration = Configuration::forAsymmetricSigner(
-            new Sha256(),
+            new Sha256,
             InMemory::plainText($privateKeyContents, $this->privateKey->getPassPhrase() ?? ''),
             InMemory::plainText('empty', 'empty'),
         );
@@ -103,8 +103,8 @@ final class ResourceAccessToken implements AccessTokenEntityInterface
             ->permittedFor($this->getClient()->getIdentifier())
             ->identifiedBy($this->getIdentifier())
             ->issuedBy(OAuthResourceIndicator::issuer())
-            ->issuedAt(new DateTimeImmutable())
-            ->canOnlyBeUsedAfter(new DateTimeImmutable())
+            ->issuedAt(new DateTimeImmutable)
+            ->canOnlyBeUsedAfter(new DateTimeImmutable)
             ->expiresAt($this->getExpiryDateTime())
             ->relatedTo($this->getSubjectIdentifier())
             ->withClaim('scopes', array_map(

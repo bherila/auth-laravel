@@ -3,8 +3,8 @@
 namespace BWH\Auth\Http\Middleware;
 
 use BWH\Auth\OAuth\Server\DynamicClientRegistrationValidator;
-use BWH\Auth\OAuth\Server\OAuthAuthorizationStateStore;
 use BWH\Auth\OAuth\Server\OAuthAuthorizationResponseIssuer;
+use BWH\Auth\OAuth\Server\OAuthAuthorizationStateStore;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use Closure;
 use Illuminate\Http\Exceptions\HttpResponseException;

@@ -8,6 +8,7 @@ use BWH\Auth\OAuth\Lifecycle\IdentityTombstoneHandler;
 use BWH\Auth\OAuth\Lifecycle\IdentityTombstoneRetryStore;
 use BWH\Auth\Tests\Fixtures\RecordingTombstoneHandler;
 use BWH\Auth\Tests\TestCase;
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -71,8 +72,8 @@ class ConsumeIdentityTombstonesCommandTest extends TestCase
     /**
      * Serve reads from a queue and acknowledge anything, unless an id is listed as failing.
      *
-     * @param  list<array|\GuzzleHttp\Promise\PromiseInterface>  $reads
-     * @param  array<string, \GuzzleHttp\Promise\PromiseInterface>  $acknowledgements  per tombstone id
+     * @param  list<array|PromiseInterface>  $reads
+     * @param  array<string, PromiseInterface>  $acknowledgements  per tombstone id
      */
     private function provider(array $reads, array $acknowledgements = []): void
     {

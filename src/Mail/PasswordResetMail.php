@@ -2,6 +2,4 @@
 
 namespace BWH\Auth\Mail;
 
-class PasswordResetMail extends PasswordResetConfirmationMail
-{
-}
+class PasswordResetMail extends PasswordResetConfirmationMail {}

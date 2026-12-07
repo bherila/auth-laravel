@@ -9,6 +9,7 @@ use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class RequireActiveUserTest extends TestCase
 {
@@ -97,7 +98,7 @@ class RequireActiveUserTest extends TestCase
         $request = Request::create('/');
         $request->setUserResolver(fn () => $user);
 
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectException(HttpException::class);
 
         $middleware = new RequireActiveUser($policy);
         $middleware->handle($request, fn ($r) => response('ok'));

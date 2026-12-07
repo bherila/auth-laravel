@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Support;
 
+use BWH\Auth\Casts\BinaryIpAddressCast;
 use Illuminate\Http\Request;
 
 /**
@@ -31,7 +32,7 @@ class ClientIp
     /**
      * The address, or null when it is not one this package can both store and query.
      *
-     * Audit IPs are stored packed (varbinary(16), via {@see \BWH\Auth\Casts\BinaryIpAddressCast}),
+     * Audit IPs are stored packed (varbinary(16), via {@see BinaryIpAddressCast}),
      * so a value inet_pton() rejects has no stored form at all. Returning the raw value
      * would leave callers holding a non-null address that silently packs to null, and a
      * lookup keyed on it would then match the rows whose IP is genuinely unknown rather

@@ -6,6 +6,7 @@ use BWH\Auth\Mail\PasswordResetConfirmationMail;
 use BWH\Auth\Tests\Fixtures\CustomEmailUser;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
@@ -14,7 +15,7 @@ use Illuminate\Support\Facades\Schema;
 class PasswordResetEmailAttributeTest extends TestCase
 {
     /**
-     * @param  \Illuminate\Foundation\Application  $app
+     * @param  Application  $app
      */
     protected function defineEnvironment($app): void
     {

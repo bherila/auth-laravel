@@ -21,6 +21,7 @@ use BWH\Auth\OAuth\Session\AuthenticationContext;
 use BWH\Auth\OAuth\Session\ProviderBinding;
 use BWH\Auth\OAuth\Session\ProviderSession;
 use BWH\Auth\OAuth\Session\ProviderStatusUnavailable;
+use BWH\Auth\SignInLinks\SignInLinkSession;
 use BWH\Auth\Support\ExternalRedirect;
 use BWH\Auth\Support\IntendedUrl;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -334,7 +335,7 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function signsOutLocallyOnly(Request $request, ?Authenticatable $user): bool
     {
-        return \BWH\Auth\SignInLinks\SignInLinkSession::present($request);
+        return SignInLinkSession::present($request);
     }
 
     /** Where to come back to after signing out; the provider validates it against its registered origins. */

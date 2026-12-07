@@ -2,9 +2,13 @@
 
 namespace BWH\Auth\Testing;
 
+use BWH\Auth\OAuth\Server\AgentOAuthServer;
+use BWH\Auth\OAuth\Server\OAuthProtectedResource;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Assert the agent-API OAuth contract against an application's own routes.
@@ -14,7 +18,7 @@ use Illuminate\Testing\TestResponse;
  * no `resource` parameter - and checks the credentials are bound to the
  * configured resource and accepted by a protected route.
  *
- * @mixin \Illuminate\Foundation\Testing\TestCase
+ * @mixin TestCase
  */
 trait AssertsAgentOAuthContract
 {
@@ -27,7 +31,7 @@ trait AssertsAgentOAuthContract
             ->assertJsonPath('issuer', $issuer)
             ->assertJsonPath('code_challenge_methods_supported', ['S256']);
         // The route the preset registers, relative to the (possibly path-mounted) application.
-        $this->getJson(\BWH\Auth\OAuth\Server\AgentOAuthServer::protectedResourceMetadataPath())->assertOk()
+        $this->getJson(AgentOAuthServer::protectedResourceMetadataPath())->assertOk()
             ->assertJsonPath('resource', $resource);
     }
 
@@ -182,7 +186,7 @@ trait AssertsAgentOAuthContract
         $this->assertIsString($challenge, "{$path} answers 401 with a bearer challenge");
         $this->assertSame(1, preg_match('/resource_metadata="([^"]+)"/', $challenge, $match), "{$path}'s challenge names its resource metadata");
         $metadataUrl = $match[1];
-        $this->assertSame(\BWH\Auth\OAuth\Server\OAuthProtectedResource::wellKnownFor($expectedResource), $metadataUrl,
+        $this->assertSame(OAuthProtectedResource::wellKnownFor($expectedResource), $metadataUrl,
             "{$path}'s metadata is at the path-inserted well-known URL of its own resource");
 
         $document = $this->getJson((string) parse_url($metadataUrl, PHP_URL_PATH))->assertOk()->json();
@@ -196,7 +200,7 @@ trait AssertsAgentOAuthContract
      * exchange the code with PKCE and no `resource`.
      *
      * @param  array<string, string>  $tokenExtras  e.g. ['client_secret' => ...]
-     * @return TestResponse<\Symfony\Component\HttpFoundation\Response>
+     * @return TestResponse<Response>
      */
     protected function agentOAuthCodeFlow(Authenticatable $user, string $clientId, string $scope, string $redirectUri, array $tokenExtras = []): TestResponse
     {

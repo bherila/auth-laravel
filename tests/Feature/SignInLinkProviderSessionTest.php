@@ -3,9 +3,11 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
+use BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions;
 use BWH\Auth\Http\Middleware\RequireActiveProviderSession;
 use BWH\Auth\Models\SignInLink;
 use BWH\Auth\SignInLinks\SignInLinks;
+use BWH\Auth\SignInLinks\SignInLinkSession;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
@@ -124,7 +126,7 @@ class SignInLinkProviderSessionTest extends TestCase
         $this->signInWithLink($user);
         $this->travel(61)->minutes();
 
-        $this->withoutMiddleware(\BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions::class)
+        $this->withoutMiddleware(EndExpiredSignInLinkSessions::class)
             ->getJson('/private')->assertUnauthorized();
         $this->assertGuest();
     }
@@ -150,7 +152,7 @@ class SignInLinkProviderSessionTest extends TestCase
 
     public function test_the_marker_needs_a_request_with_a_session(): void
     {
-        $this->assertFalse(\BWH\Auth\SignInLinks\SignInLinkSession::active(Request::create('/'), $this->boundUser()));
+        $this->assertFalse(SignInLinkSession::active(Request::create('/'), $this->boundUser()));
     }
 }
 

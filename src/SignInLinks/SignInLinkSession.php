@@ -2,6 +2,8 @@
 
 namespace BWH\Auth\SignInLinks;
 
+use BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions;
+use BWH\Auth\Http\Middleware\RequireActiveProviderSession;
 use BWH\Auth\Models\SignInLink;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -28,7 +30,7 @@ use Illuminate\Support\Carbon;
  *
  * Read it through {@see active()} rather than directly: a marker counts only while the
  * feature is enabled, for the account (and guard) it names, and until it expires. The
- * package's own provider-session gate ({@see \BWH\Auth\Http\Middleware\RequireActiveProviderSession})
+ * package's own provider-session gate ({@see RequireActiveProviderSession})
  * lets an active break-glass session through without asking the identity provider, which is
  * the point of it: it works while the provider is unreachable. An application's own gate
  * that requires a provider-bound session should do the same:
@@ -39,7 +41,7 @@ use Illuminate\Support\Carbon;
  * }
  * ```
  *
- * Expiry is enforced by {@see \BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions}, which
+ * Expiry is enforced by {@see EndExpiredSignInLinkSessions}, which
  * the package appends to the `web` middleware group. Any other sign-in on the same session
  * removes the marker, so it never carries over to a session that was not made by a link.
  */
