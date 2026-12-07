@@ -865,7 +865,8 @@ Publish and run the package migrations first (`2026_10_11_000000_add_provider_id
 ### Agent preset operations
 
 - **Prune stale self-registrations daily:** `Schedule::command('bherila-auth:prune-dynamic-clients')->daily();`. The retention window is `oauth_server.dynamic_clients.retention_days`, and `last_used_at_column` must be set for recent use to count.
-- **Test your app's contract:** `use BWH\Auth\Testing\AssertsAgentOAuthContract;` in a feature test, then call `assertAgentOAuthDiscovery()` and `assertAgentOAuthLifecycle($user, 'your:scope', '/api/v1/some-protected-route')`.
+- **Refresh-token reuse detection** is on in the preset: presenting a rotated refresh token again revokes the whole grant (RFC 9700 section 4.14) and dispatches `OAuthRefreshTokenReused`. Publish and run `2026_12_07_000000_create_oauth_refresh_token_families` to activate it, and prune daily: `Schedule::command('bherila-auth:prune-refresh-token-families')->daily();`. See [refresh-token reuse detection](docs/oauth-refresh-token-reuse.md).
+- **Test your app's contract:** `use BWH\Auth\Testing\AssertsAgentOAuthContract;` in a feature test, then call `assertAgentOAuthDiscovery()`, `assertAgentOAuthLifecycle($user, 'your:scope', '/api/v1/some-protected-route')` and `assertRefreshTokenReuseRevokesGrant($user, 'your:scope', 'GET', '/api/v1/some-protected-route')`.
 - **Keys:** `php artisan passport:keys`, kept out of version control, with the path set by `passport.key_path` or `PASSPORT_*_KEY`.
 
 ### API credentials (OAuth apps and personal API tokens)

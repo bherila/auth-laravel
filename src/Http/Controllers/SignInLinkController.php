@@ -9,6 +9,7 @@ use BWH\Auth\Events\SignInLinkUsed;
 use BWH\Auth\Models\SignInLink;
 use BWH\Auth\SignInLinks\SignInLinks;
 use BWH\Auth\SignInLinks\SignInLinkSession;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Http\JsonResponse;
@@ -139,11 +140,11 @@ class SignInLinkController extends Controller
         return $this->guard()->getProvider()->retrieveById($link->user_id);
     }
 
-    /** @return StatefulGuard&\Illuminate\Auth\SessionGuard */
+    /** @return StatefulGuard&SessionGuard */
     private function guard(): StatefulGuard
     {
         $guard = Auth::guard(config('bherila-auth.sign_in_links.guard'));
-        if (! $guard instanceof \Illuminate\Auth\SessionGuard) {
+        if (! $guard instanceof SessionGuard) {
             throw new LogicException('bherila-auth.sign_in_links.guard must name a session guard.');
         }
 

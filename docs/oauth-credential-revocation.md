@@ -54,6 +54,9 @@ Provider identity and resource/audience checks continue to apply independently.
 Directly updating Passport's revoked columns is insufficient to protect an
 already validated, in-flight exchange; use these operations for revocation.
 
+[Refresh-token reuse detection](oauth-refresh-token-reuse.md) is separate and needs
+no cutover. With this guard enabled, a detected reuse also revokes the token's lineage.
+
 ## Issuance boundary and extensions
 
 When enabled, the provider prepends `CaptureOAuthRevocationContext` to Passport's

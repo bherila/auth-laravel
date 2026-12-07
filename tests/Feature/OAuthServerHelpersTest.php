@@ -3,18 +3,18 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Http\Controllers\OAuthMetadataController;
-use BWH\Auth\Http\Middleware\EnsureOAuthServerEnabled;
 use BWH\Auth\Http\Middleware\EnforceOAuthPkce;
 use BWH\Auth\Http\Middleware\EnforceOAuthResourceIndicator;
+use BWH\Auth\Http\Middleware\EnsureOAuthServerEnabled;
 use BWH\Auth\OAuth\Server\DynamicClientRegistrationValidator;
 use BWH\Auth\OAuth\Server\InvalidClientMetadata;
-use BWH\Auth\OAuth\Server\OAuthAuthorizationStateStore;
 use BWH\Auth\OAuth\Server\OAuthAuthorizationResponseIssuer;
+use BWH\Auth\OAuth\Server\OAuthAuthorizationStateStore;
 use BWH\Auth\OAuth\Server\OAuthProtectedResource;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use BWH\Auth\Tests\TestCase;
-use Illuminate\Http\Request;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Route as RoutingRoute;
 use Illuminate\Support\Facades\Route;
 use Laravel\Passport\Passport;

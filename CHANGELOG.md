@@ -4,6 +4,36 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Refresh-token reuse detection (RFC 9700 section 4.14). New migration; on in the agent preset once it has run.
+
+- Presenting a refresh token that rotation already consumed revokes its whole grant: every live refresh
+  and access token descended from the same code exchange, and the request is refused with `invalid_grant`.
+  Before, the replay was refused but the newer refresh and access tokens stayed valid, so whoever
+  refreshed a stolen token first kept a live grant. A separate authorization of the same person and
+  client is a separate grant and is not touched. A token revoked for any other reason is refused as before.
+- Rotation now consumes a refresh token exactly once (`ResourceRefreshTokenRepository::revokeRefreshToken()`,
+  now final, is a conditional update): of two concurrent refreshes with one token, the second is refused
+  and, with detection on, counts as reuse. This applies whenever the package's refresh-token repository
+  is in use.
+- `BWH\Auth\Events\OAuthRefreshTokenReused` is dispatched after the revocation (family, client, owner,
+  consumed token id, whether it raced its rotation). A listener that throws is reported and changes nothing.
+- New migration: `2026_12_07_000000_create_oauth_refresh_token_families` creates
+  `oauth_refresh_token_families` and `oauth_refresh_token_family_members` on `passport.connection`. Publish
+  it (`--tag=bherila-auth-migrations`) and let the deployment run it; until then rotation behaves as before.
+  No drain or cutover: a refresh token issued earlier joins a family of its own at its first rotation.
+- `oauth_server.refresh_token_reuse.enabled` (`OAUTH_REFRESH_TOKEN_REUSE_DETECTION`): on in
+  `AgentOAuthServer::config()`, off otherwise.
+- `bherila-auth:prune-refresh-token-families` deletes records whose token has expired; schedule it daily.
+- `AssertsAgentOAuthContract::assertRefreshTokenReuseRevokesGrant()` checks it in an application's tests,
+  including through its own repository subclasses, whose `persistResource*` and `isApplication*Revoked`
+  hooks are unchanged.
+- With durable revocation (`oauth_server.revocation.enabled`), reuse also revokes the token's lineage
+  (`CredentialLineages::revokingLineageOf()`).
+
+See [refresh-token reuse detection](docs/oauth-refresh-token-reuse.md).
+
 ## v0.32.10 - 2026-12-06
 
 Sent-mail reporting (#177). Additive; no migration. Nothing changes without a listener.

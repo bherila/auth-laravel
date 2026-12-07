@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Models;
 
+use BWH\Auth\SignInLinks\SignInLinks;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
@@ -10,7 +11,7 @@ use Illuminate\Support\Carbon;
  *
  * Only the SHA-256 hash of the link's secret is stored; the secret itself is printed once by
  * the command and never persisted or logged. A link is spent by one conditional update (see
- * {@see \BWH\Auth\SignInLinks\SignInLinks::consume()}), so of two concurrent submissions only
+ * {@see SignInLinks::consume()}), so of two concurrent submissions only
  * one signs in.
  *
  * @property int $id

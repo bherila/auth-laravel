@@ -4,17 +4,23 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\AuthServiceProvider;
 use BWH\Auth\Http\Middleware\ExpectOAuthResource;
+use BWH\Auth\OAuth\Credentials\CredentialOwnerPolicy;
+use BWH\Auth\OAuth\Credentials\OAuthCredentialOwners;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
 use BWH\Auth\OAuth\Session\ProviderIdentityStatusClient;
 use BWH\Auth\Testing\AssertsAgentOAuthContract;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Events\AccessTokenRevoked;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
 
@@ -85,9 +91,9 @@ final class CredentialOwnerPolicyTest extends TestCase
         $this->travelTo(Carbon::parse('2026-01-01T00:00:00Z'));
         Http::preventStrayRequests();
         self::$refused = [];
-        $this->app->instance(\BWH\Auth\OAuth\Credentials\CredentialOwnerPolicy::class, new class implements \BWH\Auth\OAuth\Credentials\CredentialOwnerPolicy
+        $this->app->instance(CredentialOwnerPolicy::class, new class implements CredentialOwnerPolicy
         {
-            public function mayHoldCredentials(\Illuminate\Contracts\Auth\Authenticatable $owner): bool
+            public function mayHoldCredentials(Authenticatable $owner): bool
             {
                 return ! in_array((string) $owner->getAuthIdentifier(), CredentialOwnerPolicyTest::$refused, true);
             }
@@ -235,11 +241,11 @@ final class CredentialOwnerPolicyTest extends TestCase
         // One grant's access token already purged, as Passport's purge does to expired tokens.
         Passport::token()->newQuery()->whereKey(Passport::refreshToken()->newQuery()->latest('expires_at')->first()->access_token_id)->delete();
         $revoked = [];
-        \Illuminate\Support\Facades\Event::listen(\Laravel\Passport\Events\AccessTokenRevoked::class, function ($event) use (&$revoked): void {
+        Event::listen(AccessTokenRevoked::class, function ($event) use (&$revoked): void {
             $revoked[] = $event->tokenId;
         });
         $this->disable($user);
-        $this->assertSame(1, app(\BWH\Auth\OAuth\Credentials\OAuthCredentialOwners::class)->revokeAll($user));
+        $this->assertSame(1, app(OAuthCredentialOwners::class)->revokeAll($user));
         $this->assertCount(1, $revoked, 'Each live access token is revoked through the repository');
         $this->assertSame(0, Passport::refreshToken()->newQuery()->where('revoked', false)->count(), 'Including a refresh token whose access token was purged');
 
@@ -258,16 +264,16 @@ final class CredentialOwnerPolicyTest extends TestCase
         $this->assertSame(1, Passport::authCode()->newQuery()->where('user_id', $gone->getKey())->where('revoked', false)->count());
 
         // Removed behind the model's back, as a raw-query soft delete does: no owner to pass to revokeAll().
-        $row = (array) \Illuminate\Support\Facades\DB::table('users')->where('id', $gone->getKey())->first();
-        \Illuminate\Support\Facades\DB::table('users')->where('id', $gone->getKey())->delete();
-        $this->assertNull(app(\BWH\Auth\OAuth\Credentials\OAuthCredentialOwners::class)->find($gone->getKey()));
+        $row = (array) DB::table('users')->where('id', $gone->getKey())->first();
+        DB::table('users')->where('id', $gone->getKey())->delete();
+        $this->assertNull(app(OAuthCredentialOwners::class)->find($gone->getKey()));
 
-        $this->assertSame(1, app(\BWH\Auth\OAuth\Credentials\OAuthCredentialOwners::class)->revokeAllForOwnerId($gone->getKey()));
+        $this->assertSame(1, app(OAuthCredentialOwners::class)->revokeAllForOwnerId($gone->getKey()));
         $this->assertSame(0, Passport::token()->newQuery()->where('user_id', $gone->getKey())->where('revoked', false)->count());
         $this->assertSame(0, Passport::authCode()->newQuery()->where('user_id', $gone->getKey())->where('revoked', false)->count());
         $this->assertSame(1, Passport::refreshToken()->newQuery()->where('revoked', false)->count(), 'Only the other owner\'s refresh token survives');
 
-        \Illuminate\Support\Facades\DB::table('users')->insert($row);
+        DB::table('users')->insert($row);
         $this->useToken($tokens['access_token'])->assertUnauthorized();
         $this->refresh($client, $tokens['refresh_token'])->assertStatus(400);
         $this->useToken($otherTokens['access_token'])->assertOk();
@@ -276,7 +282,7 @@ final class CredentialOwnerPolicyTest extends TestCase
 
     public function test_a_bound_policy_needs_the_refresh_owner_column(): void
     {
-        \Illuminate\Support\Facades\Schema::table('oauth_refresh_tokens', function ($table): void {
+        Schema::table('oauth_refresh_tokens', function ($table): void {
             $table->dropIndex(['provider_user_id']);
             $table->dropColumn('provider_user_id');
         });

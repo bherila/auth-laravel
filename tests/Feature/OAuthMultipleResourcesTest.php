@@ -4,6 +4,7 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\AuthServiceProvider;
 use BWH\Auth\Http\Middleware\ExpectOAuthResource;
+use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
 use BWH\Auth\OAuth\Server\OAuthProtectedResource;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
@@ -13,10 +14,12 @@ use BWH\Auth\Tests\TestCase;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Exceptions\Handler;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
+use Symfony\Component\HttpFoundation\Response;
 
 /** Several protected resources, each its own audience, metadata document and scope ceiling. */
 final class OAuthMultipleResourcesTest extends TestCase
@@ -108,7 +111,7 @@ final class OAuthMultipleResourcesTest extends TestCase
         ])->assertCreated()->json('client_id');
     }
 
-    /** @return TestResponse<\Symfony\Component\HttpFoundation\Response> the authorize response (a redirect, with a code or an error) */
+    /** @return TestResponse<Response> the authorize response (a redirect, with a code or an error) */
     private function authorize(string $client, string $scope, ?string $resource, string $verifier, string $rawResourceQuery = ''): TestResponse
     {
         $query = http_build_query(array_filter([
@@ -378,7 +381,7 @@ final class OAuthMultipleResourcesTest extends TestCase
     public function test_preflights_from_unlisted_origins_reach_application_middleware(): void
     {
         config(['bherila-auth.oauth_server.cors.allowed_origins' => ['https://agent.example.test']]);
-        Route::middleware(\BWH\Auth\Http\Middleware\OAuthEndpointCors::class)
+        Route::middleware(OAuthEndpointCors::class)
             ->match(['GET', 'OPTIONS'], '/custom-cors-probe', fn () => response('app answered', 200));
 
         $this->call('OPTIONS', '/custom-cors-probe', [], [], [], ['HTTP_ORIGIN' => 'https://other.example.test'])
@@ -396,7 +399,7 @@ final class OAuthMultipleResourcesTest extends TestCase
 /** Like a current MCP bridge's security middleware: a JSON array body is a refused batch. */
 final class RefuseJsonRpcBatch
 {
-    public function handle(\Illuminate\Http\Request $request, \Closure $next): mixed
+    public function handle(Request $request, \Closure $next): mixed
     {
         return array_is_list($request->json()->all()) ? response()->json(['error' => ['code' => -32600]], 400) : $next($request);
     }

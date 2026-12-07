@@ -2,9 +2,13 @@
 
 namespace BWH\Auth\Testing;
 
+use BWH\Auth\OAuth\Server\AgentOAuthServer;
+use BWH\Auth\OAuth\Server\OAuthProtectedResource;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Assert the agent-API OAuth contract against an application's own routes.
@@ -14,7 +18,7 @@ use Illuminate\Testing\TestResponse;
  * no `resource` parameter - and checks the credentials are bound to the
  * configured resource and accepted by a protected route.
  *
- * @mixin \Illuminate\Foundation\Testing\TestCase
+ * @mixin TestCase
  */
 trait AssertsAgentOAuthContract
 {
@@ -27,7 +31,7 @@ trait AssertsAgentOAuthContract
             ->assertJsonPath('issuer', $issuer)
             ->assertJsonPath('code_challenge_methods_supported', ['S256']);
         // The route the preset registers, relative to the (possibly path-mounted) application.
-        $this->getJson(\BWH\Auth\OAuth\Server\AgentOAuthServer::protectedResourceMetadataPath())->assertOk()
+        $this->getJson(AgentOAuthServer::protectedResourceMetadataPath())->assertOk()
             ->assertJsonPath('resource', $resource);
     }
 
@@ -101,6 +105,44 @@ trait AssertsAgentOAuthContract
     }
 
     /**
+     * Refresh once, present the rotated refresh token again, and assert the whole grant ended
+     * (RFC 9700 section 4.14): the replay and the newer refresh token are refused and the newer
+     * access token no longer reaches `$protectedPath`. Fails until the refresh-token families
+     * migration has run on Passport's connection. Run it especially if the application
+     * overrides the package's token repositories.
+     */
+    protected function assertRefreshTokenReuseRevokesGrant(Authenticatable $user, string $scope, string $method, string $protectedPath, string $redirectUri = 'http://127.0.0.1:3210/callback'): void
+    {
+        $clientId = (string) $this->postJson('/oauth/register', [
+            'client_name' => 'Refresh reuse contract client',
+            'redirect_uris' => [$redirectUri],
+            'grant_types' => ['authorization_code', 'refresh_token'],
+            'response_types' => ['code'],
+            'token_endpoint_auth_method' => 'none',
+            'scope' => $scope,
+        ])->assertCreated()->json('client_id');
+        $refresh = fn (string $token): TestResponse => $this->post('/oauth/token', [
+            'grant_type' => 'refresh_token',
+            'client_id' => $clientId,
+            'refresh_token' => $token,
+        ], ['Accept' => 'application/json']);
+
+        $first = $this->agentOAuthCodeFlow($user, $clientId, $scope, $redirectUri)->assertOk()->json();
+        $this->app['auth']->forgetGuards();
+        $second = $refresh((string) $first['refresh_token'])->assertOk()->json();
+        $this->app['auth']->forgetGuards();
+        $this->agentOAuthProbe($method, $protectedPath, ['Authorization' => 'Bearer '.$second['access_token']])->assertSuccessful();
+
+        $this->app['auth']->forgetGuards();
+        $this->assertSame('invalid_grant', $refresh((string) $first['refresh_token'])->assertStatus(400)->json('error'), 'A rotated refresh token is refused');
+        $this->app['auth']->forgetGuards();
+        $this->assertSame('invalid_grant', $refresh((string) $second['refresh_token'])->assertStatus(400)->json('error'),
+            'Presenting a rotated refresh token again revokes the newer refresh token (is the refresh-token families migration installed?)');
+        $this->app['auth']->forgetGuards();
+        $this->agentOAuthProbe($method, $protectedPath, ['Authorization' => 'Bearer '.$second['access_token']])->assertUnauthorized();
+    }
+
+    /**
      * Probe a protected endpoint with a body no JSON-RPC transport mistakes for a batch.
      *
      * A bare `[]` (what `json()` sends with no data) is a JSON-RPC batch to an MCP endpoint,
@@ -144,7 +186,7 @@ trait AssertsAgentOAuthContract
         $this->assertIsString($challenge, "{$path} answers 401 with a bearer challenge");
         $this->assertSame(1, preg_match('/resource_metadata="([^"]+)"/', $challenge, $match), "{$path}'s challenge names its resource metadata");
         $metadataUrl = $match[1];
-        $this->assertSame(\BWH\Auth\OAuth\Server\OAuthProtectedResource::wellKnownFor($expectedResource), $metadataUrl,
+        $this->assertSame(OAuthProtectedResource::wellKnownFor($expectedResource), $metadataUrl,
             "{$path}'s metadata is at the path-inserted well-known URL of its own resource");
 
         $document = $this->getJson((string) parse_url($metadataUrl, PHP_URL_PATH))->assertOk()->json();
@@ -158,7 +200,7 @@ trait AssertsAgentOAuthContract
      * exchange the code with PKCE and no `resource`.
      *
      * @param  array<string, string>  $tokenExtras  e.g. ['client_secret' => ...]
-     * @return TestResponse<\Symfony\Component\HttpFoundation\Response>
+     * @return TestResponse<Response>
      */
     protected function agentOAuthCodeFlow(Authenticatable $user, string $clientId, string $scope, string $redirectUri, array $tokenExtras = []): TestResponse
     {

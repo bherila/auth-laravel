@@ -4,6 +4,7 @@ namespace BWH\Auth\OAuth\Lifecycle;
 
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\ConnectionResolverInterface;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
 
 /**
@@ -131,7 +132,7 @@ final readonly class IdentityTombstoneCursorStore
      * lagging replica would not yet show the lease or cursor this run just wrote, and a
      * run would wrongly conclude it lost the lease or resume from an older cursor.
      */
-    private function held(string $context, string $owner): \Illuminate\Database\Query\Builder
+    private function held(string $context, string $owner): Builder
     {
         return $this->connection()->table(self::table())->useWritePdo()
             ->where('context', $context)->where('lease_owner', $owner);

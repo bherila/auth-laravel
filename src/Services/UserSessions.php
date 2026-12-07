@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Services;
 
+use BWH\Auth\Support\PasswordChangeSessions;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
@@ -15,7 +16,7 @@ use Illuminate\Support\Str;
  *
  * {@see endAll()} signs the account out everywhere the application can reach. The password
  * change and reset use {@see deleteDatabaseSessions()} to end every session but the
- * device's own ({@see \BWH\Auth\Support\PasswordChangeSessions}).
+ * device's own ({@see PasswordChangeSessions}).
  *
  * Only the `database` session driver can be enumerated. With any other driver no session
  * row can be deleted: remember-me cookies still stop working and this device is still signed

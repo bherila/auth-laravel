@@ -179,8 +179,6 @@ final class OAuthResourceIndicator
     /**
      * Whether these scopes fit the resource's ceiling. A scope may sit under several
      * resources; the ceiling only keeps scopes off resources that do not list them.
-     *
-     * @param  mixed  $scopes
      */
     public static function scopesAllowedFor(string $resource, mixed $scopes): bool
     {
@@ -246,8 +244,6 @@ final class OAuthResourceIndicator
      * RFC 8707 and asks for an endpoint's own scope (an MCP connection scope, say) thereby
      * gets that endpoint's audience instead of a refusal. With no fitting resource the default
      * is returned, and its ceiling refuses the request.
-     *
-     * @param  mixed  $scopes
      */
     public static function resourceForOmitted(mixed $scopes): string
     {

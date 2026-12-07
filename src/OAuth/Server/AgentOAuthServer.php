@@ -5,9 +5,9 @@ namespace BWH\Auth\OAuth\Server;
 use BWH\Auth\Http\Controllers\OAuthDynamicClientRegistrationController;
 use BWH\Auth\Http\Controllers\OAuthMetadataController;
 use BWH\Auth\Http\Middleware\EnforceOAuthPkce;
-use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\Http\Middleware\EnforceOAuthResourceIndicator;
 use BWH\Auth\Http\Middleware\EnsureOAuthServerEnabled;
+use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use Illuminate\Support\Facades\Route;
 use Laravel\Passport\Contracts\AuthorizationViewResponse;
 use Laravel\Passport\Passport;
@@ -29,7 +29,9 @@ use Laravel\Passport\Passport;
  *   ceiling (see `resources` below);
  * - `none`, `client_secret_basic` and `client_secret_post` advertised -
  *   confidential clients are only ever ones a person registers;
- * - discovery metadata for the authorization server and protected resource.
+ * - discovery metadata for the authorization server and protected resource;
+ * - refresh-token reuse detection: a rotated refresh token presented again revokes
+ *   its whole grant (RFC 9700 section 4.14), once its migration has run.
  *
  * Everything derives from the application URL, so a fork or self-hosted
  * deployment needs no host-specific configuration. Use it from the
@@ -81,6 +83,9 @@ final class AgentOAuthServer
             // token endpoint directly (`*` for any). Empty: no CORS headers at all.
             'cors' => ['allowed_origins' => [], 'max_age' => 600],
             'introspection' => ['enabled' => false, 'clients' => []],
+            // Agents are public clients: presenting a rotated refresh token again revokes the
+            // whole grant (RFC 9700 section 4.14). Active once its migration has run.
+            'refresh_token_reuse' => ['enabled' => (bool) env('OAUTH_REFRESH_TOKEN_REUSE_DETECTION', true)],
             // Marks the profile so the package's service provider completes the
             // Passport side (scopes, consent view, no device grant).
             'profile' => self::PROFILE,

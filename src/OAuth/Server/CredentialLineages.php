@@ -313,6 +313,34 @@ final class CredentialLineages
         });
     }
 
+    /**
+     * Revoke the connection a credential belongs to, found from the credential itself, as
+     * refresh-token reuse does. The callback revokes rows; with durable revocation off it
+     * runs in a plain transaction on Passport's connection.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $revoke
+     * @return T
+     */
+    public function revokingLineageOf(string $kind, string $id, Closure $revoke): mixed
+    {
+        if (! self::enabled() || ! $this->ready()) {
+            return $this->connection()->transaction(fn (): mixed => $revoke());
+        }
+        $hint = $this->findMember($kind, $id);
+        $owner = $hint === null ? null : $this->connection()->table(self::LINEAGES)->where('id', $hint->lineage_id)->value('owner_id');
+
+        return $this->connection()->transaction(function () use ($hint, $owner, $revoke): mixed {
+            if ($hint !== null) {
+                $this->lockOwner($owner === null ? null : (string) $owner);
+                $this->connection()->table(self::LINEAGES)->where('id', $hint->lineage_id)->update(['revoked' => true]);
+            }
+
+            return $revoke();
+        });
+    }
+
     private function newLineage(?string $owner, string $client, int $sequence, bool $validate = true): object
     {
         $lineage = (object) [

@@ -4,6 +4,4 @@ namespace BWH\Auth\OAuth\Introspection;
 
 use RuntimeException;
 
-class OAuthIntrospectionException extends RuntimeException
-{
-}
+class OAuthIntrospectionException extends RuntimeException {}

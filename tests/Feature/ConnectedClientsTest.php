@@ -19,6 +19,7 @@ use Laravel\Passport\Events\AccessTokenRevoked;
 use Laravel\Passport\Http\Middleware\CheckToken;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Connected OAuth clients: every client holding a person's live grants, dynamic
@@ -322,7 +323,7 @@ final class ConnectedClientsTest extends TestCase
         $this->app['auth']->forgetGuards();
     }
 
-    /** @return TestResponse<\Symfony\Component\HttpFoundation\Response> */
+    /** @return TestResponse<Response> */
     private function refresh(string $clientId, string $refreshToken): TestResponse
     {
         $this->app['auth']->forgetGuards();

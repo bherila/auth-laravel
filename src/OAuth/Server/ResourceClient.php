@@ -4,6 +4,7 @@ namespace BWH\Auth\OAuth\Server;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Laravel\Passport\Client as PassportClient;
+use Laravel\Passport\Scope;
 
 /**
  * Makes package-created public clients third-party from Passport's perspective.
@@ -23,7 +24,7 @@ class ResourceClient extends PassportClient
      * Keep the consent prompt for dynamically registered clients even if a future
      * Passport model derives its default from first-party status.
      *
-     * @param  array<int, \Laravel\Passport\Scope>  $scopes
+     * @param  array<int, Scope>  $scopes
      */
     public function skipsAuthorization(Authenticatable $user, array $scopes): bool
     {

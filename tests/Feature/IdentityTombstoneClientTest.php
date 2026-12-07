@@ -5,11 +5,15 @@ namespace BWH\Auth\Tests\Feature;
 use BWH\Auth\OAuth\Lifecycle\IdentityTombstone;
 use BWH\Auth\OAuth\Lifecycle\IdentityTombstoneClient;
 use BWH\Auth\OAuth\Lifecycle\IdentityTombstoneFeedUnavailable;
+use BWH\Auth\OAuth\Session\ProviderIdentityStatusClient;
 use BWH\Auth\Tests\TestCase;
 use DateTimeImmutable;
+use GuzzleHttp\Psr7\StreamDecoratorTrait;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\StreamInterface;
 
 class IdentityTombstoneClientTest extends TestCase
 {
@@ -137,8 +141,9 @@ class IdentityTombstoneClientTest extends TestCase
 
     public function test_an_oversized_page_is_abandoned_after_its_limit(): void
     {
-        $stream = new class(\GuzzleHttp\Psr7\Utils::streamFor(str_repeat(' ', 1_000_000))) implements \Psr\Http\Message\StreamInterface {
-            use \GuzzleHttp\Psr7\StreamDecoratorTrait;
+        $stream = new class(Utils::streamFor(str_repeat(' ', 1_000_000))) implements StreamInterface
+        {
+            use StreamDecoratorTrait;
 
             public int $bytesRead = 0;
 
@@ -355,7 +360,7 @@ class IdentityTombstoneClientTest extends TestCase
 
     public function test_context_matches_the_status_clients(): void
     {
-        $this->assertSame(app(\BWH\Auth\OAuth\Session\ProviderIdentityStatusClient::class)->context(), $this->client()->context());
+        $this->assertSame(app(ProviderIdentityStatusClient::class)->context(), $this->client()->context());
     }
 
     private function tombstone(string $id = self::ID): IdentityTombstone

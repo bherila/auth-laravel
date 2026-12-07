@@ -48,8 +48,7 @@ final class ApplicationAccessTokenRepository extends ResourceAccessTokenReposito
         AccessTokenEntityInterface $accessTokenEntity,
         ?string $resource,
         bool $hasResourceColumn,
-    ): void
-    {
+    ): void {
         parent::persistResourceAccessToken($accessTokenEntity, $resource, $hasResourceColumn);
     }
 
@@ -66,8 +65,7 @@ final class ApplicationAuthCodeRepository extends ResourceAuthCodeRepository
         ?string $resource,
         bool $hasResourceColumn,
         array $scopeIdentifiers,
-    ): void
-    {
+    ): void {
         parent::persistResourceAuthCode($authCodeEntity, $resource, $hasResourceColumn, $scopeIdentifiers);
     }
 
@@ -83,8 +81,7 @@ final class ApplicationRefreshTokenRepository extends ResourceRefreshTokenReposi
         RefreshTokenEntityInterface $refreshTokenEntity,
         ?string $resource,
         bool $hasResourceColumn,
-    ): void
-    {
+    ): void {
         parent::persistResourceRefreshToken($refreshTokenEntity, $resource, $hasResourceColumn);
     }
 

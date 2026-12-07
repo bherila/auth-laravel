@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Services;
 
+use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\Support\ClientIp;
@@ -11,7 +12,7 @@ use Illuminate\Http\Request;
 /**
  * Persists every auth event as a row in the {@see AuthAuditLog} table.
  *
- * Bound as the default {@see \BWH\Auth\Contracts\AuthAuditLogger} when
+ * Bound as the default {@see AuthAuditLogger} when
  * `bherila-auth.audit.driver` is 'database'. The loosely-typed credential /
  * attempt objects are read defensively so the logger is not coupled to the
  * package's Eloquent models.

@@ -70,6 +70,12 @@ final class AgentOAuthOpsTest extends TestCase
         $this->assertArrayHasKey('access_token', $tokens);
     }
 
+    public function test_the_contract_trait_checks_refresh_token_reuse_ends_the_grant(): void
+    {
+        $user = User::query()->create(['name' => 'Agent', 'email' => 'agent@example.test', 'password' => 'not-used']);
+        $this->assertRefreshTokenReuseRevokesGrant($user, 'items:read', 'GET', '/api/v1/items');
+    }
+
     public function test_prune_removes_only_stale_unused_dynamic_clients(): void
     {
         $repository = app(ClientRepository::class);
@@ -123,6 +129,6 @@ final class AgentOAuthOpsTest extends TestCase
     public function test_the_contract_trait_targets_the_registered_discovery_path(): void
     {
         config(['app.url' => self::APP.'/tenant', 'bherila-auth.oauth_server.resource' => self::APP.'/tenant/api/v1']);
-        $this->assertSame('/.well-known/oauth-protected-resource/api/v1', \BWH\Auth\OAuth\Server\AgentOAuthServer::protectedResourceMetadataPath());
+        $this->assertSame('/.well-known/oauth-protected-resource/api/v1', AgentOAuthServer::protectedResourceMetadataPath());
     }
 }

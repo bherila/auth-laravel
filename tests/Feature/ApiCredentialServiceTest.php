@@ -3,21 +3,26 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\AuthServiceProvider;
+use BWH\Auth\Http\Middleware\ExpectOAuthResource;
 use BWH\Auth\OAuth\Credentials\ApiCredentialService;
+use BWH\Auth\OAuth\Credentials\GrantableScopes;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
-use BWH\Auth\Http\Middleware\ExpectOAuthResource;
 use BWH\Auth\Testing\AssertsAgentOAuthContract;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Database\Schema\Blueprint;
-use PHPUnit\Framework\Attributes\DataProvider;
+use Laravel\Passport\ClientRepository;
+use Laravel\Passport\Events\AccessTokenRevoked;
 use Laravel\Passport\Http\Middleware\CheckToken;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * A person's REST credentials: personal API tokens and OAuth apps.
@@ -273,7 +278,7 @@ final class ApiCredentialServiceTest extends TestCase
     /** A custom scopes column without an array cast stores the ceiling as JSON and still enforces it. */
     public function test_an_uncast_scopes_column_stores_and_enforces_the_ceiling(): void
     {
-        \Illuminate\Support\Facades\Schema::table('oauth_clients', static function (\Illuminate\Database\Schema\Blueprint $table): void {
+        Schema::table('oauth_clients', static function (Blueprint $table): void {
             $table->text('registered_scopes')->nullable();
         });
         config(['bherila-auth.oauth_server.dynamic_clients.scopes_column' => 'registered_scopes']);
@@ -282,7 +287,7 @@ final class ApiCredentialServiceTest extends TestCase
             'name' => 'Uncast', 'redirect_uris' => [self::REDIRECT], 'confidential' => false, 'scopes' => ['items:read'],
         ])->assertCreated()->json('data');
 
-        $this->assertSame('["items:read"]', \Illuminate\Support\Facades\DB::table('oauth_clients')->where('id', $app['client_id'])->value('registered_scopes'));
+        $this->assertSame('["items:read"]', DB::table('oauth_clients')->where('id', $app['client_id'])->value('registered_scopes'));
         $this->assertSame(['items:read'], $this->getJson(self::BASE)->json('data.apps.0.scopes'));
     }
 
@@ -305,13 +310,13 @@ final class ApiCredentialServiceTest extends TestCase
         Passport::token()->newQuery()->forceCreate([
             'id' => 'app-token', 'user_id' => $this->user->id, 'client_id' => $app['client_id'], 'name' => null, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addDay(),
         ]);
-        \Illuminate\Support\Facades\Event::fake([\Laravel\Passport\Events\AccessTokenRevoked::class]);
+        Event::fake([AccessTokenRevoked::class]);
 
         $this->deleteJson(self::BASE.'/tokens/'.$token->getKey())->assertOk();
         $this->deleteJson(self::BASE.'/apps/'.$app['client_id'])->assertOk();
 
-        \Illuminate\Support\Facades\Event::assertDispatched(\Laravel\Passport\Events\AccessTokenRevoked::class, fn ($event) => $event->tokenId === (string) $token->getKey());
-        \Illuminate\Support\Facades\Event::assertDispatched(\Laravel\Passport\Events\AccessTokenRevoked::class, fn ($event) => $event->tokenId === 'app-token');
+        Event::assertDispatched(AccessTokenRevoked::class, fn ($event) => $event->tokenId === (string) $token->getKey());
+        Event::assertDispatched(AccessTokenRevoked::class, fn ($event) => $event->tokenId === 'app-token');
         $this->assertTrue((bool) Passport::token()->newQuery()->findOrFail('app-token')->revoked);
     }
 
@@ -319,7 +324,7 @@ final class ApiCredentialServiceTest extends TestCase
     public function test_a_wildcard_in_the_prefix_does_not_claim_other_tokens(): void
     {
         config(['bherila-auth.oauth_server.credentials.token_name_prefix' => 'api_token_']);
-        $client = app(\Laravel\Passport\ClientRepository::class)->createPersonalAccessGrantClient('Other issuer', 'users');
+        $client = app(ClientRepository::class)->createPersonalAccessGrantClient('Other issuer', 'users');
         Passport::token()->newQuery()->forceCreate([
             'id' => 'foreign', 'user_id' => $this->user->id, 'client_id' => $client->getKey(), 'name' => 'apiXtokenYother', 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addDay(),
         ]);
@@ -350,7 +355,7 @@ final class ApiCredentialServiceTest extends TestCase
     /** Installations that kept Passport's legacy user_id column list and delete their apps too. */
     public function test_apps_work_on_the_legacy_user_id_client_schema(): void
     {
-        \Illuminate\Support\Facades\Schema::table('oauth_clients', static function (\Illuminate\Database\Schema\Blueprint $table): void {
+        Schema::table('oauth_clients', static function (Blueprint $table): void {
             $table->unsignedBigInteger('user_id')->nullable();
         });
 
@@ -390,7 +395,7 @@ final class ApiCredentialServiceTest extends TestCase
         $this->assertSame(['id', 'name', 'scopes', 'created_at', 'expires_at', 'revoke_href'], array_keys($index->json('data.tokens.0')));
 
         // The same configuration as it was before the option existed.
-        config(['bherila-auth.oauth_server.credentials' => \Illuminate\Support\Arr::except(
+        config(['bherila-auth.oauth_server.credentials' => Arr::except(
             config('bherila-auth.oauth_server.credentials'),
             ['personal_token_connection_scopes', 'personal_token_connection_max_lifetime'],
         )]);
@@ -505,7 +510,7 @@ final class ApiCredentialServiceTest extends TestCase
      */
     public function test_the_cap_covers_a_connection_scope_a_custom_binding_offers_only_once_opted_in(): void
     {
-        $this->app->instance(\BWH\Auth\OAuth\Credentials\GrantableScopes::class, new class implements \BWH\Auth\OAuth\Credentials\GrantableScopes
+        $this->app->instance(GrantableScopes::class, new class implements GrantableScopes
         {
             public function scopes(): array
             {

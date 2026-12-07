@@ -21,7 +21,7 @@ use Symfony\Component\HttpFoundation\Response;
  *     ->group(function () { ... });
  * ```
  *
- * The check delegates to {@see \BWH\Auth\Contracts\AuthUserPolicy::canLogin()}, which
+ * The check delegates to {@see AuthUserPolicy::canLogin()}, which
  * by default duck-types `$user->canLogin()` and falls back to `$user->is_disabled`.
  * Bind a custom AuthUserPolicy to add approved-at, email-verified, or other checks.
  */

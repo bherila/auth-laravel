@@ -3,8 +3,11 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\AuthServiceProvider;
+use BWH\Auth\OAuth\Lifecycle\IdentityTombstone;
 use BWH\Auth\OAuth\Lifecycle\IdentityTombstoneCursorStore;
+use BWH\Auth\OAuth\Lifecycle\IdentityTombstoneRetryStore;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 
@@ -46,15 +49,15 @@ class IdentityTombstoneCursorStoreTest extends TestCase
     public function test_the_retry_migration_creates_its_table_on_the_configured_connection_once_and_keeps_it(): void
     {
         $migration = require dirname(self::MIGRATION).'/2026_10_10_110000_create_identity_tombstone_retries.php';
-        $retries = $this->app->make(\BWH\Auth\OAuth\Lifecycle\IdentityTombstoneRetryStore::class);
+        $retries = $this->app->make(IdentityTombstoneRetryStore::class);
         $this->assertFalse($retries->installed());
 
         $migration->up();
-        $this->assertTrue(Schema::connection('lifecycle')->hasTable(\BWH\Auth\OAuth\Lifecycle\IdentityTombstoneRetryStore::DEFAULT_TABLE));
-        $this->assertFalse(Schema::connection('testing')->hasTable(\BWH\Auth\OAuth\Lifecycle\IdentityTombstoneRetryStore::DEFAULT_TABLE));
+        $this->assertTrue(Schema::connection('lifecycle')->hasTable(IdentityTombstoneRetryStore::DEFAULT_TABLE));
+        $this->assertFalse(Schema::connection('testing')->hasTable(IdentityTombstoneRetryStore::DEFAULT_TABLE));
         $at = new \DateTimeImmutable('2026-08-26T12:00:00Z');
-        $retries->record('context-a', new \BWH\Auth\OAuth\Lifecycle\IdentityTombstone('648B1F85-9192-4EB2-943D-734C5F5FD817', 'example-provider', '42', $at, $at->modify('+30 days'), null));
-        $retries->record('context-a', new \BWH\Auth\OAuth\Lifecycle\IdentityTombstone('648b1f85-9192-4eb2-943d-734c5f5fd817', 'example-provider', '42', $at, $at->modify('+30 days'), null));
+        $retries->record('context-a', new IdentityTombstone('648B1F85-9192-4EB2-943D-734C5F5FD817', 'example-provider', '42', $at, $at->modify('+30 days'), null));
+        $retries->record('context-a', new IdentityTombstone('648b1f85-9192-4eb2-943d-734c5f5fd817', 'example-provider', '42', $at, $at->modify('+30 days'), null));
 
         $migration->up();
         $migration->down();
@@ -134,10 +137,10 @@ class IdentityTombstoneCursorStoreTest extends TestCase
             $this->assertTrue($store->renew('context-a', $owner), 'A lagging replica must not look like a lost lease');
             $this->assertTrue($store->advance('context-a', $owner, 'cursor-a'));
             $this->assertSame('cursor-a', $store->cursor('context-a'), 'The cursor is the one this run wrote');
-            $this->assertSame(0, \Illuminate\Support\Facades\DB::connection('replica')->table(IdentityTombstoneCursorStore::DEFAULT_TABLE)->count(), 'The replica really is behind');
+            $this->assertSame(0, DB::connection('replica')->table(IdentityTombstoneCursorStore::DEFAULT_TABLE)->count(), 'The replica really is behind');
         } finally {
-            \Illuminate\Support\Facades\DB::purge('split');
-            \Illuminate\Support\Facades\DB::purge('replica');
+            DB::purge('split');
+            DB::purge('replica');
             @unlink($primary);
             @unlink($replica);
         }
@@ -169,7 +172,7 @@ class IdentityTombstoneCursorStoreTest extends TestCase
         config(['bherila-auth.identity_tombstones.lease_seconds' => 100]);
         $store = $this->store();
         $owner = $store->acquire('context-a');
-        $expiry = fn () => (int) \Illuminate\Support\Facades\DB::connection('lifecycle')->table(IdentityTombstoneCursorStore::DEFAULT_TABLE)->value('lease_expires_at');
+        $expiry = fn () => (int) DB::connection('lifecycle')->table(IdentityTombstoneCursorStore::DEFAULT_TABLE)->value('lease_expires_at');
         $first = $expiry();
 
         $this->travel(40)->seconds();

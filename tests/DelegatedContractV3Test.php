@@ -366,7 +366,7 @@ class DelegatedContractV3Test extends TestCase
         foreach ([
             'null' => null,
             'empty' => '',
-            'blank' => "  ",
+            'blank' => '  ',
             'over the bound' => str_repeat('a', DelegatedContract::MAX_REMOVAL_NOTICE_BYTES + 1),
             'a line break' => "Portal access is unchanged.\nAsk the owner.",
             'a next-line control' => "Portal access is unchanged.\u{0085}",
