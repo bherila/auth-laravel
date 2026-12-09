@@ -250,7 +250,8 @@ class ProviderIdentityStatusClientTest extends TestCase
         $this->assertFalse($options['allow_redirects']);
         $this->assertGreaterThan(0, $options['timeout']);
         $this->assertLessThanOrEqual(5, $options['timeout']);
-        $this->assertSame([3, true, 1], [$options['connect_timeout'], $options['stream'], $options['read_timeout']]);
+        $this->assertSame([3, true], [$options['connect_timeout'], $options['stream']]);
+        $this->assertSame($options['timeout'], $options['read_timeout'], 'Waiting for the answer is bounded by the budget, not by a packet gap.');
     }
 
     #[DataProvider('failures')]

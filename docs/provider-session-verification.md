@@ -202,6 +202,31 @@ Passport connection (`passport.connection`) for an application that ran the earl
 followed that connection). Set
 `provider_identity.bearer_guard` if the guard authenticating bearer tokens is not `api`.
 
+## Timing and deployment gate
+
+Each status request has five seconds, its one retry included, and waits for the
+provider's answer for as much of that as remains. A check that answers but takes
+longer than `ProviderIdentityStatusClient::SLOW_MS` (one second) logs the warning
+`Provider identity status check slow.` with `elapsed_ms` and `attempts`; that is the
+early sign of a provider drifting toward the budget, before sessions see 503s.
+
+Before v0.33.1 the wait for the answer was capped at one second as a side effect of
+the idle (`read_timeout`) setting, so a provider that usually answered in half a
+second failed every check whenever it was briefly slower, and with it every signed-in
+page load.
+
+Run the gate from the release being deployed, before it goes live:
+
+```sh
+php artisan bherila-auth:provider-status-check            # 5 checks, fail on any failure or any over 1000 ms
+php artisan bherila-auth:provider-status-check --attempts=3 --max-ms=1500
+```
+
+It calls the status client directly, past the shared observation, and exits non-zero
+when any check fails or the slowest exceeds `--max-ms` (default `SLOW_MS`). The default
+subject belongs to no one, so the provider answers inactive and no one's status is read;
+`--subject` times a real one. The checks count against the provider's per-client limit.
+
 ## Shared observations
 
 `ProviderIdentityPolicy` holds one status observation per provider context and

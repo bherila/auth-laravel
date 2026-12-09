@@ -332,7 +332,7 @@ class ProviderSessionTest extends TestCase
             }
         };
         Http::fake(function ($request, $options) use ($stream) {
-            $this->assertSame(1, $options['read_timeout']);
+            $this->assertSame($options['timeout'], $options['read_timeout']);
 
             return Http::response($stream);
         });
