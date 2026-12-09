@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.33.1 - 2026-12-09
 
 Browser session verification no longer fails a slow but working provider. Patch; no migration.
 
