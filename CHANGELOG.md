@@ -4,6 +4,23 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Browser session verification no longer fails a slow but working provider. Patch; no migration.
+
+- The provider status request waited at most one second for the provider's answer: under Guzzle's
+  stream handler the one-second idle timeout (`read_timeout`) also bounds the wait for response
+  headers. A provider that usually answers in about half a second therefore failed whenever it was
+  briefly slower, and `RequireActiveProviderSession` answered every signed-in page load in that
+  moment with a 503. The wait is now bounded by the request's own remaining budget (five seconds
+  for a status check, its retry included).
+- A status check that answers in more than `ProviderIdentityStatusClient::SLOW_MS` (1000 ms) logs
+  the warning `Provider identity status check slow.` with `elapsed_ms` and `attempts`.
+- `bherila-auth:provider-status-check` is a deployment gate: it makes `--attempts` status checks
+  (default 5) past the session cache and exits non-zero when any fails or the slowest exceeds
+  `--max-ms` (default 1000). Run it from the release being deployed, before it goes live. See
+  [provider browser-session verification](docs/provider-session-verification.md#timing-and-deployment-gate).
+
 ## v0.33.0 - 2026-12-07
 
 Refresh-token reuse detection (RFC 9700 section 4.14). New migration; on in the agent preset once it has run.

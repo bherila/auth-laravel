@@ -12,6 +12,12 @@ use Illuminate\Support\Sleep;
 
 final readonly class ProviderIdentityStatusClient
 {
+    /**
+     * A status check slower than this, in milliseconds, is logged as slow, and is what
+     * `bherila-auth:provider-status-check` fails a deployment on by default.
+     */
+    public const int SLOW_MS = 1_000;
+
     private ReconciliationTransport $transport;
 
     // The constructor keeps taking the HTTP factory so existing callers are unaffected.
@@ -118,7 +124,15 @@ final readonly class ProviderIdentityStatusClient
         $deadline = $started + 5_000_000_000;
         for ($attempt = 1; ; $attempt++) {
             try {
-                return [$this->transport->send('POST', '/api/reconciliation/identity-status', [], ['subject' => $subject, ...$extra], 16_384, 5, $deadline), $attempt];
+                $data = $this->transport->send('POST', '/api/reconciliation/identity-status', [], ['subject' => $subject, ...$extra], 16_384, 5, $deadline);
+                $elapsedMs = (int) ((hrtime(true) - $started) / 1_000_000);
+                if ($elapsedMs > self::SLOW_MS) {
+                    // Answered, but each signed-in page load waited this long for it: an
+                    // early sign of a provider drifting toward the five-second budget.
+                    Log::warning('Provider identity status check slow.', ['elapsed_ms' => $elapsedMs, 'attempts' => $attempt]);
+                }
+
+                return [$data, $attempt];
             } catch (ReconciliationFailure $failure) {
                 $delayMs = $failure->retryAfter !== null ? $failure->retryAfter * 1000 : random_int(50, 100);
                 $retryable = in_array($failure->diagnostic, [ReconciliationFailure::TIMEOUT, ReconciliationFailure::CONNECTION_ERROR, ReconciliationFailure::EMPTY_BODY, ReconciliationFailure::INCOMPLETE_BODY], true)

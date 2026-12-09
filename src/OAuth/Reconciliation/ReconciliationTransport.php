@@ -68,7 +68,13 @@ final readonly class ReconciliationTransport
                 ->withoutRedirecting()->connectTimeout(min(3, $timeout))->timeout($timeout)
                 ->withOptions([
                     'stream' => true,
-                    'read_timeout' => min(1, $timeout),
+                    // Under Guzzle's stream handler this idle timeout also bounds the wait for
+                    // the response headers: the provider's whole processing time, not a gap
+                    // between packets. At one second it failed a provider that usually answers
+                    // in half that whenever it was briefly slower, and with it every browser
+                    // session check. The request's own remaining budget is the bound instead;
+                    // callers that care how close it came time the call themselves.
+                    'read_timeout' => $timeout,
                     'on_stats' => static function (TransferStats $stats) use (&$curlError): void {
                         $error = $stats->getHandlerErrorData();
                         $curlError = is_int($error) ? $error : null;
