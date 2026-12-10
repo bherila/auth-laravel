@@ -14,7 +14,8 @@ use Laravel\Passport\Passport;
  * never used, or not used within the retention window, are removed together
  * with their tokens and codes. A client with any live access or refresh token
  * is kept, and person-registered clients (no registration timestamp) are never
- * touched. Schedule it daily.
+ * touched. A revoked client that stands in for a Client ID Metadata Document URL
+ * is kept too: it is what keeps that URL refused. Schedule it daily.
  */
 class PruneDynamicClientsCommand extends Command
 {
@@ -63,7 +64,7 @@ class PruneDynamicClientsCommand extends Command
 
         $pruned = 0;
         foreach ($candidates as $client) {
-            if ($this->inUse((string) $client->getKey())) {
+            if ($this->holdsMetadataDocumentRevocation($client) || $this->inUse((string) $client->getKey())) {
                 continue;
             }
             if ($this->option('pretend')) {
@@ -76,7 +77,7 @@ class PruneDynamicClientsCommand extends Command
             // keeps its client rather than losing it mid-exchange.
             $deleted = $client->getConnection()->transaction(function () use ($client): bool {
                 $locked = Passport::client()->newQuery()->whereKey($client->getKey())->lockForUpdate()->first();
-                if ($locked === null || $this->inUse((string) $client->getKey())) {
+                if ($locked === null || $this->holdsMetadataDocumentRevocation($locked) || $this->inUse((string) $client->getKey())) {
                     return false;
                 }
                 $tokenIds = Passport::token()->newQuery()->where('client_id', $client->getKey())->pluck('id');
@@ -97,6 +98,17 @@ class PruneDynamicClientsCommand extends Command
         $this->info(($this->option('pretend') ? 'Would prune ' : 'Pruned ').$pruned.' stale dynamic OAuth client(s).');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * A revoked client that stands in for a metadata-document URL is the record of that URL's
+     * revocation: deleting it (and its mapping) would let the next authorization create a fresh,
+     * unrevoked client for the same URL, so it is kept for as long as it stays revoked.
+     */
+    private function holdsMetadataDocumentRevocation(object $client): bool
+    {
+        return (bool) ($client->revoked ?? false)
+            && app(ClientMetadataDocumentClients::class)->urlFor((string) $client->getKey()) !== null;
     }
 
     /** A live access or refresh token, or a live authorization code (a flow in progress). */

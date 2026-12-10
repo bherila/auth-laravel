@@ -517,6 +517,23 @@ final class ClientMetadataDocumentTest extends TestCase
         ], ['Accept' => 'application/json'])->assertStatus(401);
     }
 
+    public function test_a_refused_token_request_still_carries_cors_headers(): void
+    {
+        config(['bherila-auth.oauth_server.cors.allowed_origins' => ['https://agent.example.com']]);
+        $user = $this->user();
+        $verifier = $this->verifier();
+        $this->authorize($user, self::CLIENT, 'items:read', $verifier)->assertOk();
+        $tokens = $this->exchange($this->approve($user), $verifier)->assertOk()->json();
+
+        config(['bherila-auth.oauth_server.client_metadata_documents.allowed' => ['tool.example.org']]);
+        $this->post('/oauth/token', [
+            'grant_type' => 'refresh_token', 'client_id' => self::CLIENT, 'refresh_token' => $tokens['refresh_token'],
+        ], ['Accept' => 'application/json', 'Origin' => 'https://agent.example.com'])
+            ->assertStatus(401)
+            ->assertJsonPath('error', 'invalid_client')
+            ->assertHeader('Access-Control-Allow-Origin', 'https://agent.example.com');
+    }
+
     public function test_a_revoked_client_stays_blocked_whatever_its_document_says(): void
     {
         $user = $this->user();
@@ -525,6 +542,20 @@ final class ClientMetadataDocumentTest extends TestCase
 
         $this->authorize($user, self::CLIENT)->assertStatus(400)->assertJsonPath('error', 'invalid_client');
         $this->assertSame(1, Passport::client()->newQuery()->count());
+    }
+
+    public function test_a_revoked_client_stays_blocked_after_pruning(): void
+    {
+        $user = $this->user();
+        $this->authorize($user, self::CLIENT)->assertOk();
+        Passport::client()->newQuery()->update(['revoked' => true]);
+
+        $this->travel(31)->days();
+        $this->artisan('bherila-auth:prune-dynamic-clients')->assertSuccessful();
+
+        $this->authorize($user, self::CLIENT)->assertStatus(400)->assertJsonPath('error', 'invalid_client');
+        $this->assertSame(1, Passport::client()->newQuery()->count());
+        $this->assertTrue((bool) Passport::client()->newQuery()->sole()->revoked);
     }
 
     public function test_a_pruned_client_is_replaced_on_the_next_authorization(): void

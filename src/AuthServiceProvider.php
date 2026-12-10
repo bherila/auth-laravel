@@ -21,8 +21,12 @@ use BWH\Auth\Http\Middleware\AppendOAuthAuthorizationResponseIssuer;
 use BWH\Auth\Http\Middleware\CaptureOAuthRevocationContext;
 use BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions;
 use BWH\Auth\Http\Middleware\EnforceImpersonation;
+use BWH\Auth\Http\Middleware\EnforceOAuthPkce;
+use BWH\Auth\Http\Middleware\EnforceOAuthResourceIndicator;
+use BWH\Auth\Http\Middleware\EnsureOAuthServerEnabled;
 use BWH\Auth\Http\Middleware\IgnoreTransientTokenCookies;
 use BWH\Auth\Http\Middleware\NotImpersonating;
+use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\Http\Middleware\RefuseTransientTokens;
 use BWH\Auth\Http\Middleware\ResolveOAuthClientMetadataDocument;
 use BWH\Auth\Http\TrustedProxies;
@@ -318,19 +322,19 @@ class AuthServiceProvider extends ServiceProvider
             });
         }
 
-        // First on the authorization and token routes, ahead of the PKCE and resource middleware,
-        // so a URL client ID reaches them as the Passport client it maps to. Installed whenever
-        // the server is on, not only with the feature: turning it off must also stop a recorded
-        // client that presents its Passport key. Without such a client it passes requests through.
+        // On the authorization and token routes, ahead of the PKCE and resource middleware so a URL
+        // client ID reaches them as the Passport client it maps to, but inside the endpoint CORS
+        // middleware so a refusal still carries its CORS headers. Installed whenever the server is
+        // on, not only with the feature: turning it off must also stop a recorded client that
+        // presents its Passport key. Without such a client it passes requests through.
         if ($this->oauthServerEnabled() && class_exists(Passport::class)) {
             $this->app->booted(function (): void {
                 foreach (['passport.authorizations.authorize', 'passport.token'] as $routeName) {
                     $route = Route::getRoutes()->getByName($routeName);
                     if ($route !== null && ! in_array(ResolveOAuthClientMetadataDocument::class, $route->middleware(), true)) {
-                        $route->setAction(array_replace($route->getAction(), ['middleware' => [
-                            ResolveOAuthClientMetadataDocument::class,
-                            ...$route->middleware(),
-                        ]]));
+                        $route->setAction(array_replace($route->getAction(), [
+                            'middleware' => self::withClientMetadataDocumentResolution($route->middleware()),
+                        ]));
                     }
                 }
             });
@@ -350,6 +354,37 @@ class AuthServiceProvider extends ServiceProvider
                 }
             });
         }
+    }
+
+    /**
+     * The route's middleware with ResolveOAuthClientMetadataDocument placed just before the first
+     * PKCE or resource-indicator middleware; failing those, just after the last endpoint CORS (or
+     * server-enabled) middleware; failing those, first.
+     *
+     * @param  list<mixed>  $middleware
+     * @return list<mixed>
+     */
+    private static function withClientMetadataDocumentResolution(array $middleware): array
+    {
+        $middleware = array_values($middleware);
+        $position = null;
+        foreach ($middleware as $index => $entry) {
+            if (in_array($entry, [EnforceOAuthPkce::class, EnforceOAuthResourceIndicator::class], true)) {
+                $position = $index;
+                break;
+            }
+        }
+        if ($position === null) {
+            $position = 0;
+            foreach ($middleware as $index => $entry) {
+                if (in_array($entry, [OAuthEndpointCors::class, EnsureOAuthServerEnabled::class], true)) {
+                    $position = $index + 1;
+                }
+            }
+        }
+        array_splice($middleware, $position, 0, [ResolveOAuthClientMetadataDocument::class]);
+
+        return $middleware;
     }
 
     /**

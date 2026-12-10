@@ -31,9 +31,11 @@ The authorization server metadata then advertises `client_id_metadata_document_s
 It does so only while the feature is on and its table and columns exist, so a client is never
 told to use a URL client ID this server would refuse.
 
-The package installs `ResolveOAuthClientMetadataDocument` first on Passport's
+The package installs `ResolveOAuthClientMetadataDocument` on Passport's
 `passport.authorizations.authorize` and `passport.token` routes whenever the authorization server
-is enabled. Nothing needs to be added to the application's routes or `passport.middleware`.
+is enabled: just before `EnforceOAuthPkce` and `EnforceOAuthResourceIndicator`, and so inside
+`OAuthEndpointCors`, which then adds its headers to a refusal too. Nothing needs to be added to the
+application's routes or `passport.middleware`.
 
 Every setting, with its default:
 
@@ -164,7 +166,8 @@ issued, and refuses a `client_secret` or HTTP Basic credentials for such a clien
 authenticates with PKCE alone.
 
 `bherila-auth:prune-dynamic-clients` treats these rows like any other self-registered client and
-removes the mapping with them; the next authorization creates a fresh row.
+removes the mapping with them; the next authorization creates a fresh row. A revoked row is the
+exception: it is kept, with its mapping, so the revocation lasts.
 
 ## Caching and invalidation
 
@@ -227,7 +230,7 @@ An application with its own consent view should show the same: `OAuthConsentPres
   instead of its URL is refused as well.
 - Narrowing `allowed` likewise stops the clients it no longer covers, at both endpoints.
 - Revoking a client's Passport row (`revoked`) blocks that URL for good, whatever its document
-  says. Revoke its tokens as for any client when access must end at once.
+  says; pruning keeps a revoked row and its mapping. Revoke its tokens as for any client when access must end at once.
 
 ## Audit log
 
