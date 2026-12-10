@@ -8,8 +8,11 @@ use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Exception\ResponseTimeoutException;
 use GuzzleHttp\Psr7\Exception\TimeoutException;
+use GuzzleHttp\Psr7\HttpFactory;
+use GuzzleHttp\Psr7\Stream;
 use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\Factory;
+use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 
 /**
@@ -19,8 +22,9 @@ use Psr\Http\Message\StreamInterface;
  * Shared by every client of that API so they cannot drift apart on the parts that
  * protect the credential: the endpoint is fixed beneath a trusted HTTPS base URL
  * (loopback HTTP only in local/testing), redirects are never followed, connect and
- * total time are bounded, the body is streamed and abandoned past a size limit, and
- * no failure carries transport details. Callers own the shape of what they accept.
+ * total time are bounded, the body is streamed and abandoned past a size limit or the
+ * deadline, and no failure carries transport details. Callers own the shape of what
+ * they accept.
  *
  * @internal
  */
@@ -62,6 +66,7 @@ final readonly class ReconciliationTransport
         }
 
         $curlError = null;
+        $bodies = self::transportRecorder();
         try {
             $pending = $this->http->acceptJson()
                 ->withBasicAuth($client, $secret)
@@ -75,6 +80,11 @@ final readonly class ReconciliationTransport
                     // session check. The request's own remaining budget is the bound instead;
                     // callers that care how close it came time the call themselves.
                     'read_timeout' => $timeout,
+                    // The same idle timeout then arms each body read, so a body that stalls
+                    // after late headers could hold the worker for the whole budget again.
+                    // Guzzle 8 builds the body through this factory, which keeps the
+                    // transport so readBounded() can wait only for what remains.
+                    'stream_factory' => $bodies,
                     'on_stats' => static function (TransferStats $stats) use (&$curlError): void {
                         $error = $stats->getHandlerErrorData();
                         $curlError = is_int($error) ? $error : null;
@@ -93,7 +103,14 @@ final readonly class ReconciliationTransport
             throw new ReconciliationFailure(ReconciliationFailure::UNAVAILABLE, $status, $retryAfter, ReconciliationFailure::HTTP_ERROR);
         }
 
-        $bytes = self::readBounded($response->toPsrResponse()->getBody(), $maxBytes, $deadline, $response->status());
+        $body = $response->toPsrResponse()->getBody();
+        $transport = $bodies->transport;
+        if ($transport === null && $body instanceof Stream && $body->getMetadata('wrapper_type') === 'http') {
+            // Guzzle 7 builds the body without the factory, as a plain stream over the transport.
+            $transport = $body->detach();
+            $body = new Stream($transport);
+        }
+        $bytes = self::readBounded($body, $transport, $maxBytes, $deadline, $response->status());
         $data = json_decode($bytes, true, 16, JSON_BIGINT_AS_STRING);
         if (! is_array($data)) {
             throw new ReconciliationFailure(ReconciliationFailure::INVALID, $response->status(), diagnostic: ReconciliationFailure::INVALID_JSON);
@@ -156,14 +173,24 @@ final readonly class ReconciliationTransport
     /**
      * Read at most one byte past the limit, and never past the deadline, so neither an
      * oversized nor a trickling body is ever materialized. The stream is always closed.
+     *
+     * With the transport resource, each read waits at most for the time remaining, so a
+     * body that stalls is abandoned at the deadline. Without it (a body the handler did not
+     * stream from an HTTP transport), reads keep the handler's own idle timeout.
+     *
+     * @param  resource|null  $transport
      */
-    private static function readBounded(StreamInterface $stream, int $maxBytes, int $deadline, int $status): string
+    private static function readBounded(StreamInterface $stream, $transport, int $maxBytes, int $deadline, int $status): string
     {
         try {
             $bytes = '';
             while (! $stream->eof() && strlen($bytes) <= $maxBytes) {
-                if (hrtime(true) >= $deadline) {
+                $remaining = $deadline - hrtime(true);
+                if ($remaining <= 0) {
                     throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: ReconciliationFailure::TIMEOUT);
+                }
+                if (is_resource($transport)) {
+                    stream_set_timeout($transport, intdiv($remaining, 1_000_000_000), intdiv($remaining % 1_000_000_000, 1_000));
                 }
                 $chunk = $stream->read(min(4096, $maxBytes + 1 - strlen($bytes)));
                 if ($chunk === '' && ! $stream->eof()) {
@@ -189,6 +216,47 @@ final readonly class ReconciliationTransport
         }
 
         return $bytes;
+    }
+
+    /**
+     * The default PSR-17 stream factory, remembering the last HTTP transport resource it wraps:
+     * the response body's, as Guzzle's stream handler builds it.
+     *
+     * @return StreamFactoryInterface&object{transport: resource|null}
+     */
+    private static function transportRecorder(): StreamFactoryInterface
+    {
+        return new class implements StreamFactoryInterface
+        {
+            /** @var resource|null */
+            public $transport = null;
+
+            private HttpFactory $streams;
+
+            public function __construct()
+            {
+                $this->streams = new HttpFactory;
+            }
+
+            public function createStream(string $content = ''): StreamInterface
+            {
+                return $this->streams->createStream($content);
+            }
+
+            public function createStreamFromFile(string $filename, string $mode = 'r'): StreamInterface
+            {
+                return $this->streams->createStreamFromFile($filename, $mode);
+            }
+
+            public function createStreamFromResource($resource): StreamInterface
+            {
+                if (is_resource($resource) && (stream_get_meta_data($resource)['wrapper_type'] ?? null) === 'http') {
+                    $this->transport = $resource;
+                }
+
+                return $this->streams->createStreamFromResource($resource);
+            }
+        };
     }
 
     private static function streamTimedOut(StreamInterface $stream): bool
