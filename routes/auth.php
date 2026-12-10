@@ -39,8 +39,12 @@ if (config('bherila-auth.routes.two_factor', true)) {
         ->middleware(RateLimits::middleware(RateLimits::TWO_FACTOR_VERIFY));
     Route::post('/auth/two-factor/resend', [TwoFactorController::class, 'resend'])
         ->middleware(RateLimits::middleware(RateLimits::TWO_FACTOR_RESEND));
-    Route::get('/auth/two-factor/confirm/{token}', [TwoFactorController::class, 'confirm'])->name(TwoFactorRoutes::name('confirm'));
-    Route::post('/auth/two-factor/confirm/{token}', [TwoFactorController::class, 'confirmSubmit'])->name(TwoFactorRoutes::name('confirm.submit'));
+    // The emailed link that finishes a sign-in: never opened or spent by a browser viewing as
+    // someone (docs/impersonation.md), which would approve a sign-in from there.
+    Route::get('/auth/two-factor/confirm/{token}', [TwoFactorController::class, 'confirm'])->name(TwoFactorRoutes::name('confirm'))
+        ->middleware(NotImpersonating::class);
+    Route::post('/auth/two-factor/confirm/{token}', [TwoFactorController::class, 'confirmSubmit'])->name(TwoFactorRoutes::name('confirm.submit'))
+        ->middleware(NotImpersonating::class);
     Route::get('/auth/two-factor/report/{token}', [TwoFactorController::class, 'report'])->name(TwoFactorRoutes::name('report'));
     Route::post('/auth/two-factor/report/{token}', [TwoFactorController::class, 'reportSubmit'])->name(TwoFactorRoutes::name('report.submit'));
 }

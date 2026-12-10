@@ -67,6 +67,11 @@ class AuthAuditController extends Controller
             ->when($request->filled('user_id'), fn ($query) => $query->where('user_id', $request->integer('user_id')))
             ->when($request->filled('event'), fn ($query) => $query->where('event', $request->string('event')))
             ->when($request->filled('email'), fn ($query) => $query->where('email', $request->string('email')))
+            // What a provider administrator did while viewing as people (docs/impersonation.md).
+            // Before its migration has run, the same actor is found in the metadata.
+            ->when($request->filled('acting_subject'), fn ($query) => (new AuthAuditLog)->hasActingSubjectColumn()
+                ? $query->where('acting_subject', (string) $request->string('acting_subject'))
+                : $query->where('metadata->impersonation->actor_subject', (string) $request->string('acting_subject')))
             ->latest()
             ->paginate($perPage);
 

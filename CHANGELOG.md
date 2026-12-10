@@ -4,6 +4,29 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+"View as" hardening, continued (#173). New migration; nothing changes while `impersonation.enabled` is off.
+
+- A browser viewing as someone now also gets no password reset (`POST /api/auth/forgot-password` and
+  `/api/auth/reset-password`, for any address), no break-glass sign-in link (`SignInLinks::issue()`, for
+  any account; the console command is unaffected) and no Passport transient API-token cookie
+  (`CreateFreshApiToken`): `EnforceImpersonation` removes or pre-empts it and expires any the browser holds.
+  The emailed two-factor link that finishes a sign-in (`/api/auth/two-factor/confirm/{token}`) carries
+  `NotImpersonating`.
+- Audit rows written during a view-as name the actor's provider subject in a new `acting_subject` column, as
+  well as under `metadata.impersonation`, including rows written without a request of their own (sign-in
+  link issue and revocation). The administrator listing filters on it (`?acting_subject=`).
+- New migration: `2026_12_10_000000_add_acting_subject_to_auth_audit_log` adds the nullable column and an
+  `(acting_subject, created_at)` index on `audit.table`. Publish it (`--tag=bherila-auth-migrations`) and let the
+  deployment run it. Expand-only: the previous release ignores it, and until it runs the actor is recorded in
+  the metadata only.
+- `ImpersonationContext::banner()` adds `user_name`, the person viewed as. A Blade banner,
+  `@include('bherila-auth::view-as-banner')`, shows who is viewing as whom, why and until when, with a
+  **Stop viewing as** button that posts to the sign-out route.
+
+See [provider-issued "view as"](docs/impersonation.md).
+
 ## v0.33.1 - 2026-12-09
 
 Browser session verification no longer fails a slow but working provider. Patch; no migration.
