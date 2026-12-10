@@ -3,10 +3,12 @@
 namespace BWH\Auth\SignInLinks;
 
 use BWH\Auth\Models\SignInLink;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * Break-glass sign-in links: single-use, short-lived URLs an operator with shell access to
@@ -98,9 +100,17 @@ final class SignInLinks
     /**
      * Create a link for the account and return it with its URL. The secret exists only in the
      * returned URL.
+     *
+     * Refused (403) to a request viewing as someone (docs/impersonation.md), for any account: a
+     * link is a way in, and an application that offers issuing one from a page would otherwise
+     * hand it to the actor.
+     *
+     * @throws HttpException (403)
      */
     public function issue(Authenticatable $user, string $reason, int $ttlMinutes, ?string $createdBy): IssuedSignInLink
     {
+        ImpersonationContext::refuseCredentialIssuance();
+
         $token = rtrim(strtr(base64_encode(random_bytes(self::TOKEN_BYTES)), '+/', '-_'), '=');
         $url = self::url($token);
 

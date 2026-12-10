@@ -266,7 +266,7 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
      * raw exception message) can never throw and escalate the request to a 500.
      *
      * A row written while the session runs under a provider-issued "view as" names who was
-     * really acting, under `metadata.impersonation` ({@see ImpersonationContext::actor()}).
+     * really acting ({@see self::attributeActor()}).
      *
      * @param  array<string, mixed>  $attributes
      */
@@ -278,22 +278,17 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
             }
         }
 
-        $actor = ImpersonationContext::actor($request);
-        if ($actor !== null) {
-            $metadata = $attributes['metadata'] ?? null;
-            $attributes['metadata'] = [...(is_array($metadata) ? $metadata : []), 'impersonation' => $actor];
-        }
-
         AuthAuditLog::create(array_merge([
             'ip_address' => ClientIp::resolve($request),
             'user_agent' => $request->userAgent(),
             'session_id' => $request->hasSession() ? $request->session()->getId() : null,
-        ], $attributes));
+        ], $this->attributeActor(ImpersonationContext::actor($request), $attributes)));
     }
 
     /**
-     * Persist one audit row for an event with no HTTP request (an operator at the console):
-     * no address, user agent or session.
+     * Persist one audit row for an event with no HTTP request of its own (an operator at the
+     * console): no address, user agent or session. Called while serving a request that views as
+     * someone (an application issuing or revoking from a page), the row still names the actor.
      *
      * @param  array<string, mixed>  $attributes
      */
@@ -305,11 +300,40 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
             }
         }
 
+        $attributes = $this->attributeActor(ImpersonationContext::actor(), $attributes);
+
         AuthAuditLog::create(array_merge([
             'ip_address' => null,
             'user_agent' => null,
             'session_id' => null,
         ], $attributes));
+    }
+
+    /**
+     * Name who was really acting on a row written under a provider-issued "view as": the actor's
+     * provider subject in `acting_subject` (once the column exists) and the actor, with the
+     * impersonation id, under `metadata.impersonation`, beside any metadata the row already has.
+     * `user_id` stays the person viewed as; `acting_user_id`, a local account, is left alone.
+     *
+     * @param  array{actor_subject: string, actor_name: string, impersonation_id: string}|null  $actor
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    protected function attributeActor(?array $actor, array $attributes): array
+    {
+        if ($actor === null) {
+            return $attributes;
+        }
+
+        $metadata = $attributes['metadata'] ?? null;
+        $attributes['metadata'] = [...(is_array($metadata) ? $metadata : []), 'impersonation' => $actor];
+        // Never cut short: a truncated subject could name someone else. One that does not fit
+        // stays in the metadata.
+        if (mb_strlen($actor['actor_subject']) <= 191 && (new AuthAuditLog)->hasActingSubjectColumn()) {
+            $attributes['acting_subject'] = $actor['actor_subject'];
+        }
+
+        return $attributes;
     }
 
     protected function userId(?Authenticatable $user): int|string|null

@@ -10,7 +10,7 @@ Off by default. Dynamic client registration is unchanged and keeps working along
 
 ## Turning it on
 
-1. Run the migration `2026_12_10_000000_create_oauth_client_metadata_documents` (it creates
+1. Run the migration `2026_12_10_000001_create_oauth_client_metadata_documents` (it creates
    `oauth_client_metadata_documents` on Passport's connection, `passport.connection`). It only adds
    a table, so it is safe to run while the previous release still serves requests. The dynamic
    client columns (`2026_09_02_000000_add_oauth_server_metadata`) are required too.

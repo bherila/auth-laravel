@@ -303,7 +303,7 @@ return [
         // OAuth Client ID Metadata Documents (docs/client-id-metadata-documents.md): a client
         // may use the HTTPS URL of a JSON document describing it as its client_id, and this
         // server fetches and validates that document instead of requiring registration. Off by
-        // default. Needs the `2026_12_10_000000_create_oauth_client_metadata_documents`
+        // default. Needs the `2026_12_10_000001_create_oauth_client_metadata_documents`
         // migration, the dynamic client columns above, and `none` among
         // `token_endpoint_auth_methods`; then `client_id_metadata_document_supported` is
         // advertised. Public clients (`none`) only.

@@ -4,6 +4,7 @@ namespace BWH\Auth\Models;
 
 use BWH\Auth\Casts\BinaryIpAddressCast;
 use BWH\Auth\Services\DatabaseAuthAuditLogger;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
@@ -19,6 +20,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $id
  * @property int|null $user_id
  * @property int|null $acting_user_id
+ * @property string|null $acting_subject The provider subject of who was really acting, on a row
+ *                                       written while viewing as `user_id` (docs/impersonation.md)
  * @property string|null $email
  * @property string $event
  * @property string|null $auth_method
@@ -82,6 +85,7 @@ class AuthAuditLog extends Model
     protected $fillable = [
         'user_id',
         'acting_user_id',
+        'acting_subject',
         'email',
         'event',
         'auth_method',
@@ -94,9 +98,31 @@ class AuthAuditLog extends Model
         'metadata',
     ];
 
+    /** @var \WeakMap<Connection, array<string, bool>>|null */
+    private static ?\WeakMap $actingSubjectColumn = null;
+
     public function getTable(): string
     {
         return config('bherila-auth.audit.table', 'auth_audit_log');
+    }
+
+    /**
+     * Whether the table has `acting_subject` yet (2026_12_10_000000_add_acting_subject_to_auth_audit_log).
+     * Until it does, the actor is recorded under `metadata.impersonation` only. Remembered per
+     * connection, so a long-running worker picks the column up when it restarts.
+     */
+    public function hasActingSubjectColumn(): bool
+    {
+        $connection = $this->getConnection();
+        self::$actingSubjectColumn ??= new \WeakMap;
+        $known = self::$actingSubjectColumn[$connection] ?? [];
+        $table = $this->getTable();
+        if (! array_key_exists($table, $known)) {
+            $known[$table] = $connection->getSchemaBuilder()->hasColumn($table, 'acting_subject');
+            self::$actingSubjectColumn[$connection] = $known;
+        }
+
+        return $known[$table];
     }
 
     /**

@@ -38,8 +38,9 @@ Includes:
 - [invitation secrets and lifecycle](docs/invitations.md): hashed link secrets and derived invitation state for an application's own invitation models
 - [break-glass sign-in over SSH](#break-glass-sign-in-over-ssh): an operator on the application host prints a single-use, short-lived sign-in link for a named account, which works while the identity provider is down
 - Opt-in [provider-issued "view as"](docs/impersonation.md): accept a provider administrator's short, read-only
-  sign-in as another person, with a session marker for a banner, `NotImpersonating` for sensitive routes, deadline
-  and provider-status enforcement, and "Stop viewing as" through the provider
+  sign-in as another person, with a "Viewing as" banner (payload and Blade partial), `NotImpersonating` for
+  sensitive routes, no credential minted as the person, the actor on every audit row, deadline and
+  provider-status enforcement, and "Stop viewing as" through the provider
 - policy and audit contracts for app-specific behavior
 
 
@@ -775,7 +776,7 @@ flag disabled.
 Client ID Metadata Documents (a client using the HTTPS URL of a JSON document describing it as
 its `client_id`, as MCP clients prefer) are supported but off by default: set
 `oauth_server.client_metadata_documents.enabled` and run the
-`2026_12_10_000000_create_oauth_client_metadata_documents` migration, and the metadata then
+`2026_12_10_000001_create_oauth_client_metadata_documents` migration, and the metadata then
 advertises `client_id_metadata_document_supported`. Documents are fetched over HTTPS only, from
 public addresses only with the connection pinned to the vetted addresses, without redirects,
 within one deadline and a 5 KB limit, cached within bounds and rate limited per host; only public
@@ -878,7 +879,7 @@ Publish and run the package migrations first (`2026_10_11_000000_add_provider_id
 
 - **Prune stale self-registrations daily:** `Schedule::command('bherila-auth:prune-dynamic-clients')->daily();`. The retention window is `oauth_server.dynamic_clients.retention_days`, and `last_used_at_column` must be set for recent use to count.
 - **Refresh-token reuse detection** is on in the preset: presenting a rotated refresh token again revokes the whole grant (RFC 9700 section 4.14) and dispatches `OAuthRefreshTokenReused`. Publish and run `2026_12_07_000000_create_oauth_refresh_token_families` to activate it, and prune daily: `Schedule::command('bherila-auth:prune-refresh-token-families')->daily();`. See [refresh-token reuse detection](docs/oauth-refresh-token-reuse.md).
-- **Client ID Metadata Documents** are off in the preset: pass `'client_metadata_documents' => ['enabled' => true]` among the overrides after running `2026_12_10_000000_create_oauth_client_metadata_documents`, and consider `allowed`/`trusted` lists. See [Client ID Metadata Documents](docs/client-id-metadata-documents.md).
+- **Client ID Metadata Documents** are off in the preset: pass `'client_metadata_documents' => ['enabled' => true]` among the overrides after running `2026_12_10_000001_create_oauth_client_metadata_documents`, and consider `allowed`/`trusted` lists. See [Client ID Metadata Documents](docs/client-id-metadata-documents.md).
 - **Test your app's contract:** `use BWH\Auth\Testing\AssertsAgentOAuthContract;` in a feature test, then call `assertAgentOAuthDiscovery()`, `assertAgentOAuthLifecycle($user, 'your:scope', '/api/v1/some-protected-route')` and `assertRefreshTokenReuseRevokesGrant($user, 'your:scope', 'GET', '/api/v1/some-protected-route')`.
 - **Keys:** `php artisan passport:keys`, kept out of version control, with the path set by `passport.key_path` or `PASSPORT_*_KEY`.
 

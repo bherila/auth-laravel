@@ -205,10 +205,12 @@ followed that connection). Set
 ## Timing and deployment gate
 
 Each status request has five seconds, its one retry included, and waits for the
-provider's answer for as much of that as remains. A check that answers but takes
-longer than `ProviderIdentityStatusClient::SLOW_MS` (one second) logs the warning
-`Provider identity status check slow.` with `elapsed_ms` and `attempts`; that is the
-early sign of a provider drifting toward the budget, before sessions see 503s.
+provider's answer for as much of that as remains. That covers the whole answer: a body
+that stalls or trickles after the headers is abandoned when the five seconds are up.
+A check that answers but takes longer than `ProviderIdentityStatusClient::SLOW_MS`
+(one second) logs the warning `Provider identity status check slow.` with `elapsed_ms`
+and `attempts`; that is the early sign of a provider drifting toward the budget,
+before sessions see 503s.
 
 Before v0.33.1 the wait for the answer was capped at one second as a side effect of
 the idle (`read_timeout`) setting, so a provider that usually answered in half a

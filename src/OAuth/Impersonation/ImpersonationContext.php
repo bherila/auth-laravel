@@ -109,11 +109,13 @@ final readonly class ImpersonationContext
     /**
      * What a "Viewing as" banner needs, to share with the page (Blade, Inertia, a view
      * composer); null for an ordinary session. The banner's "Stop viewing as" submits a form to
-     * `sign_out_url` with `sign_out_method` and the CSRF token.
+     * `sign_out_url` with `sign_out_method` and the CSRF token. `user_name` is the person viewed
+     * as: the signed-in account's `users.name_attribute`, or null when it has none. The package's
+     * own Blade banner is `bherila-auth::view-as-banner`.
      *
      * @param  string|null  $signOutUrl  where "Stop viewing as" posts; the route named
      *                                   `logout` when not given
-     * @return array{actor_name: string, reason: string, expires_at: string, sign_out_url: string, sign_out_method: 'POST'}|null
+     * @return array{actor_name: string, user_name: string|null, reason: string, expires_at: string, sign_out_url: string, sign_out_method: 'POST'}|null
      *
      * @throws LogicException when no sign-out URL is given and no route is named `logout`
      */
@@ -130,14 +132,24 @@ final readonly class ImpersonationContext
             $signOutUrl = route('logout', [], false);
         }
 
-        return [...$context->toArray(), 'sign_out_url' => $signOutUrl, 'sign_out_method' => 'POST'];
+        $account = $request->user();
+        $name = $account instanceof Authenticatable && (string) $account->getAuthIdentifier() === $context->user
+            ? data_get($account, (string) config('bherila-auth.users.name_attribute', 'name'))
+            : null;
+
+        return [
+            ...$context->toArray(),
+            'user_name' => is_string($name) && trim($name) !== '' ? $name : null,
+            'sign_out_url' => $signOutUrl,
+            'sign_out_method' => 'POST',
+        ];
     }
 
     /**
      * Refuse to create anything that signs in as the account (an API token, an OAuth
-     * authorization, a passkey, a password) while this request runs under a view-as, well
-     * formed or not, whatever `impersonation.read_only` says: the actor may look, never leave
-     * with a way back in as the person.
+     * authorization, a passkey, a password, a password reset, a sign-in link) while this request
+     * runs under a view-as, well formed or not, whatever `impersonation.read_only` says: the actor
+     * may look, never leave with a way back in as the person.
      *
      * @throws HttpException (403)
      */

@@ -84,15 +84,31 @@ anything else (a view composer, Inertia's shared props):
   "actor_name": "Synthetic Support",
   "reason": "Reproducing a reported display problem",
   "expires_at": "2026-12-05T12:15:00Z",
+  "user_name": "Synthetic Member",
   "sign_out_url": "/logout",
   "sign_out_method": "POST"
 }
 ```
 
-`sign_out_url` is the route named `logout` unless you pass another URL as the second argument; with
-neither, `banner()` throws, so a misnamed route is found the first time the banner renders. The **Stop
-viewing as** button submits an ordinary form (not `fetch`) with the CSRF token to that URL, because
-the response leaves for the provider. bwh-auth's `ViewAsBanner` component renders it.
+`user_name` is the person viewed as: the signed-in account's `users.name_attribute` (`name`), or null
+when it has none. `sign_out_url` is the route named `logout` unless you pass another URL as the second
+argument; with neither, `banner()` throws, so a misnamed route is found the first time the banner
+renders. The **Stop viewing as** button submits an ordinary form (not `fetch`) with the CSRF token to
+that URL, because the response leaves for the provider. bwh-auth's `ViewAsBanner` component renders it.
+
+A Blade application includes the package's own banner at the top of its layout instead. It renders
+nothing for an ordinary session, and escapes everything it shows:
+
+```blade
+@include('bherila-auth::view-as-banner')
+{{-- or, with a sign-out route not named `logout`: --}}
+@include('bherila-auth::view-as-banner', ['signOutUrl' => route('account.sign-out')])
+```
+
+It reads "*Synthetic Support* is viewing as *Synthetic Member* until 2026-12-05 12:15 UTC", the reason
+below, and a **Stop viewing as** button posting to the sign-out URL. Its root carries
+`data-bherila-auth-view-as` and `role="region"`; publish the views (`--tag=bherila-auth-views`) to
+restyle it.
 
 `EnforceImpersonation` is appended to `impersonation.middleware_group` (`web`) whether the feature
 is on or not. For a session with the marker it:
@@ -130,6 +146,8 @@ Its own routes that read or manage the person's credentials or sign-in history c
 - `POST /api/change-password` and `POST /api/auth/confirm-password`;
 - the sign-in history (`/api/auth/audit-log...`), when `audit.routes_enabled`;
 - sign-in link pages (`/api/auth/sign-in-link/{token}`), when `sign_in_links.enabled`;
+- the emailed two-factor link that finishes a sign-in (`/api/auth/two-factor/confirm/{token}`), page
+  and form: a browser viewing as someone approves no sign-in;
 - every API credential route (`oauth_server.credentials`): tokens, apps and connections;
 - Passport's session routes that authorize a client or list, mint or manage tokens and clients
   (`passport.authorizations.authorize` and `.approve`, the device authorization routes,
@@ -152,7 +170,17 @@ application calling them from its own controller is covered:
   lineages; Passport's own repository is covered by the route middleware above);
 - passkey registration (`WebAuthnService::generateRegistrationOptions()` and
   `verifyRegistrationResponse()`, and `PasskeyController`);
-- `AuthenticatedPasswordController::update()`.
+- `AuthenticatedPasswordController::update()`;
+- password resets: `PasswordResetController::sendResetLink()` and `reset()`, for any address;
+- `SignInLinks::issue()`, for any account: an application that offers break-glass links from a page
+  hands none to the actor. The console command, which has no session, is unaffected.
+
+Passport's `CreateFreshApiToken` cookie (`Passport::cookie()`, `laravel_token`) authenticates API
+requests as the account outside the session, so outside read-only and `NotImpersonating`.
+`EnforceImpersonation` hands none to a view-as, on any response it lets through or refuses, the
+sign-in callback that starts the view-as included: it removes
+one minted by a middleware inside it, and sets an expired one, which makes an outer `CreateFreshApiToken`
+mint nothing and expires any the browser holds.
 
 Call it before anything of the application's own that mints a credential:
 
@@ -182,16 +210,31 @@ hook.
 
 ### Audit attribution
 
-Every row the package's audit logger writes during a view-as carries who was really acting, beside any
-metadata the row already had:
+Every row the package's audit logger writes during a view-as carries who was really acting: the actor's
+provider subject in `acting_subject`, and beside any metadata the row already had:
 
 ```json
 {"impersonation": {"actor_subject": "17", "actor_name": "Synthetic Support", "impersonation_id": "<opaque id>"}}
 ```
 
 `user_id` stays the person viewed as; `acting_user_id` is left alone, because the actor is a provider
-subject that need not have an account here. Use `ImpersonationContext::actor()` for the application's
-own audit rows: the same array, or null for an ordinary session.
+subject that need not have an account here. Rows written with no request of their own (sign-in link
+issue and revocation) name the actor too when an application writes them while serving a view-as.
+
+`acting_subject` is added by `2026_12_10_000000_add_acting_subject_to_auth_audit_log`: a nullable
+column and an `(acting_subject, created_at)` index on `audit.table`. Publish it
+(`--tag=bherila-auth-migrations`) and let the deployment run it. The release before it neither reads nor
+writes the column; until it exists the package records the actor in the metadata only, and a process
+running when it is added (a queue worker) starts writing it at its next restart. Rows written before
+it carry the actor in the metadata only.
+
+`GET /api/auth/audit-log/all?acting_subject=17` (the administrator listing, `audit.admin_ability`) lists
+what one actor did while viewing as people: rows whose `acting_subject` matches, and rows without one
+whose metadata names the actor (written before the migration, or with a subject too long for the
+column).
+
+Use `ImpersonationContext::actor()` for the application's own audit rows: the same array, or null for an
+ordinary session. Store `actor_subject` beside the row's own user, as the package does:
 
 ```php
 $actor = ImpersonationContext::actor($request); // or ImpersonationContext::actor() for the current request
@@ -222,8 +265,11 @@ sent.
 - Credentials are refused in the code that mints them, not only behind middleware: a route the
   application adds, or a cached route collection that the package's route changes cannot reach, still
   mints nothing as the person.
-- The actor goes in audit metadata, not `acting_user_id`: the actor is identified by the provider, and
-  may have no account in this application. No migration is needed.
+- The actor goes in its own `acting_subject` column and in the audit metadata, not `acting_user_id`:
+  the actor is identified by the provider, and may have no account in this application. A subject too
+  long for the column (191 characters) is kept in the metadata only, never cut short.
+- The guards fail closed: `NotImpersonating`, the credential refusals and the `Gate::before` hook act on
+  any marker in the session, well formed or not.
 - Never remembered, and no recent-authentication proof carried over.
 - An unavailable provider stops the session from being used but does not end it: the deadline still
   does.

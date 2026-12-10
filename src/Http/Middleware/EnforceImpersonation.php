@@ -13,9 +13,13 @@ use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Laravel\Passport\Passport;
+use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
  * Keep a provider-issued "view as" session within its bounds (docs/impersonation.md).
@@ -24,7 +28,8 @@ use Symfony\Component\HttpFoundation\Response;
  * once its deadline passes, the provider says it has ended (checked at most every
  * `impersonation.status_interval_seconds`), the feature is turned off, or the marker is
  * malformed. While `impersonation.read_only` is on, it also refuses every request that is not
- * a read, except signing out.
+ * a read, except signing out. Passport's transient API-token cookie is never handed out to it,
+ * whatever it answers.
  *
  * The package appends this to `impersonation.middleware_group` (`web`) whether or not the
  * feature is on, so turning it off ends the sessions that already exist.
@@ -40,9 +45,28 @@ final readonly class EnforceImpersonation
     public function handle(Request $request, Closure $next, ?string $guard = null): Response
     {
         if (! ImpersonationContext::present($request)) {
-            return $next($request);
+            $response = $next($request);
+
+            // The sign-in that starts a view-as marks the session on its way through here: its
+            // response leaves without a transient token too.
+            return ImpersonationContext::present($request) ? $this->withoutTransientToken($response) : $response;
         }
 
+        // A refusal from here is rendered here, as the router would, so that it too leaves
+        // without a transient token: an outer CreateFreshApiToken would mint one on a 503 page.
+        try {
+            $response = $this->enforce($request, $next, $guard);
+        } catch (HttpExceptionInterface $refused) {
+            $handler = app(ExceptionHandler::class);
+            $handler->report($refused);
+            $response = $handler->render($request, $refused);
+        }
+
+        return $this->withoutTransientToken($response);
+    }
+
+    private function enforce(Request $request, Closure $next, ?string $guard): Response
+    {
         $guard = $this->auth->guard($guard);
         $user = $guard->user();
         $context = ImpersonationContext::current($request);
@@ -86,6 +110,33 @@ final readonly class EnforceImpersonation
         }
 
         return $next($request);
+    }
+
+    /**
+     * Passport's `CreateFreshApiToken` gives a signed-in browser a cookie (`Passport::cookie()`)
+     * that authenticates API requests as the account, outside the session and so outside this
+     * middleware, `NotImpersonating` and read-only. Under a view-as none is handed out: one minted
+     * by a middleware inside this one is removed, an outer one sees this expired cookie and mints
+     * none (it skips a response that already carries the cookie), and one the browser already
+     * holds is expired.
+     */
+    private function withoutTransientToken(Response $response): Response
+    {
+        if (! class_exists(Passport::class)) {
+            return $response;
+        }
+        $path = (string) config('session.path', '/');
+        $domain = config('session.domain');
+        $domain = is_string($domain) && $domain !== '' ? $domain : null;
+        foreach ($response->headers->getCookies() as $cookie) {
+            if ($cookie->getName() === Passport::cookie()) {
+                $response->headers->removeCookie($cookie->getName(), $cookie->getPath(), $cookie->getDomain());
+            }
+        }
+        $response->headers->setCookie(Cookie::create(Passport::cookie(), '', 1, $path, $domain,
+            config('session.secure'), true, false, config('session.same_site'), (bool) config('session.partitioned', false)));
+
+        return $response;
     }
 
     private function reads(Request $request): bool
