@@ -12,6 +12,7 @@ use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\Models\SignInLink;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Impersonation\ImpersonationLaunch;
+use BWH\Auth\OAuth\OAuthClient;
 use BWH\Auth\OAuth\Session\AuthenticationContext;
 use BWH\Auth\OAuth\Session\ProviderIdentityStatusClient;
 use BWH\Auth\Services\WebAuthnService;
@@ -35,6 +36,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Http\Middleware\CreateFreshApiToken;
 use Laravel\Passport\Passport;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** bherila/auth-manager#174: signing in through a provider-issued "view as". */
@@ -84,6 +86,7 @@ class ImpersonationTest extends TestCase
         Route::middleware('web')->group(function (): void {
             Route::get('/oauth/redirect', [ViewAsLoginController::class, 'redirect']);
             Route::get('/oauth/callback', [ViewAsLoginController::class, 'callback']);
+            Route::get('/oauth/callback-page', [ViewAsPageLoginController::class, 'callback']);
             Route::post('/logout', [ViewAsLoginController::class, 'logout'])->name('logout');
             Route::get('/private', fn () => 'private');
             Route::post('/private', fn () => 'written');
@@ -577,7 +580,16 @@ class ImpersonationTest extends TestCase
         $this->actingAs($target)->get('/private')->assertOk()->assertCookieNotExpired(Passport::cookie());
         $this->post('/logout');
 
-        $this->viewAs();
+        // Nor on the callback that starts it, which arrives with no marker yet: the usual
+        // redirect, and a callback that answers with a page.
+        $this->viewAs()->assertRedirect('/')->assertCookieExpired(Passport::cookie());
+        $this->post('/logout');
+        $this->fakeProvider($this->claims());
+        $start = $this->get('/oauth/redirect?impersonation='.self::HANDLE);
+        $this->get('/oauth/callback-page?'.http_build_query(['code' => 'code', 'state' => $this->queryOf((string) $start->headers->get('Location'))['state']]))
+            ->assertOk()->assertSee('landed')->assertCookieExpired(Passport::cookie());
+        $this->assertNotNull(session(ImpersonationContext::SESSION_KEY));
+
         $this->get('/private')->assertOk()->assertCookieExpired(Passport::cookie());
         $this->get('/inner')->assertOk()->assertCookieExpired(Passport::cookie());
         $this->assertCount(1, array_filter($this->get('/inner')->headers->getCookies(),
@@ -595,6 +607,16 @@ class ImpersonationTest extends TestCase
         $admin = $this->account('Synthetic Admin', 'admin@example.test', 'admin-subject');
         Gate::define('audit-admin', fn (User $user): bool => $user->is($admin));
         $actor = ['actor_subject' => 'actor-subject', 'actor_name' => 'Synthetic Support', 'impersonation_id' => self::IMPERSONATION];
+        // Written before the column existed: the actor is in the metadata only.
+        AuthAuditLog::query()->forceCreate([
+            'user_id' => $target->getKey(), 'event' => AuthAuditLog::EVENT_PASSWORD_CHANGED, 'succeeded' => true,
+            'metadata' => ['impersonation' => $actor], 'created_at' => Carbon::now()->subDay(), 'updated_at' => Carbon::now()->subDay(),
+        ]);
+        // And another actor's, which the filter leaves out.
+        AuthAuditLog::query()->forceCreate([
+            'user_id' => $target->getKey(), 'event' => AuthAuditLog::EVENT_PASSWORD_CHANGED, 'succeeded' => true,
+            'metadata' => ['impersonation' => ['actor_subject' => 'someone-else'] + $actor], 'created_at' => Carbon::now()->subDay(),
+        ]);
 
         $this->viewAs();
         $signIn = AuthAuditLog::query()->latest('id')->first();
@@ -618,8 +640,10 @@ class ImpersonationTest extends TestCase
         $this->app->make(AuthAuditLogger::class)->loginSucceeded(request(), $admin, 'oauth');
         $this->assertNull(AuthAuditLog::query()->latest('id')->value('acting_subject'));
         $rows = $this->getJson('/api/auth/audit-log/all?acting_subject=actor-subject')->assertOk()->json('data');
-        $this->assertSame([AuthAuditLog::EVENT_LOGGED_OUT, AuthAuditLog::EVENT_SIGN_IN_LINKS_REVOKED, AuthAuditLog::EVENT_LOGIN_SUCCEEDED],
+        // Rows written in the same second come in no set order.
+        $this->assertEqualsCanonicalizing([AuthAuditLog::EVENT_LOGGED_OUT, AuthAuditLog::EVENT_SIGN_IN_LINKS_REVOKED, AuthAuditLog::EVENT_LOGIN_SUCCEEDED, AuthAuditLog::EVENT_PASSWORD_CHANGED],
             array_column($rows, 'event'));
+        $this->assertSame(AuthAuditLog::EVENT_PASSWORD_CHANGED, end($rows)['event'], 'The earlier, metadata-only row comes last.');
     }
 
     public function test_the_blade_banner_shows_who_views_as_whom_with_a_way_out(): void
@@ -766,4 +790,15 @@ class ImpersonationTest extends TestCase
 class ViewAsLoginController extends RelyingPartyLoginController
 {
     protected bool $remember = true;
+}
+
+/** A callback that lands on a page rather than a redirect. */
+class ViewAsPageLoginController extends ViewAsLoginController
+{
+    public function callback(Request $request, OAuthClient $oauth): Response
+    {
+        parent::callback($request, $oauth);
+
+        return response('landed');
+    }
 }

@@ -45,7 +45,11 @@ final readonly class EnforceImpersonation
     public function handle(Request $request, Closure $next, ?string $guard = null): Response
     {
         if (! ImpersonationContext::present($request)) {
-            return $next($request);
+            $response = $next($request);
+
+            // The sign-in that starts a view-as marks the session on its way through here: its
+            // response leaves without a transient token too.
+            return ImpersonationContext::present($request) ? $this->withoutTransientToken($response) : $response;
         }
 
         // A refusal from here is rendered here, as the router would, so that it too leaves

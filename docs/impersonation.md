@@ -177,7 +177,8 @@ application calling them from its own controller is covered:
 
 Passport's `CreateFreshApiToken` cookie (`Passport::cookie()`, `laravel_token`) authenticates API
 requests as the account outside the session, so outside read-only and `NotImpersonating`.
-`EnforceImpersonation` hands none to a view-as, on any response it lets through or refuses: it removes
+`EnforceImpersonation` hands none to a view-as, on any response it lets through or refuses, the
+sign-in callback that starts the view-as included: it removes
 one minted by a middleware inside it, and sets an expired one, which makes an outer `CreateFreshApiToken`
 mint nothing and expires any the browser holds.
 
@@ -228,7 +229,9 @@ running when it is added (a queue worker) starts writing it at its next restart.
 it carry the actor in the metadata only.
 
 `GET /api/auth/audit-log/all?acting_subject=17` (the administrator listing, `audit.admin_ability`) lists
-what one actor did while viewing as people.
+what one actor did while viewing as people: rows whose `acting_subject` matches, and rows without one
+whose metadata names the actor (written before the migration, or with a subject too long for the
+column).
 
 Use `ImpersonationContext::actor()` for the application's own audit rows: the same array, or null for an
 ordinary session. Store `actor_subject` beside the row's own user, as the package does:

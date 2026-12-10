@@ -68,10 +68,19 @@ class AuthAuditController extends Controller
             ->when($request->filled('event'), fn ($query) => $query->where('event', $request->string('event')))
             ->when($request->filled('email'), fn ($query) => $query->where('email', $request->string('email')))
             // What a provider administrator did while viewing as people (docs/impersonation.md).
-            // Before its migration has run, the same actor is found in the metadata.
-            ->when($request->filled('acting_subject'), fn ($query) => (new AuthAuditLog)->hasActingSubjectColumn()
-                ? $query->where('acting_subject', (string) $request->string('acting_subject'))
-                : $query->where('metadata->impersonation->actor_subject', (string) $request->string('acting_subject')))
+            // Rows written before the column existed, and subjects too long for it, carry the
+            // actor in the metadata only: they are found there.
+            ->when($request->filled('acting_subject'), function ($query) use ($request): void {
+                $subject = (string) $request->string('acting_subject');
+                if (! (new AuthAuditLog)->hasActingSubjectColumn()) {
+                    $query->where('metadata->impersonation->actor_subject', $subject);
+
+                    return;
+                }
+                $query->where(fn ($actor) => $actor->where('acting_subject', $subject)
+                    ->orWhere(fn ($legacy) => $legacy->whereNull('acting_subject')
+                        ->where('metadata->impersonation->actor_subject', $subject)));
+            })
             ->latest()
             ->paginate($perPage);
 
