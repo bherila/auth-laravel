@@ -9,11 +9,14 @@ use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\RefreshProviderProfile;
 use BWH\Auth\Http\Middleware\RequirePasswordConfirmation;
 use BWH\Auth\Models\AuthAuditLog;
+use BWH\Auth\Models\SignInLink;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Impersonation\ImpersonationLaunch;
+use BWH\Auth\OAuth\OAuthClient;
 use BWH\Auth\OAuth\Session\AuthenticationContext;
 use BWH\Auth\OAuth\Session\ProviderIdentityStatusClient;
 use BWH\Auth\Services\WebAuthnService;
+use BWH\Auth\SignInLinks\SignInLinks;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Closure;
@@ -22,12 +25,18 @@ use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Http\Middleware\CreateFreshApiToken;
+use Laravel\Passport\Passport;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** bherila/auth-manager#174: signing in through a provider-issued "view as". */
@@ -77,6 +86,7 @@ class ImpersonationTest extends TestCase
         Route::middleware('web')->group(function (): void {
             Route::get('/oauth/redirect', [ViewAsLoginController::class, 'redirect']);
             Route::get('/oauth/callback', [ViewAsLoginController::class, 'callback']);
+            Route::get('/oauth/callback-page', [ViewAsPageLoginController::class, 'callback']);
             Route::post('/logout', [ViewAsLoginController::class, 'logout'])->name('logout');
             Route::get('/private', fn () => 'private');
             Route::post('/private', fn () => 'written');
@@ -427,6 +437,7 @@ class ImpersonationTest extends TestCase
             'POST api/change-password', 'POST api/auth/confirm-password',
             'GET api/auth/audit-log', 'POST api/auth/audit-log/{id}/suspicious', 'GET api/auth/audit-log/all',
             'GET api/auth/sign-in-link/{token}', 'POST api/auth/sign-in-link/{token}',
+            'GET api/auth/two-factor/confirm/{token}', 'POST api/auth/two-factor/confirm/{token}',
         ];
         foreach ($sensitive as $route) {
             [$method, $uri] = explode(' ', $route, 2);
@@ -442,6 +453,8 @@ class ImpersonationTest extends TestCase
         // A read passes the read-only rule; these are refused all the same.
         $this->getJson('/api/passkeys')->assertForbidden();
         $this->getJson('/api/auth/audit-log')->assertForbidden();
+        // Approving a sign-in from the emailed link is refused before the link is even read.
+        $this->getJson('/api/auth/two-factor/confirm/'.str_repeat('a', 64))->assertForbidden();
     }
 
     public function test_no_credential_is_created_as_the_target_even_with_read_only_off(): void
@@ -525,10 +538,142 @@ class ImpersonationTest extends TestCase
             'actor_name' => 'Synthetic Support',
             'reason' => 'Reproducing a reported display problem',
             'expires_at' => '2026-12-05T12:15:00Z',
+            'user_name' => 'Synthetic Member',
             'sign_out_url' => '/logout',
             'sign_out_method' => 'POST',
         ], ImpersonationContext::banner(request()));
         $this->assertSame('/account/sign-out', ImpersonationContext::banner(request(), '/account/sign-out')['sign_out_url']);
+    }
+
+    public function test_no_password_reset_or_sign_in_link_is_issued_while_viewing_as(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true, 'bherila-auth.impersonation.read_only' => false]);
+        Mail::fake();
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $other = $this->account('Synthetic Other', 'other@example.test', 'other-subject');
+        $resetToken = Password::broker()->createToken($target);
+        $this->viewAs();
+
+        $this->postJson('/api/auth/forgot-password', ['email' => 'other@example.test'])->assertForbidden();
+        $this->postJson('/api/auth/reset-password', [
+            'token' => $resetToken, 'email' => 'member@example.test',
+            'password' => 'Another-Password-1', 'password_confirmation' => 'Another-Password-1',
+        ])->assertForbidden();
+        $this->assertTrue(Hash::check('irrelevant', $target->fresh()->password));
+        $this->assertSame(1, DB::table('password_reset_tokens')->count(), 'Only the token made before the view-as.');
+        Mail::assertNothingOutgoing();
+
+        // An application offering sign-in links from a page: none for anybody, as the actor.
+        $this->expectViewAsRefusal(fn () => app(SignInLinks::class)->issue($other, 'Synthetic reason', 15, 'page'));
+        $this->assertSame(0, SignInLink::query()->count());
+    }
+
+    public function test_no_transient_api_token_cookie_is_handed_to_a_view_as(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true, 'bherila-auth.impersonation.read_only' => false]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        // The usual place, around everything in the group, and inside it on one route.
+        $this->app['router']->prependMiddlewareToGroup('web', CreateFreshApiToken::class);
+        Route::middleware(['web', CreateFreshApiToken::class])->get('/inner', fn () => 'inner');
+
+        // An ordinary session gets one, so the setup works.
+        $this->actingAs($target)->get('/private')->assertOk()->assertCookieNotExpired(Passport::cookie());
+        $this->post('/logout');
+
+        // Nor on the callback that starts it, which arrives with no marker yet: the usual
+        // redirect, and a callback that answers with a page.
+        $this->viewAs()->assertRedirect('/')->assertCookieExpired(Passport::cookie());
+        $this->post('/logout');
+        $this->fakeProvider($this->claims());
+        $start = $this->get('/oauth/redirect?impersonation='.self::HANDLE);
+        $this->get('/oauth/callback-page?'.http_build_query(['code' => 'code', 'state' => $this->queryOf((string) $start->headers->get('Location'))['state']]))
+            ->assertOk()->assertSee('landed')->assertCookieExpired(Passport::cookie());
+        $this->assertNotNull(session(ImpersonationContext::SESSION_KEY));
+
+        $this->get('/private')->assertOk()->assertCookieExpired(Passport::cookie());
+        $this->get('/inner')->assertOk()->assertCookieExpired(Passport::cookie());
+        $this->assertCount(1, array_filter($this->get('/inner')->headers->getCookies(),
+            fn ($cookie): bool => $cookie->getName() === Passport::cookie()));
+        // Nor on a refusal: the provider cannot be reached, so the page is a 503.
+        $this->travel(61)->seconds();
+        $this->get('/private')->assertServiceUnavailable()->assertHeader('Retry-After', '30')
+            ->assertCookieExpired(Passport::cookie());
+    }
+
+    public function test_audit_rows_name_the_actor_in_their_own_column(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true, 'bherila-auth.audit.admin_ability' => 'audit-admin']);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $admin = $this->account('Synthetic Admin', 'admin@example.test', 'admin-subject');
+        Gate::define('audit-admin', fn (User $user): bool => $user->is($admin));
+        $actor = ['actor_subject' => 'actor-subject', 'actor_name' => 'Synthetic Support', 'impersonation_id' => self::IMPERSONATION];
+        // Written before the column existed: the actor is in the metadata only.
+        AuthAuditLog::query()->forceCreate([
+            'user_id' => $target->getKey(), 'event' => AuthAuditLog::EVENT_PASSWORD_CHANGED, 'succeeded' => true,
+            'metadata' => ['impersonation' => $actor], 'created_at' => Carbon::now()->subDay(), 'updated_at' => Carbon::now()->subDay(),
+        ]);
+        // And another actor's, which the filter leaves out.
+        AuthAuditLog::query()->forceCreate([
+            'user_id' => $target->getKey(), 'event' => AuthAuditLog::EVENT_PASSWORD_CHANGED, 'succeeded' => true,
+            'metadata' => ['impersonation' => ['actor_subject' => 'someone-else'] + $actor], 'created_at' => Carbon::now()->subDay(),
+        ]);
+
+        $this->viewAs();
+        $signIn = AuthAuditLog::query()->latest('id')->first();
+        $this->assertSame('actor-subject', $signIn->acting_subject);
+        $this->assertSame((int) $target->getKey(), (int) $signIn->user_id);
+        $this->assertNull($signIn->acting_user_id);
+
+        // A row with no HTTP request of its own, written while serving the view-as.
+        app(SignInLinks::class)->revoke($target);
+        $this->app->make(AuthAuditLogger::class)->signInLinksRevoked($target, 0, 'page');
+        $revoked = AuthAuditLog::query()->latest('id')->first();
+        $this->assertSame(AuthAuditLog::EVENT_SIGN_IN_LINKS_REVOKED, $revoked->event);
+        $this->assertSame('actor-subject', $revoked->acting_subject);
+        $this->assertSame(['revoked' => 0, 'revoked_by' => 'page', 'impersonation' => $actor], $revoked->metadata);
+
+        $this->post('/logout');
+        $this->assertSame('actor-subject', AuthAuditLog::query()->latest('id')->value('acting_subject'));
+
+        // An ordinary session names nobody, and an administrator finds what the actor did.
+        $this->actingAs($admin)->get('/private');
+        $this->app->make(AuthAuditLogger::class)->loginSucceeded(request(), $admin, 'oauth');
+        $this->assertNull(AuthAuditLog::query()->latest('id')->value('acting_subject'));
+        $rows = $this->getJson('/api/auth/audit-log/all?acting_subject=actor-subject')->assertOk()->json('data');
+        // Rows written in the same second come in no set order.
+        $this->assertEqualsCanonicalizing([AuthAuditLog::EVENT_LOGGED_OUT, AuthAuditLog::EVENT_SIGN_IN_LINKS_REVOKED, AuthAuditLog::EVENT_LOGIN_SUCCEEDED, AuthAuditLog::EVENT_PASSWORD_CHANGED],
+            array_column($rows, 'event'));
+        $this->assertSame(AuthAuditLog::EVENT_PASSWORD_CHANGED, end($rows)['event'], 'The earlier, metadata-only row comes last.');
+    }
+
+    public function test_the_blade_banner_shows_who_views_as_whom_with_a_way_out(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $target = $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+
+        $this->actingAs($target)->get('/private');
+        $this->assertSame('', trim(view('bherila-auth::view-as-banner')->render()));
+        $this->post('/logout');
+
+        $this->viewAs(['impersonation' => [
+            'id' => self::IMPERSONATION, 'expires_at' => '2026-12-05T12:15:00Z', 'reason' => 'Checking <b>layout</b> & "totals"',
+        ]] + $this->claims());
+        $this->get('/private')->assertOk();
+        $html = view('bherila-auth::view-as-banner')->render();
+
+        $this->assertStringContainsString('<strong>Synthetic Support</strong> is viewing as', $html);
+        $this->assertStringContainsString('<strong>Synthetic Member</strong>', $html);
+        $this->assertStringContainsString('<time datetime="2026-12-05T12:15:00Z">2026-12-05 12:15 UTC</time>', $html);
+        $this->assertStringContainsString('Reason: Checking &lt;b&gt;layout&lt;/b&gt; &amp; &quot;totals&quot;', $html);
+        $this->assertStringContainsString('<form method="POST" action="/logout"', $html);
+        $this->assertStringContainsString('name="_token" value="'.session()->token().'"', $html);
+        $this->assertStringContainsString('Stop viewing as', $html);
+        $this->assertStringContainsString('action="/account/sign-out"',
+            view('bherila-auth::view-as-banner', ['signOutUrl' => '/account/sign-out'])->render());
+
+        // Its button ends the view-as.
+        $this->post('/logout')->assertRedirectContains('https://identity.example.test/oauth/end-session?');
+        $this->assertGuest();
     }
 
     public function test_the_profile_is_not_refreshed_while_viewing_as(): void
@@ -645,4 +790,15 @@ class ImpersonationTest extends TestCase
 class ViewAsLoginController extends RelyingPartyLoginController
 {
     protected bool $remember = true;
+}
+
+/** A callback that lands on a page rather than a redirect. */
+class ViewAsPageLoginController extends ViewAsLoginController
+{
+    public function callback(Request $request, OAuthClient $oauth): Response
+    {
+        parent::callback($request, $oauth);
+
+        return response('landed');
+    }
 }
