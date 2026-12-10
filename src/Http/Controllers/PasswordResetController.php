@@ -9,6 +9,7 @@ use BWH\Auth\Events\AuthMailSent;
 use BWH\Auth\Mail\AuthMailer;
 use BWH\Auth\Mail\PasswordResetConfirmationMail;
 use BWH\Auth\Mail\PasswordResetNoticeMail;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\Services\UserSessions;
 use BWH\Auth\Support\PasswordChangeSessions;
 use Illuminate\Auth\Events\PasswordReset;
@@ -35,6 +36,10 @@ class PasswordResetController extends Controller
 
     public function sendResetLink(Request $request): JsonResponse
     {
+        // A reset token sets a password: none is issued, and none is spent, from a browser
+        // viewing as someone (docs/impersonation.md), whatever account it names.
+        ImpersonationContext::refuseCredentialIssuance($request);
+
         $validated = $request->validate([
             'email' => ['required', 'email'],
         ]);
@@ -75,6 +80,8 @@ class PasswordResetController extends Controller
 
     public function reset(Request $request): JsonResponse
     {
+        ImpersonationContext::refuseCredentialIssuance($request);
+
         $validated = $request->validate([
             'token' => ['required', 'string'],
             'email' => ['required', 'email'],

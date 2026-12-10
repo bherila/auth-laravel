@@ -6,13 +6,36 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+"View as" hardening, continued (#173). New migration; nothing changes while `impersonation.enabled` is off.
+
+- A browser viewing as someone now also gets no password reset (`POST /api/auth/forgot-password` and
+  `/api/auth/reset-password`, for any address), no break-glass sign-in link (`SignInLinks::issue()`, for
+  any account; the console command is unaffected) and no Passport transient API-token cookie
+  (`CreateFreshApiToken`): `EnforceImpersonation` removes or pre-empts it and expires any the browser holds,
+  on the sign-in callback that starts the view-as too.
+  The emailed two-factor link that finishes a sign-in (`/api/auth/two-factor/confirm/{token}`) carries
+  `NotImpersonating`.
+- Audit rows written during a view-as name the actor's provider subject in a new `acting_subject` column, as
+  well as under `metadata.impersonation`, including rows written without a request of their own (sign-in
+  link issue and revocation). The administrator listing filters on it (`?acting_subject=`), and also finds rows
+  that carry the actor in their metadata only (written before the migration, or a subject too long for the column).
+- New migration: `2026_12_10_000000_add_acting_subject_to_auth_audit_log` adds the nullable column and an
+  `(acting_subject, created_at)` index on `audit.table`. Publish it (`--tag=bherila-auth-migrations`) and let the
+  deployment run it. Expand-only: the previous release ignores it, and until it runs the actor is recorded in
+  the metadata only.
+- `ImpersonationContext::banner()` adds `user_name`, the person viewed as. A Blade banner,
+  `@include('bherila-auth::view-as-banner')`, shows who is viewing as whom, why and until when, with a
+  **Stop viewing as** button that posts to the sign-out route.
+
+See [provider-issued "view as"](docs/impersonation.md).
+
 - A status check (and every other reconciliation request) now bounds the streamed response body by
   the request's remaining deadline, not only the wait for its headers. Since v0.33.1 the idle timeout
   (`read_timeout`) is the whole budget, and it also armed each blocking body read, so a provider that
   sent its headers late and then stalled or trickled the body could hold a web worker for up to the
   budget again (about nine seconds against five). Each read now waits only for what remains, and the
   request fails at the deadline with the `timeout` reason, which a status check reports as
-  unavailable, as before. The body-size limit is unchanged. Patch; no migration.
+  unavailable, as before. The body-size limit is unchanged. This change needs no migration.
 
 ## v0.33.1 - 2026-12-09
 

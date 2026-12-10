@@ -38,8 +38,9 @@ Includes:
 - [invitation secrets and lifecycle](docs/invitations.md): hashed link secrets and derived invitation state for an application's own invitation models
 - [break-glass sign-in over SSH](#break-glass-sign-in-over-ssh): an operator on the application host prints a single-use, short-lived sign-in link for a named account, which works while the identity provider is down
 - Opt-in [provider-issued "view as"](docs/impersonation.md): accept a provider administrator's short, read-only
-  sign-in as another person, with a session marker for a banner, `NotImpersonating` for sensitive routes, deadline
-  and provider-status enforcement, and "Stop viewing as" through the provider
+  sign-in as another person, with a "Viewing as" banner (payload and Blade partial), `NotImpersonating` for
+  sensitive routes, no credential minted as the person, the actor on every audit row, deadline and
+  provider-status enforcement, and "Stop viewing as" through the provider
 - policy and audit contracts for app-specific behavior
 
 

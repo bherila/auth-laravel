@@ -4,11 +4,13 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Models\AuthAuditLog;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\Services\DatabaseAuthAuditLogger;
 use BWH\Auth\Services\NullAuthAuditLogger;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 class DatabaseAuthAuditLoggerTest extends TestCase
 {
@@ -154,5 +156,27 @@ class DatabaseAuthAuditLoggerTest extends TestCase
         app(AuthAuditLogger::class)->loginSucceeded($this->request(), $user);
 
         $this->assertSame(0, AuthAuditLog::count());
+    }
+
+    public function test_the_actor_column_migration_is_additive_and_the_logger_works_before_it_runs(): void
+    {
+        $migration = require __DIR__.'/../../database/migrations/2026_12_10_000000_add_acting_subject_to_auth_audit_log.php';
+        $this->assertTrue(Schema::hasColumn('auth_audit_log', 'acting_subject'));
+        $migration->up();
+        $this->assertTrue(Schema::hasColumn('auth_audit_log', 'acting_subject'), 'Running it again changes nothing.');
+
+        // The previous release's schema: the row is still written, the actor in its metadata.
+        $migration->down();
+        $this->assertFalse(Schema::hasColumn('auth_audit_log', 'acting_subject'));
+        $request = $this->request();
+        $request->setLaravelSession($session = $this->app['session']->driver());
+        $session->put(ImpersonationContext::SESSION_KEY, [
+            'user' => '1', 'subject' => 'target-subject', 'actor_subject' => 'actor-subject', 'actor_name' => 'Synthetic Support',
+            'id' => 'Imp0123456789', 'expires_at' => time() + 600, 'reason' => 'Synthetic reason', 'checked_at' => time(),
+        ]);
+
+        app(AuthAuditLogger::class)->loginSucceeded($request, $this->user(), 'impersonation');
+
+        $this->assertSame('actor-subject', AuthAuditLog::query()->sole()->metadata['impersonation']['actor_subject']);
     }
 }
