@@ -29,6 +29,14 @@ the first entry here is in the git history.
 
 See [provider-issued "view as"](docs/impersonation.md).
 
+- A status check (and every other reconciliation request) now bounds the streamed response body by
+  the request's remaining deadline, not only the wait for its headers. Since v0.33.1 the idle timeout
+  (`read_timeout`) is the whole budget, and it also armed each blocking body read, so a provider that
+  sent its headers late and then stalled or trickled the body could hold a web worker for up to the
+  budget again (about nine seconds against five). Each read now waits only for what remains, and the
+  request fails at the deadline with the `timeout` reason, which a status check reports as
+  unavailable, as before. The body-size limit is unchanged. This change needs no migration.
+
 ## v0.33.1 - 2026-12-09
 
 Browser session verification no longer fails a slow but working provider. Patch; no migration.
