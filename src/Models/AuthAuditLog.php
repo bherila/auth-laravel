@@ -75,6 +75,10 @@ class AuthAuditLog extends Model
 
     public const EVENT_SIGN_IN_LINK_REJECTED = 'sign_in_link_rejected';
 
+    public const EVENT_OAUTH_CLIENT_METADATA_REJECTED = 'oauth_client_metadata_rejected';
+
+    public const EVENT_OAUTH_CLIENT_METADATA_AUTHORIZED = 'oauth_client_metadata_authorized';
+
     /**
      * @var list<string>
      */

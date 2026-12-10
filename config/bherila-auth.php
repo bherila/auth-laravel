@@ -300,6 +300,52 @@ return [
             // always enforced for dynamic clients in the resource middleware.
             'enforce_registered_scopes' => true,
         ],
+        // OAuth Client ID Metadata Documents (docs/client-id-metadata-documents.md): a client
+        // may use the HTTPS URL of a JSON document describing it as its client_id, and this
+        // server fetches and validates that document instead of requiring registration. Off by
+        // default. Needs the `2026_12_10_000001_create_oauth_client_metadata_documents`
+        // migration, the dynamic client columns above, and `none` among
+        // `token_endpoint_auth_methods`; then `client_id_metadata_document_supported` is
+        // advertised. Public clients (`none`) only.
+        'client_metadata_documents' => [
+            'enabled' => (bool) env('OAUTH_CLIENT_METADATA_DOCUMENTS_ENABLED', false),
+            // Restrict which client IDs are accepted: bare host names (that host only), exact
+            // `https://` URLs, or `https://` prefixes ending in `/`. Empty accepts any public
+            // HTTPS URL.
+            'allowed' => [],
+            // Client IDs (same forms) the operator recognizes: shown without the "unverified"
+            // label on the consent screen. Also accepted when `allowed` is set.
+            'trusted' => [],
+            // Explicit ports a client ID may name besides the implicit 443. Empty: none.
+            'allowed_ports' => [],
+            // Response size limit in bytes (512 to 65536).
+            'max_bytes' => 5120,
+            // Connection limit and the whole fetch's deadline, DNS included, in milliseconds.
+            'connect_timeout_ms' => 2000,
+            'timeout_ms' => 5000,
+            'cache' => [
+                // Null: the default cache store. Use one shared by every server node.
+                'store' => null,
+                'prefix' => 'oauth-client-metadata:',
+                // A document's Cache-Control max-age, held within these bounds; without one,
+                // the default. `no-store`/`no-cache` mean the minimum.
+                'min_ttl_seconds' => 300,
+                'max_ttl_seconds' => 86400,
+                'default_ttl_seconds' => 3600,
+                // How long a failed fetch or invalid document is remembered.
+                'negative_ttl_seconds' => 60,
+            ],
+            // Fetches allowed per minute, per host and in total, beyond which a client ID with
+            // no cached answer is refused until the minute passes.
+            'rate_limit' => [
+                'per_host_per_minute' => 10,
+                'global_per_minute' => 60,
+            ],
+            'user_agent' => 'bherila-auth-client-metadata/1',
+            // Show the document's logo on the consent screen (only ever one on the client ID's
+            // own HTTPS origin).
+            'show_logos' => true,
+        ],
         'authorization_state' => [
             // Uses Laravel's default cache repository. It must persist across
             // requests and be shared by every authorization-server node.
@@ -313,6 +359,11 @@ return [
             'identity' => true,
             'trust_warning' => 'Only continue if you recognize and trust this application. You can disconnect it later.',
             'dynamic_client_warning' => 'This application registered automatically. After approval, your browser returns to:',
+            // Client ID Metadata Documents (:host is the host that published the document).
+            'client_metadata_unverified_label' => 'Unverified application',
+            'client_metadata_trusted_label' => 'Recognized application',
+            'client_metadata_warning' => 'This application describes itself in a document published by :host. :app has not verified who runs it. After approval, your browser returns to:',
+            'client_metadata_trusted_notice' => 'This application describes itself in a document published by :host. After approval, your browser returns to:',
             'policy_notice' => 'Your current permissions still apply to every request.',
             'approve_label' => 'Authorize',
             'deny_label' => 'Cancel',

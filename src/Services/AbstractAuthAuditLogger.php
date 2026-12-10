@@ -3,6 +3,7 @@
 namespace BWH\Auth\Services;
 
 use BWH\Auth\Contracts\AuthAuditLogger;
+use BWH\Auth\Contracts\OAuthClientMetadataAuditLogger;
 use BWH\Auth\Contracts\SignInLinkAuditLogger;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
@@ -14,9 +15,10 @@ use Illuminate\Http\Request;
  * extend this and override only the events they care about. Providing default
  * no-op bodies here means future additions to the contract do not break existing
  * implementations that extend this class. It also implements
- * {@see SignInLinkAuditLogger}, so every logger built on it can record sign-in link events.
+ * {@see SignInLinkAuditLogger} and {@see OAuthClientMetadataAuditLogger}, so every logger built on
+ * it can record sign-in link and client metadata document events.
  */
-abstract class AbstractAuthAuditLogger implements AuthAuditLogger, SignInLinkAuditLogger
+abstract class AbstractAuthAuditLogger implements AuthAuditLogger, OAuthClientMetadataAuditLogger, SignInLinkAuditLogger
 {
     public function loginSucceeded(Request $request, Authenticatable $user, ?string $method = 'password'): void {}
 
@@ -53,4 +55,8 @@ abstract class AbstractAuthAuditLogger implements AuthAuditLogger, SignInLinkAud
     public function signInLinkUsed(Request $request, Authenticatable $user, object $link): void {}
 
     public function signInLinkRejected(Request $request, ?Authenticatable $user, ?object $link, string $reason): void {}
+
+    public function clientMetadataDocumentRejected(Request $request, string $clientId, string $reason): void {}
+
+    public function clientMetadataDocumentAuthorized(Request $request, ?Authenticatable $user, string $clientId, array $scopes, bool $trusted): void {}
 }

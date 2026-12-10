@@ -30,7 +30,8 @@
     "orchestra/testbench": "^11.0"
   },
   "suggest": {
-    "laravel/passport": "Required only when using the optional OAuth authorization-server helpers."
+    "laravel/passport": "Required only when using the optional OAuth authorization-server helpers.",
+    "ext-curl": "Required only for OAuth Client ID Metadata Documents (libcurl 7.85 or later)."
   },
   "autoload": {
     "psr-4": {

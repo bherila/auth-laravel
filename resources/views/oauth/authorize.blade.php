@@ -7,10 +7,13 @@
     @php
         $consentConfig = config('bherila-auth.oauth_server.consent', []);
         $appName = (string) ($consentConfig['app_name'] ?? config('app.name', 'Application'));
-        $clientName = (string) $client->name;
+        $consentPresenter = app(\BWH\Auth\OAuth\Server\OAuthConsentPresenter::class);
+        // A client identified by a URL client ID: its validated metadata document, or null.
+        $metadataDocument = $consentPresenter->metadataDocument($client);
+        $clientName = $metadataDocument !== null ? $consentPresenter->metadataDocumentName($metadataDocument) : (string) $client->name;
         $copy = static fn (string $key, string $fallback): string => strtr(
             (string) ($consentConfig[$key] ?? $fallback),
-            [':app' => $appName, ':client' => $clientName],
+            [':app' => $appName, ':client' => $clientName, ':host' => $metadataDocument->host ?? ''],
         );
         // Every requested scope must reach the page. If any cannot be placed by id, show the
         // flat list rather than a grouped one that silently leaves it out.
@@ -55,6 +58,14 @@
             .deny { background: #374151; color: #e5e7eb; }
         }
     </style>
+@if ($metadataDocument !== null)
+    <style>
+        .client-metadata { overflow-wrap: anywhere; }
+        .client-metadata .label { display: block; font-weight: 700; margin-bottom: .35rem; text-transform: uppercase; font-size: .8rem; letter-spacing: .04em; }
+        .client-metadata .client-logo { border-radius: .5rem; float: right; height: 3rem; margin-left: .75rem; object-fit: contain; width: 3rem; }
+        .client-metadata .client-id { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; padding-top: .35rem; }
+    </style>
+@endif
 @if ($scopeGroups !== [])
     <style>
         .scope-group h3 { font-size: .95rem; margin: 1rem 0 .25rem; }
@@ -73,7 +84,28 @@
     @if (is_string($consentConfig['trust_warning'] ?? null) && $consentConfig['trust_warning'] !== '')
         <p class="warning">{{ $copy('trust_warning', '') }}</p>
     @endif
-    @if ($consent->isDynamicClient($client) && is_string($consentConfig['dynamic_client_warning'] ?? null))
+    @if ($metadataDocument !== null)
+        @php
+            $trustedClient = $consentPresenter->trustedMetadataDocument($metadataDocument);
+            $clientLogo = $consentPresenter->metadataDocumentLogo($metadataDocument);
+        @endphp
+        <div class="warning client-metadata">
+            @if ($clientLogo !== null)
+                <img class="client-logo" src="{{ $clientLogo }}" alt="" width="48" height="48" referrerpolicy="no-referrer" loading="lazy">
+            @endif
+            <strong class="label">{{ $trustedClient ? $copy('client_metadata_trusted_label', 'Recognized application') : $copy('client_metadata_unverified_label', 'Unverified application') }}</strong>
+            {{ $trustedClient
+                ? $copy('client_metadata_trusted_notice', 'This application describes itself in a document published by :host. After approval, your browser returns to:')
+                : $copy('client_metadata_warning', 'This application describes itself in a document published by :host. :app has not verified who runs it. After approval, your browser returns to:') }}
+            @if ($redirectUri = $consent->redirectUri($request, $client))
+                <strong class="redirect">{{ $redirectUri }}</strong>
+            @endif
+            <span class="client-id">{{ $metadataDocument->clientId }}</span>
+            @if ($metadataDocument->clientUri !== null)
+                <a class="client-id" href="{{ $metadataDocument->clientUri }}" rel="noopener noreferrer nofollow" target="_blank">{{ $metadataDocument->clientUri }}</a>
+            @endif
+        </div>
+    @elseif ($consent->isDynamicClient($client) && is_string($consentConfig['dynamic_client_warning'] ?? null))
         <p class="warning">
             {{ $copy('dynamic_client_warning', '') }}
             @if ($redirectUri = $consent->redirectUri($request, $client))
