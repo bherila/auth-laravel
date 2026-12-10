@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Console;
 
+use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentClients;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Date;
 use Laravel\Passport\Passport;
@@ -84,6 +85,8 @@ class PruneDynamicClientsCommand extends Command
                     Passport::token()->newQuery()->whereIn('id', $tokenIds)->delete();
                 }
                 Passport::authCode()->newQuery()->where('client_id', $client->getKey())->delete();
+                // A client stood in for a metadata-document URL: the URL maps to a fresh one next time.
+                app(ClientMetadataDocumentClients::class)->forgetClient((string) $client->getKey());
                 $locked->delete();
 
                 return true;

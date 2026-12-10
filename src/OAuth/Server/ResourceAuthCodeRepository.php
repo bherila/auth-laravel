@@ -4,6 +4,7 @@ namespace BWH\Auth\OAuth\Server;
 
 use BWH\Auth\OAuth\Credentials\OAuthCredentialOwners;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
+use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentClients;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Laravel\Passport\Bridge\AuthCodeRepository as PassportAuthCodeRepository;
@@ -61,6 +62,10 @@ class ResourceAuthCodeRepository extends PassportAuthCodeRepository implements A
 
         app(CredentialLineages::class)->persist('code', $authCodeEntity, $model,
             fn () => $this->persistResourceAuthCode($authCodeEntity, $resource, $hasResourceColumn, $scopeIdentifiers));
+
+        // A code issued to a client identified by a metadata document is an authorization worth
+        // auditing; any other client returns at once.
+        app(ClientMetadataDocumentClients::class)->recordAuthorization($request, $authCodeEntity);
     }
 
     /**

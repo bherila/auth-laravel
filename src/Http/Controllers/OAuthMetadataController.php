@@ -3,6 +3,8 @@
 namespace BWH\Auth\Http\Controllers;
 
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
+use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentClients;
+use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentPolicy;
 use BWH\Auth\OAuth\Server\OAuthProtectedResource;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use Illuminate\Http\JsonResponse;
@@ -11,6 +13,8 @@ use RuntimeException;
 
 final class OAuthMetadataController
 {
+    public function __construct(private readonly ClientMetadataDocumentPolicy $clientMetadataDocuments) {}
+
     public function authorizationServer(): JsonResponse
     {
         if (! $this->enabled()) {
@@ -35,6 +39,12 @@ final class OAuthMetadataController
         $registrationEndpoint = $this->optionalUrl('registration_endpoint');
         if ($this->dynamicClientsEnabled($tokenEndpointAuthMethods) && $registrationEndpoint !== '') {
             $metadata['registration_endpoint'] = $registrationEndpoint;
+        }
+
+        // Only once the feature is on and everything it stores into exists, so a client is never
+        // told to use a URL client ID this server would then refuse.
+        if ($this->clientMetadataDocuments->enabled() && app(ClientMetadataDocumentClients::class)->available()) {
+            $metadata['client_id_metadata_document_supported'] = true;
         }
 
         if (config('bherila-auth.oauth_server.authorization_response_issuer.enabled', false)) {

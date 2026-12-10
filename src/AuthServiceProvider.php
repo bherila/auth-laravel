@@ -5,6 +5,7 @@ namespace BWH\Auth;
 use BWH\Auth\Console\BindOAuthSubjectCommand;
 use BWH\Auth\Console\CheckCloudflareRangesCommand;
 use BWH\Auth\Console\ConsumeIdentityTombstonesCommand;
+use BWH\Auth\Console\ForgetClientMetadataDocumentCommand;
 use BWH\Auth\Console\ProviderIdentityCutoverCommand;
 use BWH\Auth\Console\ProviderStatusCheckCommand;
 use BWH\Auth\Console\PruneAuthAuditLogCommand;
@@ -23,6 +24,7 @@ use BWH\Auth\Http\Middleware\EnforceImpersonation;
 use BWH\Auth\Http\Middleware\IgnoreTransientTokenCookies;
 use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\RefuseTransientTokens;
+use BWH\Auth\Http\Middleware\ResolveOAuthClientMetadataDocument;
 use BWH\Auth\Http\TrustedProxies;
 use BWH\Auth\OAuth\ConfiguredIdentityNamespaceResolver;
 use BWH\Auth\OAuth\Credentials\ConfiguredGrantableScopes;
@@ -47,6 +49,11 @@ use BWH\Auth\OAuth\Invitations\ApplicationInviteAllowances;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteCodes;
 use BWH\Auth\OAuth\Login\SubjectBoundAccounts;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
+use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentClients;
+use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentTransport;
+use BWH\Auth\OAuth\Server\ClientMetadata\CurlClientMetadataDocumentTransport;
+use BWH\Auth\OAuth\Server\ClientMetadata\DnsHostResolver;
+use BWH\Auth\OAuth\Server\ClientMetadata\HostResolver;
 use BWH\Auth\OAuth\Server\CredentialLineages;
 use BWH\Auth\OAuth\Server\RefreshTokenFamilies;
 use BWH\Auth\OAuth\Server\ResourceAccessToken;
@@ -149,6 +156,14 @@ class AuthServiceProvider extends ServiceProvider
         $this->app->singleton(ProviderIdentityEnforcement::class);
         $this->app->singleton(RememberedProviderLogins::class);
 
+        // Client ID Metadata Documents: the resolver and transport are replaceable, so an
+        // application can route lookups through its own resolver or egress policy.
+        $this->app->bindIf(HostResolver::class, DnsHostResolver::class);
+        $this->app->bindIf(ClientMetadataDocumentTransport::class, static fn (): ClientMetadataDocumentTransport => new CurlClientMetadataDocumentTransport(
+            (string) config('bherila-auth.oauth_server.client_metadata_documents.user_agent', 'bherila-auth-client-metadata/1'),
+        ));
+        $this->app->singleton(ClientMetadataDocumentClients::class);
+
         $this->registerOAuthServerBindings();
     }
 
@@ -247,7 +262,7 @@ class AuthServiceProvider extends ServiceProvider
         }
 
         if ($this->app->runningInConsole()) {
-            $this->commands([PruneAuthAuditLogCommand::class, PruneDelegatedAccessNoncesCommand::class, CheckCloudflareRangesCommand::class, PruneDynamicClientsCommand::class, PruneRefreshTokenFamiliesCommand::class]);
+            $this->commands([PruneAuthAuditLogCommand::class, PruneDelegatedAccessNoncesCommand::class, CheckCloudflareRangesCommand::class, PruneDynamicClientsCommand::class, PruneRefreshTokenFamiliesCommand::class, ForgetClientMetadataDocumentCommand::class]);
         }
 
         // Registered whether or not a handler is bound, so a scheduled run without one
@@ -296,6 +311,24 @@ class AuthServiceProvider extends ServiceProvider
                     if ($route !== null) {
                         $route->setAction(array_replace($route->getAction(), ['middleware' => [
                             CaptureOAuthRevocationContext::class,
+                            ...$route->middleware(),
+                        ]]));
+                    }
+                }
+            });
+        }
+
+        // First on the authorization and token routes, ahead of the PKCE and resource middleware,
+        // so a URL client ID reaches them as the Passport client it maps to. Installed whenever
+        // the server is on, not only with the feature: turning it off must also stop a recorded
+        // client that presents its Passport key. Without such a client it passes requests through.
+        if ($this->oauthServerEnabled() && class_exists(Passport::class)) {
+            $this->app->booted(function (): void {
+                foreach (['passport.authorizations.authorize', 'passport.token'] as $routeName) {
+                    $route = Route::getRoutes()->getByName($routeName);
+                    if ($route !== null && ! in_array(ResolveOAuthClientMetadataDocument::class, $route->middleware(), true)) {
+                        $route->setAction(array_replace($route->getAction(), ['middleware' => [
+                            ResolveOAuthClientMetadataDocument::class,
                             ...$route->middleware(),
                         ]]));
                     }

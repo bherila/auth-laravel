@@ -76,7 +76,7 @@ final class DynamicClientRegistrationValidator
             : null;
         $redirectUris = [];
         foreach ($metadata['redirect_uris'] as $redirectUri) {
-            if (! is_string($redirectUri) || ! $this->validRedirectUri($redirectUri, $applicationType)) {
+            if (! is_string($redirectUri) || ! self::acceptableRedirectUri($redirectUri, $applicationType)) {
                 throw self::invalid(['redirect_uris']);
             }
             $redirectUris[] = $redirectUri;
@@ -132,7 +132,13 @@ final class DynamicClientRegistrationValidator
         )));
     }
 
-    private function validRedirectUri(string $redirectUri, ?string $applicationType): bool
+    /**
+     * The redirect URIs a public client may use: HTTPS, or HTTP to an explicit loopback host
+     * unless the client says it is a hosted (`web`) application. No fragment or credentials.
+     * Shared by dynamic registration and Client ID Metadata Documents, so the two paths cannot
+     * drift apart on what a self-describing client may send people back to.
+     */
+    public static function acceptableRedirectUri(string $redirectUri, ?string $applicationType): bool
     {
         if (filter_var($redirectUri, FILTER_VALIDATE_URL) === false) {
             return false;

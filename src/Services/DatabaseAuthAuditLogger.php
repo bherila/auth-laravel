@@ -232,6 +232,34 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
         ]);
     }
 
+    public function clientMetadataDocumentRejected(Request $request, string $clientId, string $reason): void
+    {
+        // The document is resolved before the session starts (and often before anyone signs
+        // in), so the signed-in person is recorded only when there already is one to read.
+        $user = $request->hasSession() && $request->session()->isStarted() ? $request->user() : null;
+        $this->record($request, [
+            'event' => AuthAuditLog::EVENT_OAUTH_CLIENT_METADATA_REJECTED,
+            'auth_method' => 'oauth',
+            'succeeded' => false,
+            'user_id' => $this->userId($user),
+            'email' => $this->userEmail($user),
+            'reason' => $reason,
+            'metadata' => $this->clientMetadataMeta($clientId),
+        ]);
+    }
+
+    public function clientMetadataDocumentAuthorized(Request $request, ?Authenticatable $user, string $clientId, array $scopes, bool $trusted): void
+    {
+        $this->record($request, [
+            'event' => AuthAuditLog::EVENT_OAUTH_CLIENT_METADATA_AUTHORIZED,
+            'auth_method' => 'oauth',
+            'succeeded' => true,
+            'user_id' => $this->userId($user),
+            'email' => $this->userEmail($user),
+            'metadata' => [...$this->clientMetadataMeta($clientId), 'scopes' => array_values($scopes), 'trusted' => $trusted],
+        ]);
+    }
+
     /**
      * Persist one audit row. String fields backed by length-limited columns are
      * clamped so that auditing an event (e.g. a failed login whose reason is a
@@ -331,6 +359,21 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
         ], static fn ($value): bool => $value !== null && $value !== '');
 
         return $meta === [] ? null : $meta;
+    }
+
+    /**
+     * The client ID URL (bounded; a client ID is at most 2048 bytes) and its host.
+     *
+     * @return array<string, string>
+     */
+    protected function clientMetadataMeta(string $clientId): array
+    {
+        $host = parse_url($clientId, PHP_URL_HOST);
+
+        return array_filter([
+            'client_id' => mb_substr($clientId, 0, 2048),
+            'client_host' => is_string($host) ? mb_substr($host, 0, 255) : null,
+        ], static fn (?string $value): bool => $value !== null);
     }
 
     /**

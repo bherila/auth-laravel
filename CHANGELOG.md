@@ -4,6 +4,46 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+OAuth Client ID Metadata Documents for the Passport authorization server. Off by default; new migration.
+
+- A client may use the HTTPS URL of a JSON document describing it as its `client_id`
+  (draft-ietf-oauth-client-id-metadata-document, preferred by the MCP authorization specification).
+  Enable `oauth_server.client_metadata_documents.enabled` (or `OAUTH_CLIENT_METADATA_DOCUMENTS_ENABLED`)
+  after running the migration; the server metadata then advertises
+  `client_id_metadata_document_supported`. Dynamic client registration is unchanged. See
+  [Client ID Metadata Documents](docs/client-id-metadata-documents.md).
+- Hardened retrieval: canonical HTTPS client IDs only (DNS host name, path, no query, fragment,
+  credentials or port unless allowed); every DNS answer must be a public unicast address (private,
+  loopback, link-local, CGNAT, multicast, reserved, IPv4-mapped and similar ranges refused) and the
+  connection is pinned to the vetted addresses; no redirects, proxies, cookies or credentials; one
+  deadline covers DNS, connection and a trickled body; responses are capped at 5 KB and must be
+  `application/json` objects.
+- Validation: the document's `client_id` must equal its URL exactly; public clients (`none`) only,
+  and documents with a client secret or another authentication method are refused; redirect URIs
+  follow the dynamic registration rule and are matched exactly; scopes are limited to the
+  application's catalog.
+- Validated documents are cached within `Cache-Control` bounds (5 minutes to a day), failures for a
+  minute, and fetches are rate limited per host and in total. `bherila-auth:forget-client-metadata-document`
+  drops one URL's cached answer.
+- Each URL maps to a public, third-party, consent-gated Passport client held to its scope ceiling,
+  like a dynamically registered one. The token endpoint never fetches, and refuses secrets and HTTP
+  Basic credentials for these clients. Turning the feature off or narrowing `allowed` also stops
+  refresh for clients already authorized.
+- The consent screen labels these clients **Unverified application** (unless listed in `trusted`), shows
+  the publishing host, the client ID and the return URI, and shows a logo or `client_uri` only from
+  the client ID's own origin.
+- Audit events `oauth_client_metadata_rejected` and `oauth_client_metadata_authorized`, through the new
+  `BWH\Auth\Contracts\OAuthClientMetadataAuditLogger` contract (implemented by every logger extending
+  `AbstractAuthAuditLogger`).
+- New migration: `2026_12_10_000000_create_oauth_client_metadata_documents` creates
+  `oauth_client_metadata_documents` on `passport.connection`. It only adds a table, so it is safe to run
+  before deploying. The default transport needs PHP's curl extension (libcurl 7.85 or later); without
+  it the feature fails closed.
+- `DynamicClientRegistrationValidator::acceptableRedirectUri()` is now public, so both paths share one
+  redirect URI rule.
+
 ## v0.33.1 - 2026-12-09
 
 Browser session verification no longer fails a slow but working provider. Patch; no migration.
