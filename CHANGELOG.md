@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.33.2 - 2026-12-11
 
 "View as" hardening, continued (#173). New migration; nothing changes while `impersonation.enabled` is off.
 
