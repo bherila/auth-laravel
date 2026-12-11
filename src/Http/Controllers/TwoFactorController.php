@@ -6,6 +6,7 @@ use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
 use BWH\Auth\Events\TwoFactorLoginSucceeded;
+use BWH\Auth\Events\TwoFactorReportedSuspicious;
 use BWH\Auth\Models\TwoFactorAttempt;
 use BWH\Auth\Services\TwoFactorService;
 use BWH\Auth\Support\TwoFactorRoutes;
@@ -166,6 +167,7 @@ class TwoFactorController extends Controller
         if ($attempt && $fromEmail && $this->consume($attempt, ['is_suspicious' => true])) {
             if ($user instanceof Authenticatable) {
                 $this->auditLogger->twoFactorReportedSuspicious($request, $user, $attempt);
+                event(new TwoFactorReportedSuspicious($user, $attempt));
             }
         } elseif ($attempt && ! $fromEmail && $this->consume($attempt)) {
             $this->auditLogger->twoFactorLoginFailed($request, $user instanceof Authenticatable ? $user : null, $attempt, 'Login attempt withdrawn.');
