@@ -344,6 +344,8 @@ final class ApiCredentialServiceTest extends TestCase
                 return 'email';
             }
         };
+        // The bearer guard must also look up the owner by email when it checks the credential.
+        config(['auth.providers.users.model' => $person::class]);
         $person = $person->newQuery()->create(['name' => 'By email', 'email' => 'by-email@example.test', 'password' => 'not-used']);
 
         $this->actingAs($person)->postJson(self::BASE.'/tokens', ['name' => 'Mine', 'scopes' => ['items:read'], 'lifetime' => 'P30D'])->assertCreated();
