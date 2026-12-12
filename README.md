@@ -1480,6 +1480,11 @@ BHERILA_AUTH_THROTTLE_KEY=email_ip
 
 This package does not wrap arbitrary app `/login` routes. If the app disables package auth routes or owns primary login locally, the local login controller is responsible for inspecting the throttle before `Auth::attempt()` and recording blocked attempts.
 
+When enabled, inspect once per attempt using a shared cache with atomic locks across all workers.
+An allowed inspection reserves the configured key until Laravel terminates the request. Record the
+outcome synchronously before returning. A concurrent request gets a one-second retry delay. A crashed
+worker's reservation expires after 120 seconds, so keep the login request timeout below this limit.
+
 Use `BWH\Auth\Concerns\ThrottlesLoginAttempts` alongside `LogsAuthEvents`:
 
 ```php

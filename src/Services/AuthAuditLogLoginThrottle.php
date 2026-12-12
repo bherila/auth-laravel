@@ -10,6 +10,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class AuthAuditLogLoginThrottle implements LoginThrottle
@@ -37,6 +38,17 @@ class AuthAuditLogLoginThrottle implements LoginThrottle
             return LoginThrottleState::allowed(false, 0, $maxAttempts, null, $normalizedEmail, $ipAddress, $method);
         }
 
+        // A null method counts every method. Serialize overlapping checks on the same
+        // normalized dimensions until the controller has recorded the outcome.
+        $identity = hash('sha256', serialize([
+            $useEmail ? $normalizedEmail : null,
+            $useIp && $ipAddress !== null ? $this->packedIp($ipAddress) : null,
+        ]));
+        $lock = Cache::lock('auth:login-admission:'.$identity, 120);
+        if (! $lock->get()) {
+            return LoginThrottleState::locked(0, $maxAttempts, $decayMinutes, now()->addSecond(), $normalizedEmail, $ipAddress, $method);
+        }
+
         $windowStart = now()->subMinutes($decayMinutes);
         $since = $this->latestSuccessAt($useEmail, $useIp, $normalizedEmail, $ipAddress, $method, $windowStart) ?? $windowStart;
         $failureTimes = $this->keyedQuery($useEmail, $useIp, $normalizedEmail, $ipAddress, $method)
@@ -49,9 +61,14 @@ class AuthAuditLogLoginThrottle implements LoginThrottle
         $attempts = $failureTimes->count();
 
         if ($attempts < $maxAttempts) {
+            app()->terminating(static function () use ($lock): void {
+                $lock->release();
+            });
+
             return LoginThrottleState::allowed(true, $attempts, $maxAttempts, $decayMinutes, $normalizedEmail, $ipAddress, $method);
         }
 
+        $lock->release();
         $firstFailureAt = $failureTimes->first();
         $retryAt = $firstFailureAt instanceof Carbon
             ? $firstFailureAt->copy()->addMinutes($decayMinutes)
@@ -145,6 +162,7 @@ class AuthAuditLogLoginThrottle implements LoginThrottle
     protected function keyedQuery(bool $useEmail, bool $useIp, ?string $email, ?string $ipAddress, ?string $method): Builder
     {
         return AuthAuditLog::query()
+            ->useWritePdo()
             ->when($method !== null, fn (Builder $query) => $query->where('auth_method', $method))
             ->when($useEmail && $email !== null, fn (Builder $query) => $query->whereRaw('LOWER(email) = ?', [$email]))
             ->when($useEmail && $email === null, fn (Builder $query) => $query->whereNull('email'))
