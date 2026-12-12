@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.0 - 2026-12-12
 
 - Added `ProviderApplications::switcher($request)` for a signed-in header. It exposes
   provider navigation settings and the current session's application list without a
@@ -14,7 +14,9 @@ the first entry here is in the git history.
   Local and test loopback HTTP remains available.
 - Credential issuance and use check current account eligibility. The default policy
   recognizes `is_disabled`. Applications with other account rules should bind their own
-  policy. Enabled login throttling now serializes admission through request termination.
+  policy.
+- When login throttling is enabled, use a shared cache with atomic locks across all
+  workers. Admission is serialized through request termination.
 - Release automation verifies signed tags and ancestry on the main branch.
 
 ## v0.33.3 - 2026-12-12
