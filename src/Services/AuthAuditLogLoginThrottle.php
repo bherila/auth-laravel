@@ -49,14 +49,20 @@ class AuthAuditLogLoginThrottle implements LoginThrottle
             return LoginThrottleState::locked(0, $maxAttempts, $decayMinutes, now()->addSecond(), $normalizedEmail, $ipAddress, $method);
         }
 
-        $windowStart = now()->subMinutes($decayMinutes);
-        $since = $this->latestSuccessAt($useEmail, $useIp, $normalizedEmail, $ipAddress, $method, $windowStart) ?? $windowStart;
-        $failureTimes = $this->keyedQuery($useEmail, $useIp, $normalizedEmail, $ipAddress, $method)
-            ->where('event', AuthAuditLog::EVENT_LOGIN_FAILED)
-            ->where('created_at', '>=', $since)
-            ->oldest('created_at')
-            ->limit($maxAttempts)
-            ->pluck('created_at');
+        try {
+            $windowStart = now()->subMinutes($decayMinutes);
+            $since = $this->latestSuccessAt($useEmail, $useIp, $normalizedEmail, $ipAddress, $method, $windowStart) ?? $windowStart;
+            $failureTimes = $this->keyedQuery($useEmail, $useIp, $normalizedEmail, $ipAddress, $method)
+                ->where('event', AuthAuditLog::EVENT_LOGIN_FAILED)
+                ->where('created_at', '>=', $since)
+                ->oldest('created_at')
+                ->limit($maxAttempts)
+                ->pluck('created_at');
+        } catch (\Throwable $exception) {
+            $lock->release();
+
+            throw $exception;
+        }
 
         $attempts = $failureTimes->count();
 
