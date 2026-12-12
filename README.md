@@ -293,6 +293,9 @@ Published config lives at `config/bherila-auth.php`. Important settings:
 - `sign_in_links.*` (`BHERILA_AUTH_SIGN_IN_LINKS_ENABLED`, off by default): break-glass sign-in links, their lifetimes and the session they make (see [break-glass sign-in over SSH](#break-glass-sign-in-over-ssh)).
 - `passkeys.user_verification`: WebAuthn user verification requirement. Defaults to `preferred`; set to `required` for passkeys used as a stronger security factor.
 - `passkeys.resident_key`: WebAuthn resident key requirement. Defaults to `preferred`.
+- `passkeys.allowed_origins` (`WEBAUTHN_ALLOWED_ORIGINS`): exact additional origins,
+  separated by commas. Ordinary passkey ceremonies trust the origin of `APP_URL`
+  and these configured origins. List each additional host even when it shares an RP ID.
 - `passkeys.related_origins`: optional map from an existing RP ID to exact HTTPS origins
   allowed to request assertions for it. Defaults to `[]`. This enables WebAuthn Related
   Origin Requests without changing the RP of existing credentials; registration always
