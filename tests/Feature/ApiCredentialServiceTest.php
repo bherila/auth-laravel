@@ -348,7 +348,10 @@ final class ApiCredentialServiceTest extends TestCase
         config(['auth.providers.users.model' => $person::class]);
         $person = $person->newQuery()->create(['name' => 'By email', 'email' => 'by-email@example.test', 'password' => 'not-used']);
 
-        $this->actingAs($person)->postJson(self::BASE.'/tokens', ['name' => 'Mine', 'scopes' => ['items:read'], 'lifetime' => 'P30D'])->assertCreated();
+        // A separate web model identifies this same account by primary key.
+        config(['bherila-auth.oauth_server.credentials.owner_model' => $person::class]);
+        $webUser = User::query()->findOrFail($person->getKey());
+        $this->actingAs($webUser)->postJson(self::BASE.'/tokens', ['name' => 'Mine', 'scopes' => ['items:read'], 'lifetime' => 'P30D'])->assertCreated();
         $listed = $this->getJson(self::BASE)->json('data.tokens');
         $this->assertCount(1, $listed);
         $this->deleteJson($listed[0]['revoke_href'])->assertOk();
