@@ -121,7 +121,7 @@ class PasskeyConfirmationTest extends TestCase
         $passkey = $this->passkey($user);
         $this->actingAs($user);
 
-        $this->confirmWith($passkey, $user, self::PRESENT)->assertStatus(422)->assertJsonPath('success', false);
+        $this->confirmWith($passkey, $user, self::PRESENT)->assertStatus(422)->assertJsonPath('success', false)->assertJsonPath('error', 'Confirmation failed.');
 
         $this->assertEnrollmentLocked();
     }

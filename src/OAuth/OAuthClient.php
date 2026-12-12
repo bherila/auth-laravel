@@ -237,7 +237,7 @@ final class OAuthClient
         // Only the sign-in provider, and only when the application opted in, is asked for the
         // credential that refreshes this person's profile between sign-ins (ProviderSession).
         $profileRefresh = $this->server === null && ProviderProfileRefresh::enabled();
-        $identityResponse = $outbound->get($url, $profileRefresh ? ['profile_refresh' => '1'] : []);
+        $identityResponse = $outbound->withoutRedirecting()->get($url, $profileRefresh ? ['profile_refresh' => '1'] : []);
 
         $identity = $this->validatedIdentity($identityResponse, $profileRefresh);
 
@@ -363,7 +363,7 @@ final class OAuthClient
             $url = $server->endpoint('token_path');
             $request = Http::asForm()->acceptJson();
             $request = ($this->transport ?? null)?->prepare($request, $url) ?? $request;
-            $response = $request->post($url, $parameters);
+            $response = $request->withoutRedirecting()->post($url, $parameters);
         } catch (ConnectionException) {
             throw new OAuthTokenRequestFailed('The authorization server could not be reached.', definitive: false);
         }

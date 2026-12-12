@@ -83,6 +83,19 @@ class PasswordResetTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    public function test_unusable_reset_links_have_one_public_error(): void
+    {
+        $this->user();
+        foreach (['user@example.com', 'nobody@example.com'] as $email) {
+            $this->postJson('/api/auth/reset-password', [
+                'token' => 'invalid',
+                'email' => $email,
+                'password' => 'new-password-1234',
+                'password_confirmation' => 'new-password-1234',
+            ])->assertStatus(422)->assertExactJson(['success' => false, 'message' => __(Password::INVALID_TOKEN)]);
+        }
+    }
+
     public function test_reset_changes_the_password_and_logs_the_user_in(): void
     {
         Mail::fake();

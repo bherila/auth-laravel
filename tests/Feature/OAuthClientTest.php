@@ -67,6 +67,34 @@ class OAuthClientTest extends TestCase
         $this->assertSame('https://identity.example.test', $client->providerBaseUrl());
     }
 
+    public function test_provider_endpoints_require_https_except_for_local_loopback(): void
+    {
+        config(['app.env' => 'testing', 'bherila-auth.oauth_client.base_url' => 'http://identity.example.test']);
+        $this->get('/oauth/start-test')->assertStatus(503);
+        config(['bherila-auth.oauth_client.base_url' => 'http://localhost:9000']);
+        $this->get('/oauth/start-test')->assertRedirect();
+        config(['app.env' => 'production']);
+        $this->get('/oauth/start-test')->assertStatus(503);
+    }
+
+    public function test_backchannel_requests_disable_redirects(): void
+    {
+        $options = [];
+        Http::fake(function ($request, array $sent) use (&$options) {
+            $options[] = $sent['allow_redirects'];
+
+            return str_ends_with($request->url(), '/oauth/token')
+                ? Http::response(['access_token' => 'synthetic'])
+                : Http::response(['sub' => 'subject-123', 'name' => 'Synthetic User', 'email' => 'person@example.test']);
+        });
+        $this->withSession([
+            'oauth.login.state' => 'expected-state',
+            'oauth.login.code_verifier' => 'expected-verifier',
+        ])->get('/oauth/callback-test?state=expected-state&code=authorization-code')->assertOk();
+
+        $this->assertSame([false, false], $options);
+    }
+
     public function test_callback_exchanges_code_and_returns_validated_identity(): void
     {
         Http::fake([

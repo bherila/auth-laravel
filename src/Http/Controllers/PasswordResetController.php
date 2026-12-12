@@ -149,7 +149,7 @@ class PasswordResetController extends Controller
         if ($status !== Password::PASSWORD_RESET) {
             return response()->json([
                 'success' => false,
-                'message' => __($status),
+                'message' => __(Password::INVALID_TOKEN),
             ], 422);
         }
 
