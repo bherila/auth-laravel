@@ -4,6 +4,19 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- Added `ProviderApplications::switcher($request)` for a signed-in header. It exposes
+  provider navigation settings and the current session's application list without a
+  network request. No new migration.
+- Before upgrading, use direct HTTPS URLs for OAuth endpoints, configure all additional
+  passkey origins explicitly and handle recent confirmation for passkey removal.
+  Local and test loopback HTTP remains available.
+- Credential issuance and use check current account eligibility. The default policy
+  recognizes `is_disabled`. Applications with other account rules should bind their own
+  policy. Enabled login throttling now serializes admission through request termination.
+- Release automation verifies signed tags and ancestry on the main branch.
+
 ## v0.33.3 - 2026-12-12
 
 - Reporting an emailed sign-in code as not yours ("Report Suspicious Activity", with the email's link secret)
