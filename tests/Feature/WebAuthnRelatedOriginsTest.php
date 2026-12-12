@@ -58,6 +58,25 @@ class WebAuthnRelatedOriginsTest extends TestCase
         ];
     }
 
+    public function test_normal_ceremonies_require_an_explicitly_trusted_origin_for_a_shared_rp(): void
+    {
+        config(['bherila-auth.passkeys.rp_id' => 'example.test', 'app.url' => self::ORIGIN.'/mounted']);
+        $origin = 'https://second.example.test';
+        $passkey = $this->passkey('example.test');
+        $options = $this->postJson($origin.'/api/passkeys/auth/options')->assertOk();
+        $this->postJson($origin.'/api/passkeys/auth', [
+            'credential' => $this->assertion($passkey, $options->json('challenge'), 'example.test', $origin),
+        ])->assertUnprocessable();
+        $this->assertGuest();
+
+        config(['bherila-auth.passkeys.allowed_origins' => [$origin]]);
+        $options = $this->postJson($origin.'/api/passkeys/auth/options')->assertOk();
+        $this->postJson($origin.'/api/passkeys/auth', [
+            'credential' => $this->assertion($passkey, $options->json('challenge'), 'example.test', $origin),
+        ])->assertOk();
+        $this->assertAuthenticatedAs($passkey['user']);
+    }
+
     public function test_an_explicit_related_rp_accepts_a_real_assertion_without_relabeling_the_key(): void
     {
         $passkey = $this->passkey();

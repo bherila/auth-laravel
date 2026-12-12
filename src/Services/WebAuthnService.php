@@ -406,9 +406,11 @@ class WebAuthnService
     private function ceremonyFactory(Request $request, ?string $assertionRpId = null): CeremonyStepManagerFactory
     {
         $factory = new CeremonyStepManagerFactory;
+        // An RP ID can span multiple hosts. Only configured origins are trusted
+        // for ordinary ceremonies, regardless of the current HTTP Host header.
+        $appUrl = (string) config('app.url');
         $origins = array_values(array_unique(array_filter([
-            $request->getSchemeAndHttpHost(),
-            config('app.url'),
+            $appUrl === '' ? null : Request::create($appUrl)->getSchemeAndHttpHost(),
             ...config('bherila-auth.passkeys.allowed_origins', []),
         ])));
 
