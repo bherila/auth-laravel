@@ -155,6 +155,8 @@ class ApplicationAccessDeniedTest extends TestCase
 
     public function test_denial_forgets_only_the_bound_subject_and_client_so_a_new_grant_can_be_rechecked(): void
     {
+        $this->freezeTime();
+
         config(['bherila-auth.oauth_login.redirect_denied_to_provider' => true,
             'bherila-auth.provider_identity.enabled' => true]);
         $key = $this->key('denied-subject');
