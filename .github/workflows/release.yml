@@ -13,14 +13,19 @@ jobs:
     name: Verify signed release tag
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
     steps:
-      - name: Require a verified annotated tag signature
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify maintainer signature, tag target and main history
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')"
-          verified="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.verification.verified')"
-          test "${verified}" = "true"
+        run: bash .github/scripts/verify-release-tag.sh
 
   github-release:
     name: Publish GitHub release notes
@@ -32,8 +37,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
+      - name: Confirm the verified tag has not moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ needs.verify-tag.outputs.tag }}
+        run: |
+          test -n "$EXPECTED_TAG"
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')" = "$EXPECTED_TAG"
       - name: Create the release for this tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,6 +72,13 @@ jobs:
     timeout-minutes: 5
     environment: prod
     steps:
+      - name: Confirm the verified tag has not moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ needs.verify-tag.outputs.tag }}
+        run: |
+          test -n "$EXPECTED_TAG"
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')" = "$EXPECTED_TAG"
       - name: Notify Packagist
         run: |
           repository_url="$(
