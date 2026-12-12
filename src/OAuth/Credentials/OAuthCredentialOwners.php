@@ -23,15 +23,23 @@ final class OAuthCredentialOwners
         return $this->users()->retrieveById($userId);
     }
 
-    /** Whether the owner of a credential is refused by the application's policy (false when none is bound). */
+    /** Check the current account even when the host has no custom credential policy. */
     public function refused(string|int|null $userId): bool
     {
-        if ($userId === null || $userId === '' || ! app()->bound(CredentialOwnerPolicy::class)) {
+        if ($userId === null || $userId === '') {
             return false;
         }
         $owner = $this->find($userId);
 
-        return $owner === null || ! app(CredentialOwnerPolicy::class)->mayHoldCredentials($owner);
+        if ($owner === null) {
+            return true;
+        }
+
+        // Interactive login can be disabled for every user of an OAuth-only host.
+        // Only an explicit account disablement is a portable default.
+        return app()->bound(CredentialOwnerPolicy::class)
+            ? ! app(CredentialOwnerPolicy::class)->mayHoldCredentials($owner)
+            : (bool) ($owner->is_disabled ?? false);
     }
 
     /** Refuse issuing a credential to an owner the application's policy refuses. */

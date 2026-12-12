@@ -231,6 +231,7 @@ final class ApiCredentialService
     public function issueToken(Authenticatable $user, string $name, array $scopes, string $lifetime): array
     {
         ImpersonationContext::refuseCredentialIssuance();
+        app(OAuthCredentialOwners::class)->assertMayHold($user->getAuthIdentifier());
         $this->assertOffered($scopes, $this->tokenScopes());
         if (! in_array($lifetime, $this->lifetimes(), true)) {
             throw new DomainException('Choose one of the offered token lifetimes.');
@@ -321,6 +322,7 @@ final class ApiCredentialService
     public function registerApp(Authenticatable $user, string $name, array $redirectUris, bool $confidential, array $scopes): array
     {
         ImpersonationContext::refuseCredentialIssuance();
+        app(OAuthCredentialOwners::class)->assertMayHold($user->getAuthIdentifier());
         $this->assertOffered($scopes, $this->grantableScopes());
         if ($redirectUris === []) {
             throw new DomainException('Give at least one redirect URI.');

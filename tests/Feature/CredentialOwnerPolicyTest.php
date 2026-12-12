@@ -76,6 +76,7 @@ final class CredentialOwnerPolicyTest extends TestCase
         $this->loadMigrationsFrom(__DIR__.'/../../vendor/laravel/passport/database/migrations');
         parent::defineDatabaseMigrations();
         Schema::table('users', function (Blueprint $table): void {
+            $table->boolean('is_disabled')->default(false);
             $table->string('oauth_provider')->nullable();
             $table->string('oauth_subject')->nullable();
         });
@@ -182,6 +183,41 @@ final class CredentialOwnerPolicyTest extends TestCase
         $this->app['auth']->forgetGuards();
 
         return $this->getJson('/api/v1/items', ['Authorization' => 'Bearer '.$accessToken]);
+    }
+
+    public function test_default_policy_rechecks_disabled_owners_for_issuance_use_and_refresh(): void
+    {
+        $this->app->forgetInstance(CredentialOwnerPolicy::class);
+        $this->assertFalse($this->app->bound(CredentialOwnerPolicy::class));
+        $user = $this->user();
+        [$client, $tokens] = $this->connect($user);
+        $this->useToken($tokens['access_token'])->assertOk();
+
+        // Keep the signed-in model stale while another request disables it.
+        User::query()->whereKey($user->id)->update(['is_disabled' => true]);
+        $this->useToken($tokens['access_token'])->assertUnauthorized();
+        $this->refresh($client, $tokens['refresh_token'])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+        $this->assertFalse((bool) Passport::refreshToken()->newQuery()->sole()->revoked);
+        $this->actingAs($user)->postJson('/account/api-credentials/tokens', [
+            'name' => 'Example', 'scopes' => ['items:read'], 'lifetime' => 'P30D',
+        ])->assertForbidden();
+        $this->assertAppRegistrationRefused($user);
+    }
+
+    public function test_explicit_owner_policy_also_guards_app_registration(): void
+    {
+        $user = $this->user();
+        $this->disable($user);
+        $this->assertAppRegistrationRefused($user);
+    }
+
+    private function assertAppRegistrationRefused(User $user): void
+    {
+        $before = Passport::client()->newQuery()->count();
+        $this->actingAs($user)->postJson('/account/api-credentials/apps', [
+            'name' => 'Example', 'redirect_uris' => [self::REDIRECT], 'confidential' => false, 'scopes' => ['items:read'],
+        ])->assertForbidden();
+        $this->assertSame($before, Passport::client()->newQuery()->count());
     }
 
     public function test_a_disabled_account_cannot_use_or_refresh_and_its_refresh_token_survives(): void
