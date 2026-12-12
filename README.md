@@ -882,6 +882,8 @@ Route::post('/mcp', ...)->middleware([ExpectOAuthResource::class.':mcp_alias', '
 
 #### Accounts the application has disabled
 
+The default credential check reloads user accounts through the bearer guard and refuses missing accounts and those marked `is_disabled`. This also applies to registering personal apps. Listing and revocation remain available. Hosts using other status fields should bind their own policy.
+
 Publish and run the package migrations first (`2026_10_11_000000_add_provider_identity_to_oauth_credentials` adds the refresh-token owner column the policy needs), then bind a `BWH\Auth\OAuth\Credentials\CredentialOwnerPolicy` to refuse OAuth credentials for accounts your application considers unable to hold them (disabled, suspended, not approved). Every authorization code, access token (agent and personal) and refresh token is checked when issued, exchanged, refreshed and used; a refused refresh is refused without consuming the refresh token. When disabling an account, also call `app(OAuthCredentialOwners::class)->revokeAll($user)` so re-enabling it does not revive old credentials; for an account your application can no longer load (deleted, or hidden from the default query), call `revokeAllForOwnerId($id)`. It is separate from `AuthUserPolicy::canLogin()`, which answers whether someone may sign in interactively.
 
 ### Agent preset operations

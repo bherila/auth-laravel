@@ -246,6 +246,7 @@ final class ApiCredentialService
             throw new DomainException('A personal token cannot carry a scope its resource does not admit.');
         }
         $owner = $this->owners->owner($user);
+        app(OAuthCredentialOwners::class)->assertMayHold($owner->getAuthIdentifier());
         $this->ensurePersonalClient();
         $expiresAt = CarbonImmutable::instance(Date::now())->add(new DateInterval($lifetime));
 
@@ -331,6 +332,7 @@ final class ApiCredentialService
             }
         }
         $owner = $this->owners->owner($user);
+        app(OAuthCredentialOwners::class)->assertMayHold($owner->getAuthIdentifier());
 
         // On Passport's own connection, which need not be the default one.
         return Passport::client()->getConnection()->transaction(function () use ($owner, $name, $redirectUris, $confidential, $scopes): array {

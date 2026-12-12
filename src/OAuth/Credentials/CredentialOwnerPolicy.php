@@ -8,8 +8,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
  * Whether an account may hold OAuth credentials at all: the application's own account
  * state (disabled, suspended, not approved), independent of the identity provider.
  *
- * Opt-in: bind an implementation and every authorization code, access token (agent and
- * personal) and refresh token is checked against it when issued, exchanged, refreshed and
+ * By default a missing account or one marked is_disabled is refused. Bind an
+ * implementation to replace that decision for every authorization code, access token (agent and
+ * personal) and refresh token when issued, exchanged, refreshed and
  * used. A refused refresh is refused without consuming the refresh token. Pair it with
  * OAuthCredentialOwners::revokeAll() when the application disables an account, so
  * re-enabling it does not revive old credentials (revokeAllForOwnerId() for an account it
