@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Tests\Feature;
 
+use BWH\Auth\Events\TwoFactorReportedSuspicious;
 use BWH\Auth\Mail\TwoFactorLoginMail;
 use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\Models\TwoFactorAttempt;
@@ -11,6 +12,7 @@ use BWH\Auth\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
@@ -231,6 +233,7 @@ class TwoFactorLinkSecretTest extends TestCase
 
     public function test_the_token_alone_withdraws_the_attempt_but_cannot_report_it(): void
     {
+        Event::fake([TwoFactorReportedSuspicious::class]);
         $this->user();
         $token = $this->passwordStep()->json('attempt_token');
 
@@ -243,10 +246,12 @@ class TwoFactorLinkSecretTest extends TestCase
         $this->assertTrue($attempt->is_used);
         $this->assertFalse($attempt->is_suspicious);
         $this->assertFalse(AuthAuditLog::query()->where('event', AuthAuditLog::EVENT_TWO_FACTOR_REPORTED_SUSPICIOUS)->exists());
+        Event::assertNotDispatched(TwoFactorReportedSuspicious::class);
     }
 
     public function test_the_emailed_report_link_reports_once_and_cannot_follow_a_sign_in(): void
     {
+        Event::fake([TwoFactorReportedSuspicious::class]);
         $this->user();
         $this->passwordStep();
         $mail = $this->lastMail();
@@ -267,6 +272,9 @@ class TwoFactorLinkSecretTest extends TestCase
         $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $attempt->token, 'code' => $attempt->code])->assertStatus(422);
         $this->postJson($this->relative($mail->reportUrl))->assertOk();
         $this->assertSame(1, AuthAuditLog::query()->where('event', AuthAuditLog::EVENT_TWO_FACTOR_REPORTED_SUSPICIOUS)->count());
+        Event::assertDispatchedTimes(TwoFactorReportedSuspicious::class, 1);
+        Event::assertDispatched(TwoFactorReportedSuspicious::class, fn (TwoFactorReportedSuspicious $event): bool => $event->attempt->is($attempt)
+            && $event->user instanceof User && $event->user->is($attempt->user));
         $this->assertGuest();
     }
 
@@ -301,6 +309,7 @@ class TwoFactorLinkSecretTest extends TestCase
 
     public function test_a_report_after_the_sign_in_completed_flags_nothing(): void
     {
+        Event::fake([TwoFactorReportedSuspicious::class]);
         $this->user();
         $this->passwordStep();
         $mail = $this->lastMail();
@@ -309,6 +318,7 @@ class TwoFactorLinkSecretTest extends TestCase
         $this->postJson($this->relative($mail->reportUrl))->assertOk();
         $this->assertFalse($mail->attempt->fresh()->is_suspicious);
         $this->assertFalse(AuthAuditLog::query()->where('event', AuthAuditLog::EVENT_TWO_FACTOR_REPORTED_SUSPICIOUS)->exists());
+        Event::assertNotDispatched(TwoFactorReportedSuspicious::class);
     }
 
     public function test_the_secret_is_stored_hashed_and_never_serialized(): void
