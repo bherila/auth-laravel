@@ -16,7 +16,8 @@ the first entry here is in the git history.
   recognizes `is_disabled`. Applications with other account rules should bind their own
   policy.
 - When login throttling is enabled, use a shared cache with atomic locks across all
-  workers. Admission is serialized through request termination.
+  workers. Inspect once per attempt and record the outcome before returning. Keep
+  the login request timeout below the 120-second reservation lifetime.
 - Release automation verifies signed tags and ancestry on the main branch.
 
 ## v0.33.3 - 2026-12-12
