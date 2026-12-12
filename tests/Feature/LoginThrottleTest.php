@@ -47,6 +47,24 @@ class LoginThrottleTest extends TestCase
         ]);
     }
 
+    public function test_enabled_inspection_reserves_the_key_until_the_audit_is_visible(): void
+    {
+        $this->enableThrottle(maxAttempts: 1);
+        $service = app(LoginThrottle::class);
+        $request = $this->request();
+
+        $this->assertTrue($service->inspect($request, null, 'User@example.com')->allowsLogin());
+        $this->assertTrue($service->inspect($this->request(), null, 'user@example.com')->locked);
+        $this->assertTrue($service->inspect($this->request(), null, 'other@example.com')->allowsLogin());
+        app(AuthAuditLogger::class)->loginFailed($request, null, 'user@example.com', 'Invalid credentials');
+        $this->app->terminate();
+
+        $state = $service->inspect($this->request(), null, 'user@example.com');
+        $this->assertTrue($state->locked);
+        $this->assertSame(1, $state->attempts);
+        $this->assertTrue($service->inspect($this->request(), null, 'other@example.com')->allowsLogin());
+    }
+
     public function test_disabled_by_default_allows_even_after_failed_logins(): void
     {
         Carbon::setTestNow('2026-06-04 12:00:00');
