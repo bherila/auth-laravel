@@ -1119,6 +1119,18 @@ ProviderApplications::remember($request, $identity->apps);   // in callback()
 ProviderApplications::forRequest($request);                  // in Blade, Inertia, a view composer
 ```
 
+For signed-in navigation, share `ProviderApplications::switcher($request)` as a private
+page prop or in the application's authenticated account response. It returns `null` for
+guests, local-only accounts, view-as sessions and missing configuration. The payload
+contains `providerUrl`, `launcherPath` and `applications`. It uses the configured sign-in
+provider and `oauth_client.application_launcher_path` (default `/applications`). No
+provider call is made. The account page is at `/settings` under the provider base.
+
+The standard login controller already records the application list. A session without
+a matching provider login baseline gets an empty list with the provider shortcuts.
+The snapshot can change at the next sign-in. Use the provider launcher for up-to-date
+access and let each destination perform its own admission checks.
+
 Keeping it server-side is the point: the set of applications that exist is never compiled
 into a JavaScript bundle, so downloading the front end tells an anonymous visitor nothing
 about what else is deployed. Gate the injection on the person being signed in.

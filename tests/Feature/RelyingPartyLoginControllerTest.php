@@ -5,6 +5,7 @@ namespace BWH\Auth\Tests\Feature;
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
 use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\OAuth\AuthenticationRequirement;
+use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Login\RelyingPartyAccounts;
 use BWH\Auth\OAuth\OAuthIdentity;
 use BWH\Auth\OAuth\PendingAccount;
@@ -334,6 +335,46 @@ class RelyingPartyLoginControllerTest extends TestCase
 
         $this->assertGuest();
         $this->assertSame(0, User::query()->count());
+    }
+
+    public function test_switcher_uses_only_the_signed_in_accounts_snapshot_and_never_fetches_the_provider(): void
+    {
+        Route::middleware('web')->get('/switcher', fn (Request $request) => ['switcher' => ProviderApplications::switcher($request)]);
+        $apps = [['key' => 'notes', 'name' => 'Notes', 'url' => 'https://notes.example.test/sign-in']];
+        $this->withSession([ProviderApplications::SESSION_KEY => $apps])->get('/switcher')->assertExactJson(['switcher' => null]);
+
+        $this->signIn('first', 'Example', 'first@example.test', $apps, claims: ['credential_version' => 3])->assertRedirect('/');
+        Http::fake();
+        config(['bherila-auth.oauth_client.application_launcher_path' => '/directory/apps']);
+        $this->get('/switcher')->assertExactJson(['switcher' => [
+            'providerUrl' => 'https://identity.example.test',
+            'launcherPath' => '/directory/apps',
+            'applications' => $apps,
+        ]]);
+        $other = User::forceCreate(['name' => 'Other', 'email' => 'other@example.test', 'password' => 'x',
+            'oauth_provider' => self::PROVIDER, 'oauth_subject' => 'second']);
+        $this->actingAs($other)->get('/switcher')->assertJsonPath('switcher.applications', []);
+        // Check the page helper directly. Middleware would end a synthetic view-as first.
+        $request = request();
+        $request->session()->put(ImpersonationContext::SESSION_KEY, ['id' => 'example']);
+        $this->assertNull(ProviderApplications::switcher($request));
+        Http::assertNothingSent();
+    }
+
+    public function test_switcher_offers_provider_links_without_a_snapshot_and_hides_for_invalid_configuration(): void
+    {
+        Route::middleware('web')->get('/switcher', fn (Request $request) => ['switcher' => ProviderApplications::switcher($request)]);
+        $this->signIn('first', 'Example', 'first@example.test')->assertRedirect('/');
+        config(['bherila-auth.oauth_client.base_url' => 'https://identity.example.test/mounted/']);
+        $this->get('/switcher')->assertExactJson(['switcher' => [
+            'providerUrl' => 'https://identity.example.test/mounted',
+            'launcherPath' => '/applications',
+            'applications' => [],
+        ]]);
+        config(['bherila-auth.oauth_client.application_launcher_path' => '//other.example.test']);
+        $this->get('/switcher')->assertExactJson(['switcher' => null]);
+        config(['bherila-auth.oauth_client.application_launcher_path' => '/applications', 'bherila-auth.oauth_client.client_id' => null]);
+        $this->get('/switcher')->assertExactJson(['switcher' => null]);
     }
 
     public function test_a_first_sign_in_creates_an_account_bound_to_the_subject(): void

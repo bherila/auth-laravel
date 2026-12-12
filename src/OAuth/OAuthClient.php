@@ -511,9 +511,8 @@ final class OAuthClient
     public function applicationLauncherUrl(): string
     {
         abort_unless($this->authorizationServer()->isDefault(), 503, 'The provider launcher is not configured.');
-        $path = config('bherila-auth.oauth_client.application_launcher_path', '/applications');
-        abort_unless(is_string($path) && preg_match('~^/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?$~D', $path) === 1,
-            503, 'The provider launcher is not configured.');
+        $path = ProviderApplications::launcherPath();
+        abort_if($path === null, 503, 'The provider launcher is not configured.');
 
         try {
             return app(ReconciliationTransport::class)->baseUrl().$path;
