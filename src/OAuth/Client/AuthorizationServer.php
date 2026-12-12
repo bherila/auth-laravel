@@ -117,7 +117,7 @@ final class AuthorizationServer
 
         if ($key === 'base_url') {
             $value = rtrim($value, '/');
-            abort_unless(filter_var($value, FILTER_VALIDATE_URL) !== false, 503, 'OAuth is not configured.');
+            abort_unless(self::validIssuer($value), 503, 'OAuth is not configured.');
         }
 
         if ($key === 'redirect_uri') {
@@ -237,9 +237,14 @@ final class AuthorizationServer
 
     private static function validIssuer(string $issuer): bool
     {
+        $scheme = strtolower((string) parse_url($issuer, PHP_URL_SCHEME));
+        $loopback = $scheme === 'http'
+            && in_array(config('app.env'), ['local', 'testing'], true)
+            && in_array(strtolower((string) parse_url($issuer, PHP_URL_HOST)), ['localhost', '127.0.0.1', '[::1]'], true);
+
         return $issuer === trim($issuer)
             && filter_var($issuer, FILTER_VALIDATE_URL) !== false
-            && in_array(parse_url($issuer, PHP_URL_SCHEME), ['https', 'http'], true)
+            && ($scheme === 'https' || $loopback)
             && parse_url($issuer, PHP_URL_USER) === null
             && parse_url($issuer, PHP_URL_QUERY) === null
             && parse_url($issuer, PHP_URL_FRAGMENT) === null;

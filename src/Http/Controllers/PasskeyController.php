@@ -84,8 +84,8 @@ class PasskeyController extends Controller
                     'created_at' => $credential->created_at,
                 ],
             ]);
-        } catch (Throwable $throwable) {
-            return response()->json(['error' => 'Registration failed: '.$throwable->getMessage()], 422);
+        } catch (Throwable) {
+            return response()->json(['error' => 'Registration failed.'], 422);
         }
     }
 
@@ -94,6 +94,10 @@ class PasskeyController extends Controller
         // Removing a passkey changes the account's local credentials as adding one does:
         // an account that may not hold them manages its credentials at the provider.
         $this->refuseUnlessLocalCredentialsAllowed($request);
+
+        if (($refusal = $this->passwordConfirmationRefusal($request)) !== null) {
+            return $refusal;
+        }
 
         $credential = PasskeyCredential::query()
             ->where('id', $id)
@@ -151,7 +155,7 @@ class PasskeyController extends Controller
             $this->auditLogger->passkeyLoginFailed($request, null, is_string($credentialId) ? $credentialId : null, $throwable->getMessage());
             event(new PasskeyLoginFailed(is_string($credentialId) ? $credentialId : null, $throwable->getMessage()));
 
-            return response()->json(['error' => 'Authentication failed: '.$throwable->getMessage()], 422);
+            return response()->json(['error' => 'Authentication failed.'], 422);
         }
     }
 
@@ -182,8 +186,8 @@ class PasskeyController extends Controller
 
         try {
             $this->webAuthnService->verifyConfirmationResponse($request->user(), $request, $validated['credential']);
-        } catch (Throwable $throwable) {
-            return response()->json(['success' => false, 'error' => 'Confirmation failed: '.$throwable->getMessage()], 422);
+        } catch (Throwable) {
+            return response()->json(['success' => false, 'error' => 'Confirmation failed.'], 422);
         }
 
         RequirePasswordConfirmation::recordPasskeyConfirmation($request, $request->user());

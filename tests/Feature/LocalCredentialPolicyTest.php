@@ -205,17 +205,20 @@ final class LocalCredentialPolicyTest extends TestCase
         $this->actingAs($user)->postJson('/api/auth/confirm-password', ['password' => 'old-password-1'])->assertOk();
         $this->actingAs($user)->postJson('/api/passkeys/register/options')->assertOk();
         // Past the policy and the confirmation: refused only as an invalid attestation.
-        $this->actingAs($user)->postJson('/api/passkeys/register', ['credential' => ['id' => 'x']])->assertStatus(422);
+        $this->actingAs($user)->postJson('/api/passkeys/register', ['credential' => ['id' => 'x']])->assertStatus(422)->assertJsonPath('error', 'Registration failed.');
         $this->actingAs($user)->deleteJson('/api/passkeys/'.$passkey->id)->assertOk()->assertJson(['success' => true]);
 
         $this->assertFalse(PasskeyCredential::query()->whereKey($passkey->id)->exists());
     }
 
-    public function test_by_default_a_bound_account_can_delete_its_passkey(): void
+    public function test_by_default_a_bound_account_can_delete_its_passkey_after_confirmation(): void
     {
         $user = $this->user(true);
         $passkey = $this->passkey($user);
 
+        $this->actingAs($user)->deleteJson('/api/passkeys/'.$passkey->id)->assertStatus(423);
+        $this->assertTrue(PasskeyCredential::query()->whereKey($passkey->id)->exists());
+        $this->actingAs($user)->postJson('/api/auth/confirm-password', ['password' => 'old-password-1'])->assertOk();
         $this->actingAs($user)->deleteJson('/api/passkeys/'.$passkey->id)->assertOk();
 
         $this->assertFalse(PasskeyCredential::query()->whereKey($passkey->id)->exists());

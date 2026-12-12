@@ -273,7 +273,7 @@ Published config lives at `config/bherila-auth.php`. Important settings:
 - `routes.passkeys`, `routes.password_resets`, `routes.change_password`, `routes.confirm_password`, and `routes.two_factor`: enable or disable route families independently when an app owns one part of the auth surface locally.
 - `rate_limits`: the named limiters on the package's own routes (see "Route rate limits"). On by default; `BHERILA_AUTH_RATE_LIMITS_ENABLED=false` turns them all off.
 - `two_factor.max_wrong_codes`: wrong codes one emailed challenge absorbs before it is spent. Defaults to `5`; `0` disables the cap.
-- `passkeys.require_password_confirmation`: passkey enrollment needs a recent password confirmation. Defaults to `true` (see "Password confirmation").
+- `passkeys.require_password_confirmation`: passkey enrollment and removal need recent confirmation. Defaults to `true` (see "Password confirmation").
 - `password_confirmation.timeout`: seconds a confirmation lasts. Defaults to `null`, which uses `auth.password_timeout` (Laravel's default, three hours).
 - `sessions.end_other_sessions_on_password_change`: the package's password change and reset end the account's other sessions. Defaults to `true` (see "Ending other sessions"). Enable Laravel's `authenticateSessions()` too.
 - `oauth_login.refuse_unverified_email`: refuse a provider sign-in whose `email_verified` claim is present and not true. Defaults to `true` (see [relying-party login](docs/relying-party-login.md#unverified-provider-addresses)).
@@ -548,11 +548,17 @@ The passkey confirmation is kept in the session under
 `password.confirm` does not read it. On a 423, an enrollment UI can offer whichever the person
 can do: the password, or their existing passkey.
 
-Passkey enrollment (`POST /api/passkeys/register/options` and `POST /api/passkeys/register`)
-requires it by default (`passkeys.require_password_confirmation`), so a stolen session alone
-cannot add the thief's authenticator. The window is `password_confirmation.timeout` seconds,
+Passkey enrollment and removal (`POST /api/passkeys/register/options`,
+`POST /api/passkeys/register` and `DELETE /api/passkeys/{id}`) require confirmation
+by default (`passkeys.require_password_confirmation`). The window is `password_confirmation.timeout` seconds,
 else `auth.password_timeout`. Use the middleware on application routes as well, optionally with
 its own window: `RequirePasswordConfirmation::class.':900'`.
+
+## OAuth provider transport
+
+Use HTTPS for the provider base URL and named issuers. Only local and testing
+environments accept HTTP for localhost, 127.0.0.1 or [::1]. Configure the final
+token and identity endpoints directly because the client does not follow redirects.
 
 ## Email 2FA integration
 
