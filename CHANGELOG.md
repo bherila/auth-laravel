@@ -4,6 +4,20 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## v0.34.3 - 2026-12-13
+
+- Added opt-in re-authentication through a named authorization server.
+  Start with `OAuthClient::redirectForReauthentication()` and complete with
+  `reauthenticateFromCallback()` in the same browser, signed in as the same
+  local user in the same identity namespace. The flow shares the guest sign-in
+  lifetime and limits.
+- Pass `new AuthenticationRequirement(forceLogin: true)` to require a fresh
+  sign-in. Before accepting the result, compare the returned issuer and subject
+  with the signed-in user's linked account. See
+  [re-authentication through a named server](docs/oauth-authorization-servers.md#re-authentication-through-a-named-server).
+- No migration is required. Upgrade all workers before enabling the new flow
+  so every worker can complete it.
+
 ## v0.34.2 - 2026-12-13
 
 - Added an opt-in guest sign-in through a named authorization server (federated sign-in):
