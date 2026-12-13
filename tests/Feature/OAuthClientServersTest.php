@@ -250,6 +250,26 @@ class OAuthClientServersTest extends TestCase
         $this->assertNoTokenRequest();
     }
 
+    public function test_an_issuer_sent_more_than_once_is_rejected_whatever_its_values(): void
+    {
+        $this->fakeServers();
+        $good = urlencode(self::SVC);
+        foreach ([
+            'iss='.urlencode(self::PHR).'&iss='.$good,
+            'iss='.$good.'&iss='.$good,
+            'iss%5B%5D='.$good.'&iss='.$good,
+            '%69ss='.$good.'&iss='.$good,
+        ] as $issuers) {
+            $query = $this->startFlow('svc');
+
+            $this->get('/connections/svc/callback?code=c&state='.urlencode($query['state']).'&'.$issuers)
+                ->assertForbidden()
+                ->assertJsonPath('rejected', 'issuer_mismatch');
+        }
+
+        $this->assertNoTokenRequest();
+    }
+
     public function test_a_missing_issuer_is_rejected_when_the_server_is_configured_to_send_it(): void
     {
         $this->fakeServers();

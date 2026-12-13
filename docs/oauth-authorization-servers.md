@@ -66,7 +66,8 @@ This prevents a stale session save from erasing a pending connect flow or revivi
 consumed. Named connect routes require a signed-in user at both redirect and callback: anonymous
 callers have no user key that could distinguish their cache bindings. The existing user binding
 remains required, including refusal after signing out or
-switching users. Named flows are no longer tied to session attributes; the default sign-in
+switching users. Signing a guest in through a named server is a separate, opt-in kind of flow
+with its own binding: see [Guest sign-in through a named server](#guest-sign-in-through-a-named-server). Named flows are no longer tied to session attributes; the default sign-in
 flow retains its legacy session keys. Named flows already pending in session at deployment
 must be restarted.
 
@@ -295,9 +296,13 @@ application unless every check passes:
 3. `server_mismatch`: the flow was started for this server, and its issuer, callback and
    resource are still this server's settings.
 4. `callback_mismatch`: the request arrived at the path of this server's `redirect_uri`.
-5. `user_mismatch`: the signed-in person (or guest) is the one who started the flow.
+5. `user_mismatch`: the signed-in person (or guest) is the one who started the flow. For a
+   [guest sign-in](#guest-sign-in-through-a-named-server) this step is instead: the flow was
+   started as a guest sign-in and nobody is signed in (`user_mismatch`), and this browser's
+   session holds the value the flow was bound to (`browser_mismatch`).
 6. `issuer_mismatch` / `issuer_missing`: RFC 9207. A present `iss` must equal the flow's
-   issuer exactly, read from the raw query string; a missing one is refused when expected.
+   issuer exactly, read from the raw query string; one sent more than once is refused
+   whatever its values; a missing one is refused when expected.
    This applies to error responses too.
 7. `authorization_denied`: the server answered with `error`. `providerError` is its value when
    it fits RFC 6749's grammar (printable ASCII other than `"` and `\`, at most 64
@@ -310,6 +315,116 @@ and resource. A refusal, or a response without a bearer `access_token`, is an
 
 Several named flows (to different servers, or in several tabs) can be pending independently
 until their cache TTL expires; session saves do not overwrite them.
+
+## Guest sign-in through a named server
+
+An identity provider can use a named server for federated sign-in: the person is a guest when
+the flow starts and when it comes back. The connect methods above refuse that, so this is a
+separate pair of methods and a separate kind of pending flow. Nothing changes for `redirect()`,
+`tokensFromCallback()` and `identityFromCallback()`.
+
+```php
+// Guest route. Also needs servers.upstream.identity_path.
+public function start(Request $request, OAuthClient $oauth): RedirectResponse
+{
+    return $oauth->forServer('upstream')->redirectForSignIn($request);
+}
+
+// Routed at exactly the path of servers.upstream.redirect_uri.
+public function callback(Request $request, OAuthClient $oauth): RedirectResponse
+{
+    try {
+        $signIn = $oauth->forServer('upstream')->signInFromCallback($request);
+    } catch (OAuthCallbackRejected $rejected) {
+        return redirect()->route('login')->withErrors(['upstream' => 'Sign-in was not completed.']);
+    }
+
+    // $signIn->issuer and $signIn->identity->subject are the upstream account's key.
+    $account = $this->directory->accountFor($signIn->issuer, $signIn->identity);
+    Auth::login($account);
+    $request->session()->regenerate();
+
+    return redirect()->intended('/');   // only a destination this application stored itself
+}
+```
+
+`signInFromCallback()` returns a `BWH\Auth\OAuth\FederatedIdentity`: the server name, its exact
+`issuer`, and the `OAuthIdentity` its identity endpoint reported (`subject`, `name`, `email`,
+`emailVerified`, `authTime`, `amr`, `acr`), validated as for the sign-in provider. Key the
+account on issuer and subject, never on the email. `tokens` is null: the access token is used
+once to read the identity and then dropped. Pass `withTokens: true` only when the application
+has a use for the upstream tokens and will store them encrypted. The package stores neither
+and logs nothing from the flow. `redirectForSignIn()` accepts an `AuthenticationRequirement`
+like `redirect()`.
+
+### What binds a guest flow
+
+A guest has no user key, so the flow is bound to the browser instead. The first start puts a
+64-character value in the Laravel session (`oauth.guest_flow_binding`), and the cached flow
+records its SHA-256 digest. The callback compares digests in constant time.
+
+- The value is an HMAC of the session id at the time it is created, keyed with the application
+  key. Two tabs that start their first flow at the same moment each save their own snapshot of
+  the session, so a random value would leave one tab's flow bound to a value the other tab's
+  save overwrote. Both compute the same value instead. Without the application key the value
+  can't be derived from a session id.
+
+- It is not the session id. `session()->regenerate()` at sign-in keeps the value, so a second
+  tab's flow still completes; `session()->invalidate()` (sign-out) removes it, and flows
+  started before that are refused.
+- The cache holds only the digest. Someone who can read the cache cannot complete a flow
+  without the browser's session, and a session holds no `state` or verifier.
+- The flow still lives in the named-flow cache, is consumed on first use whatever the outcome,
+  and passes every other check in the list above, including RFC 9207 `iss`.
+
+| Started by | Completed with | By | Result |
+|---|---|---|---|
+| guest, `redirectForSignIn()` | `signInFromCallback()` | a guest in the same browser session | accepted |
+| guest, `redirectForSignIn()` | `signInFromCallback()` | a guest in another browser, or after `invalidate()` | `browser_mismatch` |
+| guest, `redirectForSignIn()` | `signInFromCallback()` | a signed-in person | `user_mismatch` |
+| guest, `redirectForSignIn()` | `tokensFromCallback()` / `identityFromCallback()` | anyone | `user_mismatch` |
+| person, `redirect()` | `signInFromCallback()` | anyone, that person included | `user_mismatch` |
+| person, `redirect()` | `tokensFromCallback()` / `identityFromCallback()` | the same person / anyone else | accepted / `user_mismatch` (unchanged) |
+| a signed-in person | `redirectForSignIn()` | | 403, nothing stored |
+| a guest | `redirect()` | | 403, nothing stored (unchanged) |
+
+To link an upstream account to someone already signed in, use the connect flow.
+`redirectForSignIn()` and `signInFromCallback()` throw `LogicException` on the sign-in
+provider's own client, which keeps `redirect()` and `identityFromCallback()`.
+
+### Limits
+
+| Key | Default | Meaning |
+|---|---|---|
+| `oauth_client.guest_flow_ttl` | 600 | Seconds a guest flow may wait. Shorter than `pending_flow_ttl`, so an abandoned attempt frees its slot sooner. |
+| `oauth_client.guest_flow_max_active` | 10 | Active guest flows per browser, across all named servers. A full quota is a 429 with `Retry-After`; no pending flow is evicted. Completing or refusing a flow frees its slot. |
+| `oauth_client.guest_flow_starts_per_minute` | 30 | Guest starts per client address (`$request->ip()`) in a fixed one-minute window, whatever the session. Over it is a 429 before any metadata request or pending-flow write. |
+
+A browser can drop its cookie and get a new quota, so the address limit is the bound on how
+fast one address fills the cache: at the defaults, about 300 pending flows. Behind a proxy,
+configure trusted proxies or every visitor shares one address. The limit uses Laravel's rate
+limiter (the `cache.limiter` store); if it cannot be reached the start is a 503. A missing key
+uses its default. `guest_flow_max_active` and `guest_flow_starts_per_minute` must be positive
+integers or the start is a 503. Guest flows do not count against a person's
+`pending_flow_max_active`, and signed-in connect starts are not counted against the address
+limit. The callback is not throttled here: keep a route throttle on it.
+
+### What the application still owns
+
+- Keep the session cookie `SameSite=Lax` (`Strict` withholds it on the upstream's redirect,
+  and the callback is refused) and regenerate the session when signing the person in.
+- Follow only a return destination the application stored server-side. Neither method reads a
+  return parameter, and `redirectForSignIn()` forwards nothing from the request, so an outer
+  authorization request's `state`, PKCE challenge and `nonce` stay out of the upstream request.
+- Keep upstream artifacts (issuer, subject, code, tokens) out of anything sent to a downstream
+  client.
+- Decide whether the upstream identity may sign in: `emailVerified`, the allowed email
+  domains and the account it maps to are application policy.
+- Old workers refuse guest flows (`state_mismatch`). Deploy every worker before enabling the
+  routes.
+
+OIDC ID tokens are not validated here. The identity comes from the server's identity endpoint
+over the configured HTTPS base URL, as for the sign-in provider.
 
 ## Refresh
 

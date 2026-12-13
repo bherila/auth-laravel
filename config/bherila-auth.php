@@ -105,6 +105,13 @@ return [
         // Finite named connect flows per (identity namespace, local user ID, server),
         // across sessions/workers. Refuse a new start instead of evicting valid flows.
         'pending_flow_max_active' => 10,
+        // Guest sign-in through a named server (OAuthClient::redirectForSignIn()). Such a
+        // flow is bound to a random value in the browser's session rather than a person.
+        // Seconds it may wait, active flows per browser (across servers; a full quota is a
+        // 429, never an eviction), and starts per minute per client address.
+        'guest_flow_ttl' => 600,
+        'guest_flow_max_active' => 10,
+        'guest_flow_starts_per_minute' => 30,
         // Explicit single-realm/global-ID compatibility. Hosts with overlapping IDs
         // bind IdentityNamespaceResolver from trusted guard/tenant context instead.
         // Namespace changes require pending-flow drain and recent authentication.
