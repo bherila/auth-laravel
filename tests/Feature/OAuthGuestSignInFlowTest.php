@@ -341,6 +341,13 @@ class OAuthGuestSignInFlowTest extends TestCase
         $query = $this->start($browser, 'north');
         $this->assertRejected(OAuthCallbackFailure::IssuerMissing, fn () => $this->complete($browser, 'north', $query['state'], issuer: null));
 
+        // Sent twice, with the expected value last (the one a parser would keep).
+        $query = $this->start($browser, 'north');
+        $twice = $this->callbackRequest($browser, 'north', $query['state']);
+        $twice->server->set('QUERY_STRING', http_build_query(['state' => $query['state'], 'code' => 'synthetic-code'])
+            .'&iss='.urlencode(self::SOUTH).'&iss='.urlencode(self::NORTH));
+        $this->assertRejected(OAuthCallbackFailure::IssuerMismatch, fn () => app(OAuthClient::class)->forServer('north')->signInFromCallback($twice));
+
         // An error response naming another issuer is not reported as that server's denial.
         $query = $this->start($browser, 'north');
         $denied = $this->callbackRequest($browser, 'north', $query['state'], issuer: self::SOUTH, extra: ['error' => 'access_denied'], code: null);

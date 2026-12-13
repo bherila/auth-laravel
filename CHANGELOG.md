@@ -19,7 +19,10 @@ the first entry here is in the git history.
 - New optional settings under `oauth_client`: `guest_flow_ttl` (600 seconds),
   `guest_flow_max_active` (10 per browser, across servers) and `guest_flow_starts_per_minute`
   (30 per client address). A missing key uses its default.
-- Existing connect and sign-in flows, their cache entries and their quotas are unchanged. No
+- An authorization response that carries `iss` more than once is now refused as
+  `issuer_mismatch` before the code is exchanged, for every flow. Previously the last value
+  was the one checked.
+- Existing connect and sign-in flows, their cache entries and their quotas are otherwise unchanged. No
   migration. Deploy every worker before routing guest sign-in: an older worker refuses a guest
   flow. See [guest sign-in through a named server](docs/oauth-authorization-servers.md#guest-sign-in-through-a-named-server).
 

@@ -410,9 +410,15 @@ final class OAuthClient
         // error responses too; one that is expected must be present. Read from the raw query
         // string, so input middleware that trims or nulls values cannot make one match.
         $raw = $request->server->get('QUERY_STRING');
+        // A parameter is sent at most once (RFC 6749 §3.1). Parsing keeps the last `iss`, so
+        // one sent twice is refused rather than letting either value stand for the response.
+        $issuers = is_string($raw) ? count(array_filter(
+            explode('&', $raw),
+            static fn (string $pair): bool => array_key_exists('iss', HeaderUtils::parseQuery($pair)),
+        )) : 0;
         $raw = is_string($raw) ? HeaderUtils::parseQuery($raw) : $query->all();
         if (array_key_exists('iss', $raw)) {
-            if ($raw['iss'] !== $flow->issuer) {
+            if ($issuers > 1 || $raw['iss'] !== $flow->issuer) {
                 throw $reject(OAuthCallbackFailure::IssuerMismatch);
             }
         } elseif ($flow->issuerRequired) {

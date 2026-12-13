@@ -301,7 +301,8 @@ application unless every check passes:
    started as a guest sign-in and nobody is signed in (`user_mismatch`), and this browser's
    session holds the value the flow was bound to (`browser_mismatch`).
 6. `issuer_mismatch` / `issuer_missing`: RFC 9207. A present `iss` must equal the flow's
-   issuer exactly, read from the raw query string; a missing one is refused when expected.
+   issuer exactly, read from the raw query string; one sent more than once is refused
+   whatever its values; a missing one is refused when expected.
    This applies to error responses too.
 7. `authorization_denied`: the server answered with `error`. `providerError` is its value when
    it fits RFC 6749's grammar (printable ASCII other than `"` and `\`, at most 64
