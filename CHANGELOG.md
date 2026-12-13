@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.2 - 2026-12-13
 
 - Added an opt-in guest sign-in through a named authorization server (federated sign-in):
   `OAuthClient::redirectForSignIn($request)` starts it for a signed-out visitor and
