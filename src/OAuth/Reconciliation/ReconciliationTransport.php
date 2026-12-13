@@ -16,8 +16,8 @@ use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 
 /**
- * One request to the identity provider's reconciliation API, authenticated with this
- * application's static OAuth client credential.
+ * Bounded requests to the configured identity provider. Reconciliation requests use
+ * this application's static OAuth credential. Public icon downloads omit it.
  *
  * Shared by every client of that API so they cannot drift apart on the parts that
  * protect the credential: the endpoint is fixed beneath a trusted HTTPS base URL
@@ -48,10 +48,55 @@ final readonly class ReconciliationTransport
      */
     public function send(string $method, string $path, array $query, ?array $json, int $maxBytes, int $timeoutSeconds, ?int $deadlineNs = null): array
     {
+        return $this->decode($this->exchange($method, $path, $query, $json, $maxBytes, $timeoutSeconds, $deadlineNs));
+    }
+
+    public function publishIcon(string $png): string
+    {
+        $data = $this->decode($this->exchange('POST', '/api/reconciliation/application-icon', [], $png, 4096, 10));
+        $digest = $data['digest'] ?? null;
+        if (! is_string($digest) || ! preg_match('/^[a-f0-9]{64}$/D', $digest)) {
+            throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+        }
+
+        return $digest;
+    }
+
+    public function publicIcon(string $digest): string
+    {
+        if (! preg_match('/^[a-f0-9]{64}$/D', $digest)) {
+            throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+        }
+        [$status, $bytes, $type] = $this->exchange('GET', '/api/application-icons/'.$digest.'.png', [], null, 262144, 3, publicImage: true);
+        if ($status !== 200 || strtolower(trim(explode(';', $type)[0])) !== 'image/png'
+            || ! str_starts_with($bytes, "\x89PNG\r\n\x1a\n") || hash('sha256', $bytes) !== $digest) {
+            throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+        }
+
+        return $bytes;
+    }
+
+    /** @param  array{int, string, string}  $response */
+    private function decode(array $response): array
+    {
+        [$status, $bytes] = $response;
+        $data = json_decode($bytes, true, 16, JSON_BIGINT_AS_STRING);
+        if (! is_array($data)) {
+            throw new ReconciliationFailure(ReconciliationFailure::INVALID, $status, diagnostic: ReconciliationFailure::INVALID_JSON);
+        }
+
+        return $data;
+    }
+
+    /** @return array{int, string, string} */
+    private function exchange(string $method, string $path, array $query, array|string|null $payload, int $maxBytes, int $timeoutSeconds, ?int $deadlineNs = null, bool $publicImage = false): array
+    {
         $base = $this->baseUrl();
-        $client = $this->setting('client_id');
-        $secret = $this->setting('client_secret');
-        $this->setting('provider');
+        if (! $publicImage) {
+            $client = $this->setting('client_id');
+            $secret = $this->setting('client_secret');
+            $this->setting('provider');
+        }
         $deadline = $deadlineNs ?? hrtime(true) + $timeoutSeconds * 1_000_000_000;
         $timeout = $deadlineNs === null ? $timeoutSeconds : min($timeoutSeconds, ($deadline - hrtime(true)) / 1_000_000_000);
         if ($timeout <= 0) {
@@ -59,8 +104,8 @@ final readonly class ReconciliationTransport
         }
 
         $options = [];
-        if ($json !== null) {
-            $options['json'] = $json;
+        if (is_array($payload)) {
+            $options['json'] = $payload;
         } elseif ($query !== []) {
             $options['query'] = $query;
         }
@@ -68,9 +113,13 @@ final readonly class ReconciliationTransport
         $curlError = null;
         $bodies = self::transportRecorder();
         try {
-            $pending = $this->http->acceptJson()
-                ->withBasicAuth($client, $secret)
-                ->withoutRedirecting()->connectTimeout(min(3, $timeout))->timeout($timeout)
+            $pending = $publicImage
+                ? $this->http->accept('image/png')
+                : $this->http->acceptJson()->withBasicAuth($client, $secret);
+            if (is_string($payload)) {
+                $pending->withBody($payload, 'image/png');
+            }
+            $pending->withoutRedirecting()->connectTimeout(min(3, $timeout))->timeout($timeout)
                 ->withOptions([
                     'stream' => true,
                     // Under Guzzle's stream handler this idle timeout also bounds the wait for
@@ -90,7 +139,7 @@ final readonly class ReconciliationTransport
                         $curlError = is_int($error) ? $error : null;
                     },
                 ]);
-            $response = ($json !== null ? $pending->asJson() : $pending)->send($method, $base.$path, $options);
+            $response = (is_array($payload) ? $pending->asJson() : $pending)->send($method, $base.$path, $options);
         } catch (\Throwable $exception) {
             // Transport exceptions may contain credentials or response bodies.
             throw new ReconciliationFailure(ReconciliationFailure::UNAVAILABLE, diagnostic: self::transportDiagnostic($exception, $curlError));
@@ -111,12 +160,8 @@ final readonly class ReconciliationTransport
             $body = new Stream($transport);
         }
         $bytes = self::readBounded($body, $transport, $maxBytes, $deadline, $response->status());
-        $data = json_decode($bytes, true, 16, JSON_BIGINT_AS_STRING);
-        if (! is_array($data)) {
-            throw new ReconciliationFailure(ReconciliationFailure::INVALID, $response->status(), diagnostic: ReconciliationFailure::INVALID_JSON);
-        }
 
-        return $data;
+        return [$response->status(), $bytes, $response->header('Content-Type')];
     }
 
     /**

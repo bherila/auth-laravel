@@ -4,6 +4,7 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
 use BWH\Auth\Models\AuthAuditLog;
+use BWH\Auth\OAuth\ApplicationArtwork;
 use BWH\Auth\OAuth\AuthenticationRequirement;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
 use BWH\Auth\OAuth\Login\RelyingPartyAccounts;
@@ -359,6 +360,47 @@ class RelyingPartyLoginControllerTest extends TestCase
         $request->session()->put(ImpersonationContext::SESSION_KEY, ['id' => 'example']);
         $this->assertNull(ProviderApplications::switcher($request));
         Http::assertNothingSent();
+    }
+
+    public function test_opted_in_artwork_is_bounded_and_filtered_to_the_current_session(): void
+    {
+        Route::middleware('web')->get('/tiles', fn (Request $request, ApplicationArtwork $icons) => ['switcher' => $icons->switcher($request, '/icons')]);
+        $apps = array_map(static fn ($i) => ['key' => "client-$i", 'name' => "Client $i", 'url' => "https://app$i.example.test/start"], range(1, 33));
+        $apps[1]['url'] = 'https://App2.example.test:443';
+        $this->get('/tiles')->assertExactJson(['switcher' => null]);
+        $this->signIn('first', 'Example', 'first@example.test', $apps, claims: ['credential_version' => 3])->assertRedirect('/');
+        $digest = hash('sha256', 'icon');
+        Http::fake(['identity.example.test/api/reconciliation/application-artwork' => Http::response(['artwork' => [
+            ['url' => $apps[0]['url'], 'key' => 'first', 'digest' => $digest],
+            ['url' => $apps[1]['url'], 'key' => 'second', 'digest' => null],
+            ['url' => $apps[2]['url'], 'key' => 'other', 'digest' => '//other.example.test'],
+            ['url' => 'https://unlisted.example.test/', 'key' => 'extra', 'digest' => $digest],
+        ]])]);
+        $expected = [
+            $apps[0]['url'] => ['key' => 'first', 'src' => '/icons/'.$digest.'.png'],
+            'https://app2.example.test/' => ['key' => 'second'],
+        ];
+        $this->get('/tiles')->assertJsonPath('switcher.artwork', $expected);
+        $this->get('/tiles')->assertJsonPath('switcher.artwork', $expected);
+        $this->actingAs(User::forceCreate(['name' => 'Other', 'email' => 'second@example.test', 'password' => 'x',
+            'oauth_provider' => self::PROVIDER, 'oauth_subject' => 'second']))->get('/tiles')->assertJsonMissingPath('switcher.artwork');
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->method() === 'POST' && $request->data() === [
+            'urls' => array_column(array_slice($apps, 0, 32), 'url'),
+        ]);
+    }
+
+    public function test_unavailable_artwork_keeps_the_original_switcher(): void
+    {
+        $apps = [['key' => 'notes', 'name' => 'Notes', 'url' => 'https://notes.example.test/sign-in']];
+        $this->signIn('first', 'Example', 'first@example.test', $apps, claims: ['credential_version' => 3])->assertRedirect('/');
+        Http::fake(['*' => Http::response([], 503)]);
+        Route::middleware('web')->get('/tiles', fn (Request $request, ApplicationArtwork $icons) => ['switcher' => $icons->switcher($request)]);
+        $this->get('/tiles')->assertExactJson(['switcher' => [
+            'providerUrl' => 'https://identity.example.test',
+            'launcherPath' => '/applications',
+            'applications' => $apps,
+        ]]);
     }
 
     public function test_switcher_offers_provider_links_without_a_snapshot_and_hides_for_invalid_configuration(): void
