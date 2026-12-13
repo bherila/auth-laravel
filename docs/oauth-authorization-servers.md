@@ -387,10 +387,50 @@ records its SHA-256 digest. The callback compares digests in constant time.
 | person, `redirect()` | `tokensFromCallback()` / `identityFromCallback()` | the same person / anyone else | accepted / `user_mismatch` (unchanged) |
 | a signed-in person | `redirectForSignIn()` | | 403, nothing stored |
 | a guest | `redirect()` | | 403, nothing stored (unchanged) |
+| person, `redirectForReauthentication()` | `signInFromCallback()`, `tokensFromCallback()`, `identityFromCallback()` | anyone | `user_mismatch` |
+| guest, `redirectForSignIn()` / person, `redirect()` | `reauthenticateFromCallback()` | anyone | `user_mismatch` |
 
-To link an upstream account to someone already signed in, use the connect flow.
+To link an upstream account to someone already signed in, use the connect flow. To have them
+sign in there again, use [re-authentication](#re-authentication-through-a-named-server).
 `redirectForSignIn()` and `signInFromCallback()` throw `LogicException` on the sign-in
 provider's own client, which keeps `redirect()` and `identityFromCallback()`.
+
+### Re-authentication through a named server
+
+A person already signed in here can be sent to the named server to sign in there again: an
+identity provider that delegates sign-in asks for a fresh upstream sign-in before a sensitive
+step (`prompt=login`, `max_age`), or an administrator tests a server before relying on it.
+Neither should sign anyone out first, so this is a third kind of flow.
+
+```php
+public function start(Request $request, OAuthClient $oauth): RedirectResponse
+{
+    return $oauth->forServer('upstream')
+        ->redirectForReauthentication($request, new AuthenticationRequirement(forceLogin: true));
+}
+
+public function callback(Request $request, OAuthClient $oauth): RedirectResponse
+{
+    $again = $oauth->forServer('upstream')->reauthenticateFromCallback($request);
+    // Nobody was signed in or out. Is $again->issuer + subject this person's own link?
+    abort_unless($this->links->belongsTo($request->user(), $again->issuer, $again->identity->subject), 403);
+    ...
+}
+```
+
+The flow is bound to the browser, with the same value as a guest flow, and to the signed-in
+person's user key and identity namespace, as a connect flow is. It completes only through
+`reauthenticateFromCallback()`, for the same person in the same realm and browser; any other callback method refuses it as `user_mismatch`, and
+`reauthenticateFromCallback()` refuses a guest sign-in or a connect flow the same way. It
+counts against the browser's guest quota and the address start limit, and expires after
+`guest_flow_ttl`. A guest calling `redirectForReauthentication()` gets a 403 and nothing is
+stored. With an `AuthenticationRequirement`, the callback refuses an identity that does not
+meet it (`authentication_requirement_unmet`), as for the other flows: a server that ignores
+`prompt=login` and reports an older `auth_time` is refused.
+
+The returned identity is whoever signed in upstream, not necessarily the signed-in person.
+Comparing it with the person's own link, and deciding what a match is worth, is the
+application's job.
 
 ### Limits
 

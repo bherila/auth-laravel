@@ -38,7 +38,9 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
  *
  * A named server can also sign a guest in ({@see redirectForSignIn()},
  * {@see signInFromCallback()}): that flow is bound to a random value in the browser's
- * session instead of a person, and is a separate kind of flow from a connect flow.
+ * session instead of a person, and is a separate kind of flow from a connect flow. A person
+ * already signed in can sign in there again ({@see redirectForReauthentication()},
+ * {@see reauthenticateFromCallback()}): bound to the browser and to that person.
  */
 final class OAuthClient
 {
@@ -136,18 +138,48 @@ final class OAuthClient
         return $this->startFlow($request, $requirement, signIn: true);
     }
 
-    private function startFlow(Request $request, ?AuthenticationRequirement $requirement, bool $signIn): RedirectResponse
+    /**
+     * Start a sign-in through this named server for the person already signed in here, who is
+     * asked to authenticate there again (re-authentication, or an administrator's test of the
+     * server). Opt-in, like {@see redirectForSignIn()}.
+     *
+     * The flow is bound both to this browser (the guest-flow value in the session) and to the
+     * signed-in person, and can only be completed through {@see reauthenticateFromCallback()}
+     * by that same person in the same browser. It shares the guest flows' lifetime, per-browser
+     * quota and per-address start limit. Pass an {@see AuthenticationRequirement} with
+     * `forceLogin` to ask the server for a fresh sign-in; the callback refuses an identity that
+     * does not meet it.
+     *
+     * Nothing is read from the request's query or body.
+     *
+     * @throws LogicException for the sign-in provider's own client
+     */
+    public function redirectForReauthentication(Request $request, ?AuthenticationRequirement $requirement = null): RedirectResponse
+    {
+        return $this->startFlow($request, $requirement, signIn: true, reauthentication: true);
+    }
+
+    private function startFlow(Request $request, ?AuthenticationRequirement $requirement, bool $signIn, bool $reauthentication = false): RedirectResponse
     {
         $server = $this->authorizationServer();
         $guest = null;
         if ($signIn) {
             self::namedOnly($server);
-            abort_unless($request->user() === null, 403, 'Sign out before signing in through another provider.');
+            if ($reauthentication) {
+                $user = $this->userKey($request);
+                abort_unless($user !== null && $user !== '', 403, 'Sign in before signing in again through another provider.');
+                // Bound to the person's realm too, as a connect flow is: equal ids in two realms
+                // are two people, even in one browser.
+                $namespace = IdentityNamespace::resolve($request, $request->user());
+            } else {
+                abort_unless($request->user() === null, 403, 'Sign out before signing in through another provider.');
+                $user = null;
+                $namespace = null;
+            }
             // The identity is read after the code is spent: refuse a server that cannot give one now.
             $server->endpoint('identity_path');
             GuestFlowBinding::throttle($request);
             $guest = GuestFlowBinding::issue($request->session());
-            [$user, $namespace] = [null, null];
         } else {
             $user = $this->userKey($request);
             abort_unless($server->isDefault() || ($user !== null && $user !== ''), 403, 'Sign in before connecting an authorization server.');
@@ -171,6 +203,7 @@ final class OAuthClient
             requirement: $requirement === null || $requirement->isEmpty() ? null : $requirement,
             identityNamespace: $namespace,
             guest: $guest,
+            reauthentication: $reauthentication,
         );
 
         $authorize = $server->endpoint('authorize_path');
@@ -209,10 +242,10 @@ final class OAuthClient
     }
 
     /** @return array{OAuthTokens, PendingFlow} */
-    private function exchangeCallback(Request $request, bool $signIn = false): array
+    private function exchangeCallback(Request $request, bool $signIn = false, bool $reauthentication = false): array
     {
         $server = $this->authorizationServer();
-        [$flow, $code] = $this->verifiedResponse($request, $server, $signIn);
+        [$flow, $code] = $this->verifiedResponse($request, $server, $signIn, $reauthentication);
 
         return [$this->requestTokens($server, $flow->issuer, $flow->resource, [
             'grant_type' => 'authorization_code',
@@ -302,6 +335,29 @@ final class OAuthClient
         return new FederatedIdentity($tokens->server, $tokens->issuer, $identity, $withTokens ? $tokens : null);
     }
 
+    /**
+     * Complete a re-authentication started with {@see redirectForReauthentication()} and return
+     * who the server says signed in. Every check of {@see signInFromCallback()} applies, with
+     * the person check replaced by: the flow was started as a re-authentication, the same
+     * person is signed in now, and this browser's session holds the value the flow was bound
+     * to. A guest sign-in or a connect flow is refused here, and a re-authentication is refused
+     * by every other callback method.
+     *
+     * Nobody is signed in or out. Whether the returned identity is the signed-in person's is
+     * the application's decision: compare its issuer and subject with the person's link.
+     *
+     * @throws OAuthCallbackRejected (403) when the response is refused
+     * @throws OAuthTokenRequestFailed (502) when the server does not return a usable token
+     * @throws LogicException for the sign-in provider's own client
+     */
+    public function reauthenticateFromCallback(Request $request, bool $withTokens = false): FederatedIdentity
+    {
+        self::namedOnly($this->authorizationServer());
+        [$identity, $tokens] = $this->resolveIdentity($request, signIn: true, reauthentication: true);
+
+        return new FederatedIdentity($tokens->server, $tokens->issuer, $identity, $withTokens ? $tokens : null);
+    }
+
     private static function namedOnly(AuthorizationServer $server): void
     {
         if ($server->isDefault()) {
@@ -310,9 +366,9 @@ final class OAuthClient
     }
 
     /** @return array{OAuthIdentity, OAuthTokens} */
-    private function resolveIdentity(Request $request, bool $signIn): array
+    private function resolveIdentity(Request $request, bool $signIn, bool $reauthentication = false): array
     {
-        [$tokens, $flow] = $this->exchangeCallback($request, $signIn);
+        [$tokens, $flow] = $this->exchangeCallback($request, $signIn, $reauthentication);
 
         $url = $this->authorizationServer()->endpoint('identity_path');
         $request = Http::acceptJson()->withToken($tokens->accessToken);
@@ -344,7 +400,7 @@ final class OAuthClient
     /**
      * @return array{PendingFlow, string}
      */
-    private function verifiedResponse(Request $request, AuthorizationServer $server, bool $signIn = false): array
+    private function verifiedResponse(Request $request, AuthorizationServer $server, bool $signIn = false, bool $reauthentication = false): array
     {
         $query = $request->query;
         $flow = PendingFlow::pull(
@@ -385,9 +441,17 @@ final class OAuthClient
             throw $reject(OAuthCallbackFailure::CallbackMismatch);
         }
         if ($signIn) {
-            // A guest sign-in: started as one, still nobody signed in, and the same browser.
-            // A connect flow never completes here, whoever is asking.
-            if ($flow->guest === null || $request->user() !== null) {
+            if ($reauthentication) {
+                // A re-authentication: started as one, by the person signed in now.
+                $user = $this->userKey($request);
+                if (! $flow->reauthentication || $flow->guest === null
+                    || $user === null || $user === '' || $flow->user !== $user
+                    || $flow->identityNamespace !== IdentityNamespace::resolve($request, $request->user())) {
+                    throw $reject(OAuthCallbackFailure::UserMismatch);
+                }
+            } elseif ($flow->guest === null || $flow->reauthentication || $request->user() !== null) {
+                // A guest sign-in: started as one, still nobody signed in, and the same browser.
+                // A connect flow or a re-authentication never completes here, whoever is asking.
                 throw $reject(OAuthCallbackFailure::UserMismatch);
             }
             if (! GuestFlowBinding::matches($request->session(), $flow->guest)) {

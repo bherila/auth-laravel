@@ -192,7 +192,16 @@ final class PendingFlowCache
             return false;
         }
         if (($binding['guest'] ?? null) !== null) {
-            return GuestFlowBinding::isDigest($binding['guest']) && ($binding['user'] ?? null) === null;
+            // A browser-bound flow: a guest sign-in has no person, a re-authentication has one.
+            $user = $binding['user'] ?? null;
+
+            return GuestFlowBinding::isDigest($binding['guest'])
+                && (($binding['reauthentication'] ?? false) === true
+                    ? is_string($user) && $user !== '' && IdentityNamespace::valid($binding['identity_namespace'] ?? null)
+                    : $user === null);
+        }
+        if (array_key_exists('reauthentication', $binding)) {
+            return false;
         }
 
         return IdentityNamespace::valid($binding['identity_namespace'] ?? null)
