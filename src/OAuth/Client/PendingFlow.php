@@ -11,7 +11,8 @@ use Illuminate\Support\Carbon;
  * An authorization request that has not yet been answered.
  *
  * It records the server and exact issuer, callback, resource, PKCE verifier, required `iss`,
- * signed-in person, start time and requested scope. Named-server flows live in the configured
+ * signed-in person (or, for a guest sign-in, the starting browser), start time and requested
+ * scope. Named-server flows live in the configured
  * cache independently of session saves, and are consumed under a cache lock before any check
  * or token exchange. Sign-in flows retain their legacy session keys and behavior.
  *
@@ -38,6 +39,8 @@ final readonly class PendingFlow
         public ?string $scope = null,
         public ?AuthenticationRequirement $requirement = null,
         public ?string $identityNamespace = null,
+        /** The digest of the starting browser's {@see GuestFlowBinding}, for a guest sign-in flow only. */
+        public ?string $guest = null,
     ) {}
 
     public function store(Session $session, string $state): void
@@ -55,7 +58,9 @@ final readonly class PendingFlow
         PendingFlowCache::store($state, $this->binding() + [
             'verifier' => $this->verifier,
             'identity_namespace' => $this->identityNamespace,
-        ], self::ttl());
+            // Only guest flows carry the key, so a connect flow's entry is unchanged.
+            ...($this->guest === null ? [] : ['guest' => $this->guest]),
+        ], self::ttl($this->guest !== null));
     }
 
     /**
@@ -94,7 +99,8 @@ final readonly class PendingFlow
 
     public function isExpired(): bool
     {
-        return $this->startedAt !== null && self::expired($this->startedAt);
+        return $this->startedAt !== null
+            && Carbon::now()->getTimestamp() - $this->startedAt > self::ttl($this->guest !== null);
     }
 
     /** @return array<string, mixed> */
@@ -128,6 +134,12 @@ final readonly class PendingFlow
             return null;
         }
 
+        // A guest flow has a browser digest and no person; anything else is not a flow.
+        $guest = $binding['guest'] ?? null;
+        if ($guest !== null && (! GuestFlowBinding::isDigest($guest) || $binding['user'] !== null)) {
+            return null;
+        }
+
         // A requirement that can't be read must not turn into no requirement.
         $requirement = AuthenticationRequirement::fromArray($binding['requirement'] ?? null);
         if (($binding['requirement'] ?? null) !== null && $requirement === null) {
@@ -147,18 +159,16 @@ final readonly class PendingFlow
             scope: $binding['scope'] ?? null,
             requirement: $requirement,
             identityNamespace: $binding['identity_namespace'] ?? IdentityNamespace::LEGACY,
+            guest: $guest,
         );
     }
 
-    private static function ttl(): int
+    /** Seconds a flow may wait: `guest_flow_ttl` for a guest sign-in, else `pending_flow_ttl`. */
+    private static function ttl(bool $guest = false): int
     {
-        $ttl = config('bherila-auth.oauth_client.pending_flow_ttl', 1800);
+        [$key, $default] = $guest ? ['guest_flow_ttl', 600] : ['pending_flow_ttl', 1800];
+        $ttl = config('bherila-auth.oauth_client.'.$key, $default);
 
-        return is_int($ttl) && $ttl > 0 ? $ttl : 1800;
-    }
-
-    private static function expired(int $startedAt): bool
-    {
-        return Carbon::now()->getTimestamp() - $startedAt > self::ttl();
+        return is_int($ttl) && $ttl > 0 ? $ttl : $default;
     }
 }

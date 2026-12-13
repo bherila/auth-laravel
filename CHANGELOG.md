@@ -4,6 +4,25 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- Added an opt-in guest sign-in through a named authorization server (federated sign-in):
+  `OAuthClient::redirectForSignIn($request)` starts it for a signed-out visitor and
+  `signInFromCallback($request)` returns a `FederatedIdentity` (server, exact issuer and the
+  `OAuthIdentity` from the server's `identity_path`), without the upstream tokens unless
+  `withTokens: true`. The pending flow stays in the named-flow cache and is bound to a random
+  value in the browser's session, which survives `session()->regenerate()` and ends with
+  `invalidate()`. A guest flow completes only for a guest in the browser that started it
+  (`browser_mismatch`, a new `OAuthCallbackFailure` case, otherwise), never through
+  `tokensFromCallback()` or `identityFromCallback()`, and a connect flow never completes as a
+  sign-in. Single-use `state`, expiry, per-server callbacks and RFC 9207 `iss` apply as before.
+- New optional settings under `oauth_client`: `guest_flow_ttl` (600 seconds),
+  `guest_flow_max_active` (10 per browser, across servers) and `guest_flow_starts_per_minute`
+  (30 per client address). A missing key uses its default.
+- Existing connect and sign-in flows, their cache entries and their quotas are unchanged. No
+  migration. Deploy every worker before routing guest sign-in: an older worker refuses a guest
+  flow. See [guest sign-in through a named server](docs/oauth-authorization-servers.md#guest-sign-in-through-a-named-server).
+
 ## v0.34.1 - 2026-12-13
 
 - Added `bherila-auth:publish-icon` to send a public PNG to the configured identity

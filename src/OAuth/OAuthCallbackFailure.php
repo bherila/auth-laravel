@@ -17,8 +17,14 @@ enum OAuthCallbackFailure: string
     /** The response reached a route that is not the server's configured callback. */
     case CallbackMismatch = 'callback_mismatch';
 
-    /** The person signed in now is not the one who started the flow. */
+    /**
+     * The person signed in now is not the one who started the flow; or a guest sign-in flow
+     * met a signed-in person or a connect callback, or a connect flow met a sign-in callback.
+     */
     case UserMismatch = 'user_mismatch';
+
+    /** A guest sign-in flow came back to a browser session that did not start it. */
+    case BrowserMismatch = 'browser_mismatch';
 
     /** The server sends RFC 9207 `iss` (by configuration or metadata) and this response has none. */
     case IssuerMissing = 'issuer_missing';

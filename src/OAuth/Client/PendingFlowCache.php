@@ -26,16 +26,15 @@ final class PendingFlowCache
 
     private const string SLOT_PREFIX = 'bherila-auth:oauth-client:pending-slot:';
 
+    private const string GUEST_SLOT_PREFIX = 'bherila-auth:oauth-client:pending-guest-slot:';
+
     /** @param array<string, mixed> $binding */
     public static function store(string $state, array $binding, int $ttl): void
     {
         try {
             [$cache, $store] = self::cache();
-            $limit = config('bherila-auth.oauth_client.pending_flow_max_active', 10);
-            if (! is_int($limit) || $limit < 1
-                || ! IdentityNamespace::valid($binding['identity_namespace'] ?? null)
-                || ! is_string($binding['user'] ?? null) || $binding['user'] === ''
-                || ! is_string($binding['server'] ?? null) || ! is_int($binding['started_at'] ?? null)) {
+            $limit = config('bherila-auth.oauth_client.'.(isset($binding['guest']) ? 'guest_flow_max_active' : 'pending_flow_max_active'), 10);
+            if (! is_int($limit) || $limit < 1 || ! self::admissible($binding) || ! is_int($binding['started_at'] ?? null)) {
                 self::unavailable();
             }
             $expires = $binding['started_at'] + $ttl;
@@ -129,13 +128,11 @@ final class PendingFlowCache
                 }
                 // Only genuinely legacy bindings omit all admission metadata.
                 // They are accepted later solely in the declared legacy realm.
-                if (! array_key_exists('identity_namespace', $binding)
+                if (! array_key_exists('identity_namespace', $binding) && ! array_key_exists('guest', $binding)
                     && ! array_key_exists('admission_slot', $binding) && ! array_key_exists('expires_at', $binding)) {
                     return $binding;
                 }
-                if (! IdentityNamespace::valid($binding['identity_namespace'] ?? null)
-                    || ! is_string($binding['user'] ?? null) || $binding['user'] === ''
-                    || ! is_string($binding['server'] ?? null)
+                if (! self::admissible($binding)
                     || ! is_int($binding['admission_slot'] ?? null) || $binding['admission_slot'] < 0
                     || ! is_int($binding['expires_at'] ?? null)
                     || $binding['expires_at'] <= Carbon::now()->getTimestamp()) {
@@ -183,9 +180,34 @@ final class PendingFlowCache
         return [$cache, $store];
     }
 
+    /**
+     * Whether a binding names exactly one quota owner: a person in a realm for a connect
+     * flow, or a browser digest and no person for a guest sign-in flow.
+     *
+     * @param  array<string, mixed>  $binding
+     */
+    private static function admissible(array $binding): bool
+    {
+        if (! is_string($binding['server'] ?? null)) {
+            return false;
+        }
+        if (($binding['guest'] ?? null) !== null) {
+            return GuestFlowBinding::isDigest($binding['guest']) && ($binding['user'] ?? null) === null;
+        }
+
+        return IdentityNamespace::valid($binding['identity_namespace'] ?? null)
+            && is_string($binding['user'] ?? null) && $binding['user'] !== '';
+    }
+
     /** @param array<string, mixed> $binding */
     private static function slotKey(array $binding, int $slot): string
     {
+        // One guest quota per browser, across servers: its own prefix, so no person's
+        // identifier can name a browser's slots.
+        if (($binding['guest'] ?? null) !== null) {
+            return self::GUEST_SLOT_PREFIX.$binding['guest'].':'.$slot;
+        }
+
         // PHP's fixed string tuple encoding preserves even binary local IDs;
         // JSON would silently narrow the existing raw identifier contract.
         return self::SLOT_PREFIX.hash('sha256', serialize([

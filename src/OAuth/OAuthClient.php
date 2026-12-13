@@ -4,6 +4,7 @@ namespace BWH\Auth\OAuth;
 
 use BWH\Auth\OAuth\Client\AuthorizationServer;
 use BWH\Auth\OAuth\Client\AuthorizationServerMetadata;
+use BWH\Auth\OAuth\Client\GuestFlowBinding;
 use BWH\Auth\OAuth\Client\OAuthHttpTransport;
 use BWH\Auth\OAuth\Client\PendingFlow;
 use BWH\Auth\OAuth\Impersonation\ImpersonationCallback;
@@ -19,6 +20,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use LogicException;
 use SensitiveParameter;
 use Stringable;
 use Symfony\Component\HttpFoundation\HeaderUtils;
@@ -33,6 +35,10 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
  * server (and exact issuer) it was sent to, the callback, the resource and the verifier.
  * A response is checked against all of them, and against RFC 9207 `iss`, before its code is
  * exchanged. Named flows live in cache; the sign-in provider retains its session binding.
+ *
+ * A named server can also sign a guest in ({@see redirectForSignIn()},
+ * {@see signInFromCallback()}): that flow is bound to a random value in the browser's
+ * session instead of a person, and is a separate kind of flow from a connect flow.
  */
 final class OAuthClient
 {
@@ -107,10 +113,46 @@ final class OAuthClient
 
     public function redirect(Request $request, ?AuthenticationRequirement $requirement = null): RedirectResponse
     {
+        return $this->startFlow($request, $requirement, signIn: false);
+    }
+
+    /**
+     * Start a sign-in through this named server for a guest (federated sign-in).
+     *
+     * Opt-in, and separate from {@see redirect()}, which still needs a signed-in person. The
+     * flow is bound to a random value kept in this browser's session (it survives
+     * `session()->regenerate()` and ends with `invalidate()`), expires after
+     * `oauth_client.guest_flow_ttl`, and can only be completed by a guest in the same browser
+     * through {@see signInFromCallback()}. Starts are limited per browser
+     * (`guest_flow_max_active`) and per address (`guest_flow_starts_per_minute`): a 429.
+     *
+     * Nothing is read from the request's query or body, so an application's own pending
+     * authorization request (its `state`, PKCE challenge or `nonce`) never reaches this server.
+     *
+     * @throws LogicException for the sign-in provider's own client, which uses redirect()
+     */
+    public function redirectForSignIn(Request $request, ?AuthenticationRequirement $requirement = null): RedirectResponse
+    {
+        return $this->startFlow($request, $requirement, signIn: true);
+    }
+
+    private function startFlow(Request $request, ?AuthenticationRequirement $requirement, bool $signIn): RedirectResponse
+    {
         $server = $this->authorizationServer();
-        $user = $this->userKey($request);
-        abort_unless($server->isDefault() || ($user !== null && $user !== ''), 403, 'Sign in before connecting an authorization server.');
-        $namespace = $server->isDefault() ? null : IdentityNamespace::resolve($request, $request->user());
+        $guest = null;
+        if ($signIn) {
+            self::namedOnly($server);
+            abort_unless($request->user() === null, 403, 'Sign out before signing in through another provider.');
+            // The identity is read after the code is spent: refuse a server that cannot give one now.
+            $server->endpoint('identity_path');
+            GuestFlowBinding::throttle($request);
+            $guest = GuestFlowBinding::issue($request->session());
+            [$user, $namespace] = [null, null];
+        } else {
+            $user = $this->userKey($request);
+            abort_unless($server->isDefault() || ($user !== null && $user !== ''), 403, 'Sign in before connecting an authorization server.');
+            $namespace = $server->isDefault() ? null : IdentityNamespace::resolve($request, $request->user());
+        }
         $state = Str::random(40);
         $verifier = Str::random(96);
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
@@ -128,6 +170,7 @@ final class OAuthClient
             scope: $server->value('scope'),
             requirement: $requirement === null || $requirement->isEmpty() ? null : $requirement,
             identityNamespace: $namespace,
+            guest: $guest,
         );
 
         $authorize = $server->endpoint('authorize_path');
@@ -166,10 +209,10 @@ final class OAuthClient
     }
 
     /** @return array{OAuthTokens, PendingFlow} */
-    private function exchangeCallback(Request $request): array
+    private function exchangeCallback(Request $request, bool $signIn = false): array
     {
         $server = $this->authorizationServer();
-        [$flow, $code] = $this->verifiedResponse($request, $server);
+        [$flow, $code] = $this->verifiedResponse($request, $server, $signIn);
 
         return [$this->requestTokens($server, $flow->issuer, $flow->resource, [
             'grant_type' => 'authorization_code',
@@ -229,7 +272,47 @@ final class OAuthClient
 
     public function identityFromCallback(Request $request): OAuthIdentity
     {
-        [$tokens, $flow] = $this->exchangeCallback($request);
+        return $this->resolveIdentity($request, signIn: false)[0];
+    }
+
+    /**
+     * Complete a guest sign-in started with {@see redirectForSignIn()} and return who the
+     * server says signed in: its exact issuer and the identity its identity endpoint reports.
+     *
+     * Every check of {@see tokensFromCallback()} applies (single-use `state`, expiry, server,
+     * callback, RFC 9207 `iss`), with the person check replaced by: the flow was started as a
+     * guest sign-in, nobody is signed in now, and this browser's session holds the value the
+     * flow was bound to. A connect flow is refused here, and a guest flow is refused by
+     * tokensFromCallback() and identityFromCallback(). Regenerate the session when you sign
+     * the person in.
+     *
+     * The upstream tokens are dropped once the identity has been read unless `$withTokens` is
+     * true; the package stores neither. Never pass the upstream issuer, subject, code or
+     * tokens on to a downstream client.
+     *
+     * @throws OAuthCallbackRejected (403) when the response is refused
+     * @throws OAuthTokenRequestFailed (502) when the server does not return a usable token
+     * @throws LogicException for the sign-in provider's own client
+     */
+    public function signInFromCallback(Request $request, bool $withTokens = false): FederatedIdentity
+    {
+        self::namedOnly($this->authorizationServer());
+        [$identity, $tokens] = $this->resolveIdentity($request, signIn: true);
+
+        return new FederatedIdentity($tokens->server, $tokens->issuer, $identity, $withTokens ? $tokens : null);
+    }
+
+    private static function namedOnly(AuthorizationServer $server): void
+    {
+        if ($server->isDefault()) {
+            throw new LogicException('Guest sign-in flows are for named authorization servers; the sign-in provider uses redirect() and identityFromCallback().');
+        }
+    }
+
+    /** @return array{OAuthIdentity, OAuthTokens} */
+    private function resolveIdentity(Request $request, bool $signIn): array
+    {
+        [$tokens, $flow] = $this->exchangeCallback($request, $signIn);
 
         $url = $this->authorizationServer()->endpoint('identity_path');
         $request = Http::acceptJson()->withToken($tokens->accessToken);
@@ -255,13 +338,13 @@ final class OAuthClient
         // A provider-issued "view as" (docs/impersonation.md), for the sign-in to accept or refuse.
         app(ImpersonationCallback::class)->capture($this->server === null ? $identityResponse->json() : null);
 
-        return $identity;
+        return [$identity, $tokens];
     }
 
     /**
      * @return array{PendingFlow, string}
      */
-    private function verifiedResponse(Request $request, AuthorizationServer $server): array
+    private function verifiedResponse(Request $request, AuthorizationServer $server, bool $signIn = false): array
     {
         $query = $request->query;
         $flow = PendingFlow::pull(
@@ -301,12 +384,26 @@ final class OAuthClient
         if (! $server->isDefault() && $request->getBaseUrl().$request->getPathInfo() !== $server->callbackPath()) {
             throw $reject(OAuthCallbackFailure::CallbackMismatch);
         }
-        $user = $this->userKey($request);
-        if ((! $server->isDefault() && ($user === null || $user === '')) || ($flow->userBound && $flow->user !== $user)) {
-            throw $reject(OAuthCallbackFailure::UserMismatch);
-        }
-        if (! $server->isDefault() && $flow->identityNamespace !== IdentityNamespace::resolve($request, $request->user())) {
-            throw $reject(OAuthCallbackFailure::UserMismatch);
+        if ($signIn) {
+            // A guest sign-in: started as one, still nobody signed in, and the same browser.
+            // A connect flow never completes here, whoever is asking.
+            if ($flow->guest === null || $request->user() !== null) {
+                throw $reject(OAuthCallbackFailure::UserMismatch);
+            }
+            if (! GuestFlowBinding::matches($request->session(), $flow->guest)) {
+                throw $reject(OAuthCallbackFailure::BrowserMismatch);
+            }
+        } else {
+            $user = $this->userKey($request);
+            // A guest sign-in flow has no person: it never completes as a connect flow.
+            if ($flow->guest !== null
+                || (! $server->isDefault() && ($user === null || $user === ''))
+                || ($flow->userBound && $flow->user !== $user)) {
+                throw $reject(OAuthCallbackFailure::UserMismatch);
+            }
+            if (! $server->isDefault() && $flow->identityNamespace !== IdentityNamespace::resolve($request, $request->user())) {
+                throw $reject(OAuthCallbackFailure::UserMismatch);
+            }
         }
 
         // RFC 9207 §2.4: an `iss` that is present must be the issuer the request went to, on
