@@ -1058,6 +1058,10 @@ To sign a guest in through a named server (federated sign-in), opt in with
 value held in the browser's session, limited per browser and per address, and returns the
 upstream issuer and identity without its tokens. See
 [guest sign-in through a named server](docs/oauth-authorization-servers.md#guest-sign-in-through-a-named-server).
+A person already signed in can sign in there again without being signed out
+(`->redirectForReauthentication()` and `->reauthenticateFromCallback()`), bound to both the
+browser and that person: see
+[re-authentication](docs/oauth-authorization-servers.md#re-authentication-through-a-named-server).
 Named pending flows live in a shared cache,
 independently of concurrent session saves, and are bound to their person, server, issuer,
 callback, resource and verifier. They are consumed once under an atomic cache lock before any

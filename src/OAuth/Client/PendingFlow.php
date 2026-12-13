@@ -11,8 +11,8 @@ use Illuminate\Support\Carbon;
  * An authorization request that has not yet been answered.
  *
  * It records the server and exact issuer, callback, resource, PKCE verifier, required `iss`,
- * signed-in person (or, for a guest sign-in, the starting browser), start time and requested
- * scope. Named-server flows live in the configured
+ * signed-in person (and, for a guest sign-in or a re-authentication, the starting browser),
+ * start time and requested scope. Named-server flows live in the configured
  * cache independently of session saves, and are consumed under a cache lock before any check
  * or token exchange. Sign-in flows retain their legacy session keys and behavior.
  *
@@ -39,8 +39,10 @@ final readonly class PendingFlow
         public ?string $scope = null,
         public ?AuthenticationRequirement $requirement = null,
         public ?string $identityNamespace = null,
-        /** The digest of the starting browser's {@see GuestFlowBinding}, for a guest sign-in flow only. */
+        /** The digest of the starting browser's {@see GuestFlowBinding}, for a browser-bound flow only. */
         public ?string $guest = null,
+        /** A signed-in person signing in again through the server: browser-bound and person-bound. */
+        public bool $reauthentication = false,
     ) {}
 
     public function store(Session $session, string $state): void
@@ -58,8 +60,9 @@ final readonly class PendingFlow
         PendingFlowCache::store($state, $this->binding() + [
             'verifier' => $this->verifier,
             'identity_namespace' => $this->identityNamespace,
-            // Only guest flows carry the key, so a connect flow's entry is unchanged.
+            // Only browser-bound flows carry these keys, so a connect flow's entry is unchanged.
             ...($this->guest === null ? [] : ['guest' => $this->guest]),
+            ...($this->reauthentication ? ['reauthentication' => true] : []),
         ], self::ttl($this->guest !== null));
     }
 
@@ -134,9 +137,15 @@ final readonly class PendingFlow
             return null;
         }
 
-        // A guest flow has a browser digest and no person; anything else is not a flow.
+        // A guest sign-in has a browser digest and no person; a re-authentication has both.
+        // Anything else is not a flow.
         $guest = $binding['guest'] ?? null;
-        if ($guest !== null && (! GuestFlowBinding::isDigest($guest) || $binding['user'] !== null)) {
+        $reauthentication = $binding['reauthentication'] ?? false;
+        if (! is_bool($reauthentication)
+            || ($reauthentication && ($guest === null || $binding['user'] === null || $binding['user'] === ''))) {
+            return null;
+        }
+        if ($guest !== null && (! GuestFlowBinding::isDigest($guest) || ($binding['user'] !== null) !== $reauthentication)) {
             return null;
         }
 
@@ -160,6 +169,7 @@ final readonly class PendingFlow
             requirement: $requirement,
             identityNamespace: $binding['identity_namespace'] ?? IdentityNamespace::LEGACY,
             guest: $guest,
+            reauthentication: $reauthentication,
         );
     }
 
