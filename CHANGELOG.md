@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.1 - 2026-12-13
 
 - Added `bherila-auth:publish-icon` to send a public PNG to the configured identity
   provider and optional `ApplicationArtwork` helpers for signed-in switcher metadata
