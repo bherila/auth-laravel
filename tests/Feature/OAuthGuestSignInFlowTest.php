@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Tests\Feature;
 
+use BWH\Auth\OAuth\Client\GuestFlowBinding;
 use BWH\Auth\OAuth\FederatedIdentity;
 use BWH\Auth\OAuth\OAuthCallbackFailure;
 use BWH\Auth\OAuth\OAuthCallbackRejected;
@@ -296,6 +297,35 @@ class OAuthGuestSignInFlowTest extends TestCase
                 $this->assertStringContainsString('named authorization servers', $refused->getMessage());
             }
         }
+    }
+
+    public function test_overlapping_first_starts_in_one_session_share_a_binding(): void
+    {
+        // Two requests in one session, neither yet holding a binding, each start a flow from
+        // its own snapshot of the session. Only one snapshot's save can land; the other
+        // tab's flow must still complete.
+        $firstTab = $this->browser();
+        $secondTab = new Store('synthetic-session', new ArraySessionHandler(120), $firstTab->getId());
+        $secondTab->start();
+        $secondTab->put('unrelated', 'synthetic-value');
+
+        $north = $this->start($firstTab, 'north');
+        $south = $this->start($secondTab, 'south');
+        $this->assertSame($firstTab->get(GuestFlowBinding::SESSION_KEY), $secondTab->get(GuestFlowBinding::SESSION_KEY));
+
+        // Whichever save landed, both flows complete from it.
+        $this->assertSame('north-subject-1', $this->complete($secondTab, 'north', $north['state'])->identity->subject);
+        $this->assertSame('south-subject-9', $this->complete($secondTab, 'south', $south['state'])->identity->subject);
+    }
+
+    public function test_a_different_session_derives_a_different_binding(): void
+    {
+        $one = $this->browser();
+        $two = $this->browser();
+        $this->start($one, 'north');
+        $this->start($two, 'north');
+
+        $this->assertNotSame($one->get(GuestFlowBinding::SESSION_KEY), $two->get(GuestFlowBinding::SESSION_KEY));
     }
 
     public function test_two_tabs_run_flows_to_different_servers_at_once(): void

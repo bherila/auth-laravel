@@ -10,8 +10,9 @@ the first entry here is in the git history.
   `OAuthClient::redirectForSignIn($request)` starts it for a signed-out visitor and
   `signInFromCallback($request)` returns a `FederatedIdentity` (server, exact issuer and the
   `OAuthIdentity` from the server's `identity_path`), without the upstream tokens unless
-  `withTokens: true`. The pending flow stays in the named-flow cache and is bound to a random
-  value in the browser's session, which survives `session()->regenerate()` and ends with
+  `withTokens: true`. The pending flow stays in the named-flow cache and is bound to a value
+  in the browser's session (an HMAC of the session id when first created, so tabs that start
+  at once agree), which survives `session()->regenerate()` and ends with
   `invalidate()`. A guest flow completes only for a guest in the browser that started it
   (`browser_mismatch`, a new `OAuthCallbackFailure` case, otherwise), never through
   `tokensFromCallback()` or `identityFromCallback()`, and a connect flow never completes as a

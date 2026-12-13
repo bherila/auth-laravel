@@ -360,8 +360,14 @@ like `redirect()`.
 ### What binds a guest flow
 
 A guest has no user key, so the flow is bound to the browser instead. The first start puts a
-random 64-character value in the Laravel session (`oauth.guest_flow_binding`), and the cached
-flow records its SHA-256 digest. The callback compares digests in constant time.
+64-character value in the Laravel session (`oauth.guest_flow_binding`), and the cached flow
+records its SHA-256 digest. The callback compares digests in constant time.
+
+- The value is an HMAC of the session id at the time it is created, keyed with the application
+  key. Two tabs that start their first flow at the same moment each save their own snapshot of
+  the session, so a random value would leave one tab's flow bound to a value the other tab's
+  save overwrote. Both compute the same value instead. Without the application key the value
+  can't be derived from a session id.
 
 - It is not the session id. `session()->regenerate()` at sign-in keeps the value, so a second
   tab's flow still completes; `session()->invalidate()` (sign-out) removes it, and flows

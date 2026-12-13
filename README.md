@@ -1055,7 +1055,7 @@ To call other applications' APIs for a person, configure each as an entry of
 user at both redirect and callback; guest sign-in through the default provider is unchanged.
 To sign a guest in through a named server (federated sign-in), opt in with
 `->redirectForSignIn($request)` and `->signInFromCallback($request)`: the flow is bound to a
-random value in the browser's session, limited per browser and per address, and returns the
+value held in the browser's session, limited per browser and per address, and returns the
 upstream issuer and identity without its tokens. See
 [guest sign-in through a named server](docs/oauth-authorization-servers.md#guest-sign-in-through-a-named-server).
 Named pending flows live in a shared cache,

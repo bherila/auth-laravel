@@ -13,8 +13,13 @@ use Throwable;
 /**
  * What ties a signed-out browser to the named-server sign-in flows it started.
  *
- * A random value is kept in the Laravel session, not derived from the session id: sign-in
- * regenerates the id, while `regenerate()` keeps session data and `invalidate()` flushes it.
+ * A value is kept in the Laravel session, not recomputed from the session id on each use:
+ * sign-in regenerates the id, while `regenerate()` keeps session data and `invalidate()`
+ * flushes it. The value is created once, as an HMAC of the session id under the
+ * application key, so that overlapping first starts in one session (two tabs at once,
+ * each saving its own session snapshot) create the same value and whichever save lands
+ * last cannot strand the other tab's flow. Without the application key, nobody can derive
+ * it from a session id.
  * Only its SHA-256 digest leaves the session (into the pending flow and the quota key), so
  * the cache alone cannot complete a flow, and digests are compared in constant time.
  *
@@ -31,7 +36,7 @@ final class GuestFlowBinding
     {
         $value = $session->get(self::SESSION_KEY);
         if (! self::wellFormed($value)) {
-            $value = Str::random(64);
+            $value = self::initialValue($session);
             $session->put(self::SESSION_KEY, $value);
         }
 
@@ -76,6 +81,21 @@ final class GuestFlowBinding
                 'Retry-After' => (string) $retryAfter, 'Cache-Control' => 'private, no-store',
             ]);
         }
+    }
+
+    /**
+     * Deterministic for a session id, so concurrent first starts in one session agree. Falls
+     * back to a random value only when the application has no key, which Laravel's own
+     * encrypted cookies already refuse.
+     */
+    private static function initialValue(Session $session): string
+    {
+        $key = config('app.key');
+        if (! is_string($key) || $key === '' || $session->getId() === '') {
+            return Str::random(64);
+        }
+
+        return hash_hmac('sha256', 'bherila-auth:guest-flow-binding:v1:'.$session->getId(), $key);
     }
 
     private static function wellFormed(mixed $value): bool
