@@ -1145,6 +1145,48 @@ Bind `BWH\Auth\Contracts\AuthUserPolicy` when an app needs custom login gates or
 
 Bind `BWH\Auth\Contracts\AuthAuditLogger` only when an app wants to override the built-in audit behavior (for example, to mirror events into its own broader audit table). Most apps should instead use the database driver described below.
 
+#### Optional launcher icons
+
+If the identity provider supports application artwork, the application can publish
+its own public icon using its existing confidential sign-in client. Run the command
+when the artwork changes. Choose a local square PNG, 16–512 pixels per side, up to
+128 KiB. The command prints the digest of the provider's stored image.
+
+```sh
+php artisan bherila-auth:publish-icon public/icon.png
+```
+
+To display icons, register your own routes. Load the private switcher response
+when the user opens the menu or after the page renders. Keep the login callback
+and initial page on the standard local helper. For example, use a session route
+for the menu and a stateless route for the public images.
+
+```php
+use BWH\Auth\OAuth\ApplicationArtwork;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/switcher', function (Request $request, ApplicationArtwork $icons) {
+    return response()->json(['switcher' => $icons->switcher($request)])
+        ->header('Cache-Control', 'private, no-store');
+})->middleware(['web', 'auth']);
+
+// In a stateless route file mounted at /api.
+Route::get('/application-icons/{digest}.png', [ApplicationArtwork::class, 'icon'])
+    ->where('digest', '[a-f0-9]{64}');
+```
+
+The optional `artwork` map is keyed by normalized launch URL. The helper requests
+only the first 32 unique eligible HTTPS destinations in the signed-in snapshot.
+It caches metadata for five minutes and keeps the links usable if artwork is
+unavailable. If your routes have a different prefix, pass the root-relative image
+directory as the second argument to `switcher()`, such as `'/identity/icons'`.
+
+Only the upload and metadata requests send client credentials. The image route
+fetches public PNGs from the configured provider, checks the size, content type
+and SHA-256 digest, and serves immutable same-origin images. No package routes
+are registered for this feature.
+
 ### canLogin() — the single gate for account state
 
 `AuthUserPolicy::canLogin()` is the **single source of truth** for "is this account allowed to proceed through any login flow." The default implementation duck-types `$user->canLogin()` and falls back to checking `$user->is_disabled`. Apps with additional account-state columns (e.g. `approved_at`, `email_verified_at`, or a role whitelist) must bind a custom policy and encode **all** conditions in `canLogin()`. It gates the identity-provider callback too, so never use it to mean "not bound to the provider". That is [`LocalCredentialPolicy`](docs/relying-party-login.md#local-credentials-for-provider-bound-accounts):
