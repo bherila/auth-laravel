@@ -419,8 +419,8 @@ public function callback(Request $request, OAuthClient $oauth): RedirectResponse
 ```
 
 The flow is bound to the browser, with the same value as a guest flow, and to the signed-in
-person's user key. It completes only through `reauthenticateFromCallback()`, for the same
-person in the same browser; any other callback method refuses it as `user_mismatch`, and
+person's user key and identity namespace, as a connect flow is. It completes only through
+`reauthenticateFromCallback()`, for the same person in the same realm and browser; any other callback method refuses it as `user_mismatch`, and
 `reauthenticateFromCallback()` refuses a guest sign-in or a connect flow the same way. It
 counts against the browser's guest quota and the address start limit, and expires after
 `guest_flow_ttl`. A guest calling `redirectForReauthentication()` gets a 403 and nothing is

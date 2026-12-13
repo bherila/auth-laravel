@@ -137,12 +137,13 @@ final readonly class PendingFlow
             return null;
         }
 
-        // A guest sign-in has a browser digest and no person; a re-authentication has both.
-        // Anything else is not a flow.
+        // A guest sign-in has a browser digest and no person; a re-authentication has both, and
+        // the person's realm. Anything else is not a flow.
         $guest = $binding['guest'] ?? null;
         $reauthentication = $binding['reauthentication'] ?? false;
         if (! is_bool($reauthentication)
-            || ($reauthentication && ($guest === null || $binding['user'] === null || $binding['user'] === ''))) {
+            || ($reauthentication && ($guest === null || $binding['user'] === null || $binding['user'] === ''
+                || ! IdentityNamespace::valid($binding['identity_namespace'] ?? null)))) {
             return null;
         }
         if ($guest !== null && (! GuestFlowBinding::isDigest($guest) || ($binding['user'] !== null) !== $reauthentication)) {

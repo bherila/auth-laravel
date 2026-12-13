@@ -197,7 +197,7 @@ final class PendingFlowCache
 
             return GuestFlowBinding::isDigest($binding['guest'])
                 && (($binding['reauthentication'] ?? false) === true
-                    ? is_string($user) && $user !== ''
+                    ? is_string($user) && $user !== '' && IdentityNamespace::valid($binding['identity_namespace'] ?? null)
                     : $user === null);
         }
         if (array_key_exists('reauthentication', $binding)) {

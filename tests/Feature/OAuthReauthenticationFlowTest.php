@@ -4,11 +4,13 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\OAuth\AuthenticationRequirement;
 use BWH\Auth\OAuth\FederatedIdentity;
+use BWH\Auth\OAuth\IdentityNamespaceResolver;
 use BWH\Auth\OAuth\OAuthCallbackFailure;
 use BWH\Auth\OAuth\OAuthCallbackRejected;
 use BWH\Auth\OAuth\OAuthClient;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Auth\GenericUser;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
@@ -83,6 +85,25 @@ class OAuthReauthenticationFlowTest extends TestCase
             $this->assertRejected(OAuthCallbackFailure::UserMismatch, fn () => $this->complete($browser, 'north', $query['state'], $user));
         }
         Http::assertNothingSent();
+    }
+
+    public function test_the_same_id_in_another_realm_of_the_same_browser_is_another_person(): void
+    {
+        $this->app->instance(IdentityNamespaceResolver::class, new class implements IdentityNamespaceResolver
+        {
+            public function resolve(Request $request, Authenticatable $account): string
+            {
+                return $request->attributes->get('trusted_realm');
+            }
+        });
+        $browser = $this->browser();
+        $query = $this->start($browser, 'north', 7, realm: 'guard:web:tenant:a');
+
+        $this->assertRejected(OAuthCallbackFailure::UserMismatch, fn () => $this->complete($browser, 'north', $query['state'], 7, realm: 'guard:admin:tenant:b'));
+        Http::assertNothingSent();
+
+        $query = $this->start($browser, 'north', 7, realm: 'guard:web:tenant:a');
+        $this->assertSame('north-subject-1', $this->complete($browser, 'north', $query['state'], 7, realm: 'guard:web:tenant:a')->identity->subject);
     }
 
     public function test_another_browser_or_an_invalidated_session_is_refused(): void
@@ -160,7 +181,7 @@ class OAuthReauthenticationFlowTest extends TestCase
     public function test_a_tampered_cache_entry_cannot_authorize_a_callback(): void
     {
         $browser = $this->browser();
-        $changes = [['user' => null], ['user' => '8'], ['reauthentication' => 'yes'], ['reauthentication' => false], ['guest' => null], ['guest' => 'not-a-digest']];
+        $changes = [['user' => null], ['user' => '8'], ['reauthentication' => 'yes'], ['reauthentication' => false], ['guest' => null], ['guest' => 'not-a-digest'], ['identity_namespace' => null], ['identity_namespace' => 'guard:admin:tenant:b']];
         foreach ($changes as $change) {
             $query = $this->start($browser, 'north', 7);
             $key = 'bherila-auth:oauth-client:pending-flow:'.hash('sha256', $query['state']);
@@ -206,9 +227,12 @@ class OAuthReauthenticationFlowTest extends TestCase
     }
 
     /** @param  array<string, string>  $query */
-    private function request(Store $browser, string $uri, ?int $user, array $query = []): Request
+    private function request(Store $browser, string $uri, ?int $user, array $query = [], ?string $realm = null): Request
     {
         $request = Request::create($uri, 'GET', $query, server: ['REMOTE_ADDR' => '198.51.100.4']);
+        if ($realm !== null) {
+            $request->attributes->set('trusted_realm', $realm);
+        }
         $request->setLaravelSession($browser);
         $request->setUserResolver(fn (): ?GenericUser => $user === null ? null : new GenericUser(['id' => $user]));
 
@@ -216,25 +240,25 @@ class OAuthReauthenticationFlowTest extends TestCase
     }
 
     /** @return array<string, string> */
-    private function start(Store $browser, string $server, ?int $user, ?AuthenticationRequirement $requirement = null): array
+    private function start(Store $browser, string $server, ?int $user, ?AuthenticationRequirement $requirement = null, ?string $realm = null): array
     {
         $response = app(OAuthClient::class)->forServer($server)
-            ->redirectForReauthentication($this->request($browser, "https://client.example.test/sign-in/{$server}", $user), $requirement);
+            ->redirectForReauthentication($this->request($browser, "https://client.example.test/sign-in/{$server}", $user, realm: $realm), $requirement);
         parse_str((string) parse_url($response->getTargetUrl(), PHP_URL_QUERY), $query);
 
         return $query;
     }
 
-    private function callbackRequest(Store $browser, string $server, string $state, ?int $user): Request
+    private function callbackRequest(Store $browser, string $server, string $state, ?int $user, ?string $realm = null): Request
     {
         return $this->request($browser, "https://client.example.test/sign-in/{$server}/callback", $user, [
             'state' => $state, 'code' => 'synthetic-code', 'iss' => $server === 'north' ? self::NORTH : self::EAST,
-        ]);
+        ], $realm);
     }
 
-    private function complete(Store $browser, string $server, string $state, ?int $user): FederatedIdentity
+    private function complete(Store $browser, string $server, string $state, ?int $user, ?string $realm = null): FederatedIdentity
     {
-        return app(OAuthClient::class)->forServer($server)->reauthenticateFromCallback($this->callbackRequest($browser, $server, $state, $user));
+        return app(OAuthClient::class)->forServer($server)->reauthenticateFromCallback($this->callbackRequest($browser, $server, $state, $user, $realm));
     }
 
     private function assertRejected(OAuthCallbackFailure $reason, callable $operation): OAuthCallbackRejected

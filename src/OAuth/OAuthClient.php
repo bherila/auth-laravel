@@ -168,15 +168,18 @@ final class OAuthClient
             if ($reauthentication) {
                 $user = $this->userKey($request);
                 abort_unless($user !== null && $user !== '', 403, 'Sign in before signing in again through another provider.');
+                // Bound to the person's realm too, as a connect flow is: equal ids in two realms
+                // are two people, even in one browser.
+                $namespace = IdentityNamespace::resolve($request, $request->user());
             } else {
                 abort_unless($request->user() === null, 403, 'Sign out before signing in through another provider.');
                 $user = null;
+                $namespace = null;
             }
             // The identity is read after the code is spent: refuse a server that cannot give one now.
             $server->endpoint('identity_path');
             GuestFlowBinding::throttle($request);
             $guest = GuestFlowBinding::issue($request->session());
-            $namespace = null;
         } else {
             $user = $this->userKey($request);
             abort_unless($server->isDefault() || ($user !== null && $user !== ''), 403, 'Sign in before connecting an authorization server.');
@@ -442,7 +445,8 @@ final class OAuthClient
                 // A re-authentication: started as one, by the person signed in now.
                 $user = $this->userKey($request);
                 if (! $flow->reauthentication || $flow->guest === null
-                    || $user === null || $user === '' || $flow->user !== $user) {
+                    || $user === null || $user === '' || $flow->user !== $user
+                    || $flow->identityNamespace !== IdentityNamespace::resolve($request, $request->user())) {
                     throw $reject(OAuthCallbackFailure::UserMismatch);
                 }
             } elseif ($flow->guest === null || $flow->reauthentication || $request->user() !== null) {
