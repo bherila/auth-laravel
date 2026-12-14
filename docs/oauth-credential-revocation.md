@@ -112,8 +112,6 @@ Migration rollback preserves the revocation tables; removing them is an explicit
 retirement decision after all associated grants expire. Token purge retention and
 dynamic-client pruning keep their existing application policies.
 
-Ship this opt-in API as v0.27.0 after its PR is approved and merged. Publish a
-signed annotated tag through the existing Release workflow (signature check,
-GitHub release, Packagist update). Consumers can require `^0.27.0` and commit the
-exact resolved `composer.lock` reference. No development path repository or
-unreleased branch should reach a deployed consumer.
+This opt-in API shipped in v0.27.0. Consumers commit the exact resolved
+`composer.lock` reference. No development path repository or unreleased branch
+should reach a deployed consumer.
