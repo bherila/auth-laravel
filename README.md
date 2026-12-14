@@ -15,7 +15,8 @@ Includes:
 - [Shared identity-provider sign-in](docs/relying-party-login.md): the login controller, subject-bound account
   resolution, `oauth:bind-subject`, the binding-column migration and the opt-in local-credential policy
 - Opt-in [provider browser-session generation verification](docs/provider-session-verification.md), with a
-  [recorded cutover](docs/provider-identity-cutover.md) that keeps enforcement on whatever the configuration says
+  [recorded cutover](docs/provider-identity-cutover.md) that keeps enforcement on whatever the configuration says,
+  and [status-check retries and outage diagnostics](docs/provider-status-outages.md)
 - Opt-in [provider profile refresh](docs/provider-profile-refresh.md): a central name or email change reaches a
   signed-in session before the next sign-in, read with a credential bound to that person's own sign-in
 - Opt-in [identity tombstone consumption](docs/identity-tombstones.md): apply the identity provider's deletions
@@ -237,9 +238,9 @@ php artisan vendor:publish --tag=bherila-auth-migrations
 php artisan migrate
 ```
 
-Routes are auto-registered by `BWH\\Auth\\AuthServiceProvider`; consuming apps should not copy or publish package route files. Publishable assets are limited to config, migrations, and optional mail views.
+Routes are auto-registered by `BWH\\Auth\\AuthServiceProvider`; consuming apps should not copy or publish package route files. Publishable assets are limited to config, migrations, and optional views.
 
-Publish mail views only if the consuming app wants to customize the package email templates:
+Publish views only if the consuming app wants to customize the package email templates or its small server-rendered pages:
 
 ```sh
 php artisan vendor:publish --tag=bherila-auth-views
@@ -392,7 +393,7 @@ limit them in the application.
 
 This package owns Laravel services, API routes, database migrations, controllers, and auth mailables. It intentionally does not ship application page Blade wrappers or Vite entrypoints. Each consuming app should create its own Blade pages and Vite entrypoints, then mount the shared `bwh-auth` React components where useful.
 
-The package does include Markdown Blade templates for its mailables under `bherila-auth::emails.*`. Those are email templates, not page wrappers, and can be published/overridden with `php artisan vendor:publish --tag=bherila-auth-views`.
+The package does include Markdown Blade templates for its mailables under `bherila-auth::emails.*`, and the few pages its own emailed or printed links open (`two-factor-confirm`, `two-factor-report`, `two-factor-reported`, `sign-in-link-confirm`, `sign-in-link-unavailable`), the OAuth consent screen (`oauth.authorize`) and the view-as banner partial (`view-as-banner`). Those are not page wrappers, and can be published/overridden with `php artisan vendor:publish --tag=bherila-auth-views`.
 
 ## Password reset integration
 
@@ -680,7 +681,7 @@ The smallest MCP server configuration is conceptually:
     'scopes' => [
         'mcp:use' => 'Connect through MCP',
     ],
-'resource_required_scopes' => ['mcp:use'],
+    'resource_required_scopes' => ['mcp:use'],
 ],
 ```
 
@@ -1217,10 +1218,13 @@ $this->app->bind(AuthUserPolicy::class, AppUserPolicy::class);
 
 The package calls `canLogin()` automatically from:
 
-- `RequireActiveUser` middleware, applied to all package audit-log routes
+- `RequireActiveUser` middleware, applied to the package's audit-log, password-change,
+  password-confirmation and passkey-management routes
 - `canPasskeyLogin()` in the default policy (passkey auth delegates here)
-- The 2FA `completeLogin()` path delegates through `redirectAfterLogin()`; if the user should be
-  blocked at that point, `canLogin()` must return false so the redirect sends them away from the app
+- The 2FA `completeLogin()` path, which refuses an account `canLogin()` rejects before signing it
+  in, then uses `redirectAfterLogin()` for the destination
+- The post-reset sign-in (the password still changes; no session is handed out), break-glass
+  sign-in links and `RelyingPartyLoginController`'s callback
 
 Apps must also call `canLogin()` from their own:
 
@@ -1471,7 +1475,7 @@ class LoginController
 
 ### Schema
 
-`auth_audit_log` columns: `id`, `user_id` (nullable), `acting_user_id` (nullable), `email`, `event`, `auth_method`, `succeeded`, `reason`, `ip_address` (`varbinary(16)` on MySQL / `blob` on SQLite, via `BWH\Auth\Casts\BinaryIpAddressCast`), `user_agent`, `session_id`, `is_suspicious`, `metadata` (json), timestamps. Event-name constants live on `BWH\Auth\Models\AuthAuditLog` (`EVENT_LOGIN_SUCCEEDED`, etc.). The client IP is resolved via `BWH\Auth\Support\ClientIp`, which uses Laravel's `Request::ip()` — so it only honours `X-Forwarded-*` headers from configured trusted proxies. **Apps behind Cloudflare or a load balancer must configure Laravel's TrustProxies** (in `bootstrap/app.php`) so the real client IP is recorded; otherwise forwarded headers are ignored to prevent audit-log IP spoofing.
+`auth_audit_log` columns: `id`, `user_id` (nullable), `acting_user_id` (nullable), `acting_subject` (nullable; the [view-as](docs/impersonation.md) actor, added by `2026_12_10_000000_add_acting_subject_to_auth_audit_log`), `email`, `event`, `auth_method`, `succeeded`, `reason`, `ip_address` (`varbinary(16)` on MySQL / `blob` on SQLite, via `BWH\Auth\Casts\BinaryIpAddressCast`), `user_agent`, `session_id`, `is_suspicious`, `metadata` (json), timestamps. Event-name constants live on `BWH\Auth\Models\AuthAuditLog` (`EVENT_LOGIN_SUCCEEDED`, etc.). The client IP is resolved via `BWH\Auth\Support\ClientIp`, which uses Laravel's `Request::ip()` — so it only honours `X-Forwarded-*` headers from configured trusted proxies. **Apps behind Cloudflare or a load balancer must configure Laravel's TrustProxies** (in `bootstrap/app.php`) so the real client IP is recorded; otherwise forwarded headers are ignored to prevent audit-log IP spoofing.
 
 ### Read endpoints (optional)
 
