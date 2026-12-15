@@ -3,6 +3,7 @@
 namespace BWH\Auth\Tests;
 
 use BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter;
+use BWH\Auth\OAuth\DelegatedAccess\DelegatedContract;
 use BWH\Auth\OAuth\DelegatedAccess\WorkspaceRoleSync;
 use PHPUnit\Framework\TestCase;
 
@@ -51,6 +52,11 @@ final class WorkspaceRoleSyncTest extends TestCase
         $this->assertSame('keep', $sync->reconcile('person', true, 'first', null, true)['action']);
         $this->assertSame('detach', $sync->reconcile('person', false, 'first', $claim, true)['action']);
         $this->assertCount(4, $app->writes);
+        $ids = array_column($app->writes, 'operation_id');
+        $this->assertCount(4, array_unique($ids));
+        foreach ($ids as $id) {
+            $this->assertTrue(DelegatedContract::validOperationId($id));
+        }
         $this->expectException(\LogicException::class);
         $sync->reconcile('sponsor', true, null, null, true);
     }

@@ -76,6 +76,7 @@ final readonly class WorkspaceRoleSync
             }
             $this->adapter->handle($this->actor, [
                 'operation' => 'update',
+                'operation_id' => DelegatedContract::operationId(),
                 'subject' => $subject,
                 'expected_revision' => $state['revision'],
                 'access' => ['application_admin' => false, 'workspaces' => $others],
