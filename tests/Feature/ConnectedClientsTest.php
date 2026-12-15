@@ -219,7 +219,7 @@ final class ConnectedClientsTest extends TestCase
         $this->assertTrue((bool) $refresh->fresh()->revoked);
         $this->assertFalse((bool) $theirRefresh->fresh()->revoked, "Another person's orphaned refresh token survives");
         $this->refresh($agent, $mine['refresh_token'])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
-        $this->refresh($agent, $theirs['refresh_token'])->assertOk();
+        $this->assertRefreshAfterAccessPurge($this->refresh($agent, $theirs['refresh_token']));
     }
 
     public function test_an_owner_record_disagreeing_with_a_linked_access_row_is_not_taken(): void

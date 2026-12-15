@@ -193,7 +193,7 @@ final class RateLimits
             return null;
         }
 
-        $userId = TwoFactorAttempt::query()->where('token', $token)->value('user_id');
+        $userId = TwoFactorAttempt::query()->where('token', TwoFactorAttempt::tokenIndex($token))->value('user_id');
 
         return is_scalar($userId) ? (string) $userId : null;
     }

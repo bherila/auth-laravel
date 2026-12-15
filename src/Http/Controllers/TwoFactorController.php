@@ -34,7 +34,7 @@ class TwoFactorController extends Controller
             'code' => ['required', 'string', 'size:6'],
         ]);
 
-        $attempt = TwoFactorAttempt::where('token', $validated['attempt_token'])->first();
+        $attempt = TwoFactorAttempt::where('token', TwoFactorAttempt::tokenIndex($validated['attempt_token']))->first();
 
         if (! $attempt || ! $attempt->isValid()) {
             return $this->failure($request, $attempt, 'Invalid or expired verification attempt.');
@@ -60,7 +60,7 @@ class TwoFactorController extends Controller
             'attempt_token' => ['required', 'string'],
         ]);
 
-        $attempt = TwoFactorAttempt::where('token', $validated['attempt_token'])->first();
+        $attempt = TwoFactorAttempt::where('token', TwoFactorAttempt::tokenIndex($validated['attempt_token']))->first();
         $user = $attempt?->user;
 
         // isValid() rather than the is_used/is_suspicious pair on its own: an expired
@@ -90,7 +90,7 @@ class TwoFactorController extends Controller
      */
     public function confirm(Request $request, string $token): JsonResponse|RedirectResponse|View
     {
-        $attempt = TwoFactorAttempt::where('token', $token)->first();
+        $attempt = TwoFactorAttempt::where('token', TwoFactorAttempt::tokenIndex($token))->first();
         $secret = $this->linkSecret($request);
 
         if (! $attempt || ! $attempt->isValid() || ! $attempt->matchesLinkSecret($secret)) {
@@ -115,7 +115,7 @@ class TwoFactorController extends Controller
     /** Finish the sign-in from the emailed link: the token and its link secret, once. */
     public function confirmSubmit(Request $request, string $token): JsonResponse|RedirectResponse
     {
-        $attempt = TwoFactorAttempt::where('token', $token)->first();
+        $attempt = TwoFactorAttempt::where('token', TwoFactorAttempt::tokenIndex($token))->first();
 
         if (! $attempt || ! $attempt->isValid() || ! $attempt->matchesLinkSecret($this->linkSecret($request))) {
             return $this->failure($request, $attempt, 'Invalid or expired login link. Please log in again.');
@@ -130,7 +130,7 @@ class TwoFactorController extends Controller
      */
     public function report(Request $request, string $token): JsonResponse|View
     {
-        $attempt = TwoFactorAttempt::where('token', $token)->first();
+        $attempt = TwoFactorAttempt::where('token', TwoFactorAttempt::tokenIndex($token))->first();
         $secret = $this->linkSecret($request);
         $fromEmail = $attempt !== null && $attempt->matchesLinkSecret($secret);
 
@@ -160,7 +160,7 @@ class TwoFactorController extends Controller
      */
     public function reportSubmit(Request $request, string $token): JsonResponse|View
     {
-        $attempt = TwoFactorAttempt::where('token', $token)->first();
+        $attempt = TwoFactorAttempt::where('token', TwoFactorAttempt::tokenIndex($token))->first();
         $fromEmail = $attempt !== null && $attempt->matchesLinkSecret($this->linkSecret($request));
         $user = $attempt?->user;
 

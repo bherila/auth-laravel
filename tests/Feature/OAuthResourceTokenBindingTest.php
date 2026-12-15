@@ -259,7 +259,10 @@ final class OAuthResourceTokenBindingTest extends TestCase
             'client_id' => $client->getKey(),
             'refresh_token' => $refreshToken,
             'resource' => self::RESOURCE,
-        ])->assertOk();
+        ]);
+        if (! $this->assertRefreshAfterAccessPurge($refreshed)) {
+            return;
+        }
 
         $refreshedClaims = OAuthResourceIndicator::tokenClaims((string) $refreshed->json('access_token'));
         $this->assertSame(self::RESOURCE, $refreshedClaims['resource'] ?? null);

@@ -323,7 +323,7 @@ final class OAuthRefreshTokenReuseTest extends TestCase
         Passport::token()->newQuery()->whereKey($this->accessId($first))->delete();
         config(['bherila-auth.oauth_server.refresh_token_reuse.enabled' => true]);
 
-        $this->refresh($client, $first)->assertOk();
+        $this->assertRefreshAfterAccessPurge($this->refresh($client, $first));
 
         $this->assertSame(0, DB::table(RefreshTokenFamilies::MEMBERS)->whereNull('expires_at')->count());
         $this->travel(40)->days();

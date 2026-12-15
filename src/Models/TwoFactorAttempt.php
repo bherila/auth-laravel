@@ -5,6 +5,7 @@ namespace BWH\Auth\Models;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 
 class TwoFactorAttempt extends Model
@@ -25,6 +26,9 @@ class TwoFactorAttempt extends Model
     ];
 
     protected $hidden = [
+        'token',
+        'code',
+        'challenge_ciphertext',
         'link_secret_hash',
         'recipient_hash',
     ];
@@ -34,6 +38,46 @@ class TwoFactorAttempt extends Model
         'is_suspicious' => 'boolean',
         'expires_at' => 'datetime',
     ];
+
+    /** Index the random token by digest. Only the application can open the short code and original token. */
+    public static function tokenIndex(#[\SensitiveParameter] string $token): string
+    {
+        return config('bherila-auth.two_factor.protected_storage', false) ? hash('sha256', $token) : $token;
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(static function (self $attempt): void {
+            if (! config('bherila-auth.two_factor.protected_storage', false) || ! $attempt->isDirty(['token', 'code'])) {
+                return;
+            }
+            $token = $attempt->isDirty('token') ? $attempt->attributes['token'] : $attempt->token;
+            $code = $attempt->isDirty('code') ? $attempt->attributes['code'] : $attempt->code;
+            $attempt->attributes['challenge_ciphertext'] = Crypt::encryptString(json_encode([$token, $code], JSON_THROW_ON_ERROR));
+            $attempt->attributes['token'] = self::tokenIndex($token);
+            $attempt->attributes['code'] = '';
+        });
+    }
+
+    private function challengePart(int $index, ?string $value): ?string
+    {
+        $ciphertext = $this->attributes['challenge_ciphertext'] ?? null;
+        if ($ciphertext === null) {
+            return config('bherila-auth.two_factor.protected_storage', false) && $this->exists ? null : $value;
+        }
+
+        return json_decode(Crypt::decryptString($ciphertext), true, flags: JSON_THROW_ON_ERROR)[$index];
+    }
+
+    public function getTokenAttribute(?string $value): ?string
+    {
+        return $this->challengePart(0, $value);
+    }
+
+    public function getCodeAttribute(?string $value): ?string
+    {
+        return $this->challengePart(1, $value);
+    }
 
     public function getTable(): string
     {

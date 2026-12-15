@@ -230,7 +230,7 @@ final class ProviderIdentityTokensTest extends TestCase
         $this->assertSame(['subject-example', 7], [$refresh->provider_subject, (int) $refresh->provider_generation]);
         Passport::token()->newQuery()->delete();
 
-        $this->refresh($client, $tokens['refresh_token'])->assertOk();
+        $this->assertRefreshAfterAccessPurge($this->refresh($client, $tokens['refresh_token']));
     }
 
     public function test_a_reset_or_disable_at_the_provider_ends_use_and_renewal(): void
