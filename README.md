@@ -2156,3 +2156,19 @@ $this->assertDelegatedReceiptsReplayThroughTheEndpoint($administrator, $target);
 ```
 
 The workspaces search check only confirms an empty page for it.
+
+## Workspace role synchronization
+
+A trusted local worker can use `WorkspaceRoleSync` with an application's delegated
+access adapter. Pin an authorized owner, a workspace and the lower roles eligible
+for temporary elevation. Feed only an authenticated, complete roster for that
+issuer and workspace. Exclude the sponsor. Process the union of desired subjects
+and previously managed subjects. Never accept these inputs from a browser.
+
+For each subject, lock the local membership and management record in one transaction.
+Pass the stable membership identifier (null when absent) and any saved claim to
+`reconcile`. The default previews the action. With apply enabled, store the returned
+prior role and resulting membership identifier on grant, forget the claim on remove,
+restore or detach, and leave it unchanged on keep. Commit together with the adapter's
+changes. Never infer ownership from matching roles. Monitor failed runs and handle
+any application-specific removal effects before enabling automatic removal.
