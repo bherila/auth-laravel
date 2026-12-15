@@ -9,6 +9,19 @@ use Orchestra\Testbench\TestCase as BaseTestCase;
 
 abstract class TestCase extends BaseTestCase
 {
+    /** Passport 13.14 requires the access row even for an otherwise live refresh token. */
+    protected function assertRefreshAfterAccessPurge(\Illuminate\Testing\TestResponse $response): bool
+    {
+        if (version_compare(\Composer\InstalledVersions::getVersion('laravel/passport'), '13.14.0', '>=')) {
+            $response->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+
+            return false;
+        }
+        $response->assertOk();
+
+        return true;
+    }
+
     /**
      * @param  Application  $app
      * @return list<class-string>
