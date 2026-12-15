@@ -563,6 +563,8 @@ return [
 
     'two_factor' => [
         'table' => 'auth_two_factor_attempts',
+        // Add a nullable TEXT challenge_ciphertext column before enabling this.
+        'protected_storage' => false,
         // Includes the separator before confirm/report and their .submit actions.
         'route_name_prefix' => 'bherila-auth.two-factor.',
         'expires_minutes' => 15,

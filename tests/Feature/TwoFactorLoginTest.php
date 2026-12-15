@@ -65,6 +65,23 @@ class TwoFactorLoginTest extends TestCase
         });
     }
 
+    public function test_protected_storage_keeps_challenges_out_of_database_rows_and_json(): void
+    {
+        Schema::table('auth_two_factor_attempts', static fn (Blueprint $table) => $table->text('challenge_ciphertext')->nullable());
+        config(['bherila-auth.two_factor.protected_storage' => true]);
+        $user = $this->user();
+        $attempt = TwoFactorAttempt::createForUser($user);
+        $stored = $attempt->fresh();
+        $this->assertSame(hash('sha256', $attempt->token), $stored->getRawOriginal('token'));
+        $this->assertSame('', $stored->getRawOriginal('code'));
+        $this->assertSame(6, strlen($stored->code));
+        foreach (['token', 'code', 'challenge_ciphertext'] as $field) {
+            $this->assertArrayNotHasKey($field, $stored->toArray());
+        }
+        $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $attempt->token, 'code' => $attempt->code])->assertOk();
+        $this->assertAuthenticatedAs($user);
+    }
+
     public function test_verify_logs_the_user_in_with_the_emailed_code(): void
     {
         $user = $this->user();
