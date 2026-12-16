@@ -4,6 +4,14 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## v0.34.4 - 2026-12-16
+
+- Add optional protected storage for email challenges from #209. It stays off
+  by default. See the README for the schema prerequisite before opting in.
+- Require webauthn-lib 5.3.19 or later in the 5.x series and lcobucci/jwt
+  5.7 or later in the 5.x series. Update Pint to 1.33 for development.
+  Existing Illuminate and Symfony support ranges are unchanged.
+
 ## v0.34.3 - 2026-12-13
 
 - Added opt-in re-authentication through a named authorization server.
