@@ -817,6 +817,27 @@ It warns when a client registered dynamically and shows the validated return URI
 and labels a Client ID Metadata Document client as unverified (unless trusted) with the host
 that published its document.
 
+### Provider-issued API access tokens
+
+`BWH\Auth\OAuth\Api\ApiTokenVerifier` verifies a provider's short-lived
+RS256 API token. Supply a trusted HTTPS issuer, the route's exact audience,
+the complete set of allowed scopes and the scopes required on this route.
+The caller must check local account eligibility and operation permissions.
+This helper does not register a guard or switch an application to a new issuer.
+
+```php
+$keys = new ApiKeySet($issuer, pinnedFile: $optionalPublicKeyFile, revoked: $revokedKeyIds);
+$claims = (new ApiTokenVerifier($keys))->verify($bearer, $endpoint, $allowedScopes, ['mcp:use']);
+```
+
+A null result means the credential cannot authorize the request. Map
+`ApiKeysUnavailable` to a temporary 503. Without a pinned file, the key set
+comes from the configured issuer's `/.well-known/jwks.json`, including its mount
+prefix. The cache retains only the last valid set for up to six hours during
+an outage. Revoked key IDs apply even then. Every token still has to be current.
+See the [provider rollout](https://github.com/bherila/auth-manager/blob/main/docs/api-authorization.md)
+for the issuer requirements and migration sequence.
+
 ### Agent API preset
 
 Use this preset when the application itself issues tokens to MCP and REST clients.

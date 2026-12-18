@@ -10,6 +10,7 @@
   },
   "require": {
     "php": "^8.5",
+    "firebase/php-jwt": "^7.3",
     "illuminate/auth": "^13.0",
     "illuminate/contracts": "^13.0",
     "illuminate/database": "^13.0",
