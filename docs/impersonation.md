@@ -5,6 +5,9 @@ this application signed in as another person, to see what they see. The provider
 do it, records it, tells the person, and bounds it to a few minutes. This package starts the
 sign-in, recognises it, marks the session, keeps it read-only and within its deadline, and ends it.
 
+Use Laravel's session guard or a custom stateful guard that implements
+`logoutCurrentDevice()`. Ending a view-as must leave the account holder's other devices signed in.
+
 It is off by default. Turn it on only with a provider that supports it, and with provider identity
 status access configured (the same client credential [provider session
 verification](provider-session-verification.md) uses): a view-as session is checked with the

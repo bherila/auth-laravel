@@ -176,9 +176,15 @@ class ImpersonationTest extends TestCase
             $seen[] = ImpersonationContext::present(request());
         });
 
-        $this->viewAs()->assertRedirect('/');
-        $this->post('/logout');
-        $this->fakeProvider([]);
+        // A second Http::fake would leave the first matching callback in place.
+        $profile = ['sub' => 'target-subject', 'name' => 'Synthetic Member', 'email' => 'member@example.test'];
+        Http::fake([
+            'identity.example.test/oauth/token' => Http::response(['access_token' => 'token']),
+            'identity.example.test/api/oauth/user' => Http::sequence()->push($profile + $this->claims())->push($profile),
+        ]);
+        $start = $this->get('/oauth/redirect?impersonation='.self::HANDLE);
+        $this->returnFromProvider((string) $start->headers->get('Location'))->assertRedirect('/');
+        $this->post('/logout')->assertRedirectContains('impersonation='.self::IMPERSONATION);
         $this->returnFromProvider($this->startOrdinary())->assertRedirect('/');
 
         // A listener that records the account holder's own activity (a last sign-in time, a

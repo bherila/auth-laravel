@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.5 - 2026-12-18
 
 - A view-as sign-in now marks the session before the guard logs in, so `Login`
   listeners see `ImpersonationContext::present()` and can leave the account

@@ -203,6 +203,8 @@ final readonly class ImpersonationContext
      * ends it here. Signs out this device only (the account holder's remembered logins elsewhere
      * stay valid), invalidates the session and keeps who was acting for the audit rows written
      * after it ({@see self::actor()}). Send the browser to {@see exitUrl()} next.
+     *
+     * The guard must support logoutCurrentDevice(), as Laravel's SessionGuard does.
      */
     public function end(Request $request, StatefulGuard $guard): void
     {
