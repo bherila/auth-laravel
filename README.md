@@ -819,7 +819,19 @@ that published its document.
 
 ### Agent API preset
 
-An application that lets agents act for its users (MCP clients, and REST/OpenAPI connectors) runs its own authorization server through this package. The identity provider only signs people in. `AgentOAuthServer` applies the whole profile from one call, with every URL derived from `APP_URL`, so forks and self-hosted deployments need no host-specific settings:
+Use this preset when the application itself issues tokens to MCP and REST clients.
+It runs Passport in the application. Browser sign-in can independently use a
+dedicated identity provider. Changing the sign-in provider leaves the agent
+issuer and existing connections in place.
+
+An application that [embeds Auth Manager](https://github.com/bherila/auth-manager/blob/main/docs/embedded-mode.md)
+must leave Passport to the mounted provider. Passport configuration is process-wide.
+Do not enable this preset in the host. The [provider API authorization plan](https://github.com/bherila/auth-manager/blob/main/docs/api-authorization.md)
+describes the separate migration to shared issuance. Each application still serves
+its own MCP tools and checks the exact audience, scopes and local permissions.
+
+For an application running its own issuer, `AgentOAuthServer` derives URLs from
+`APP_URL` and supplies the registration, consent and discovery defaults.
 
 ```php
 // config/bherila-auth.php
@@ -833,14 +845,14 @@ use BWH\Auth\OAuth\Server\AgentOAuthServer;
 'middleware' => AgentOAuthServer::passportMiddleware(),
 
 // routes/web.php (outside the web group: machine endpoints)
-AgentOAuthServer::routes();
+AgentOAuthServer::routes([], 'throttle:10,60,agent-register');
 ```
 
 | Setting | Value |
 |---|---|
 | Resource | `APP_URL/api/v1` (RFC 8707). An omitted `resource` is taken as this one; a different explicit resource is refused. |
 | PKCE | S256 required for every client |
-| Self-registration | `POST /oauth/register`, public clients only, `throttle:10,60`. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
+| Self-registration | `POST /oauth/register`, public clients only, ten registrations per hour in this example. The third throttle argument gives registration its own bucket. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
 | Token endpoint auth methods advertised | `none`, `client_secret_basic`, `client_secret_post`. Confidential clients are only ones a person registers. |
 | Discovery routes | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/api/v1`. That's the only path whose `resource` matches, per RFC 9728. Point your MCP endpoint's `WWW-Authenticate resource_metadata` at it. A deployment mounted under a path must route the host-root well-known URL to the app. |
 | Kill switch | `OAUTH_SERVER_ENABLED` |
