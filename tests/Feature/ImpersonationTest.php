@@ -20,12 +20,14 @@ use BWH\Auth\SignInLinks\SignInLinks;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Closure;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -163,6 +165,25 @@ class ImpersonationTest extends TestCase
         $this->assertNull($target->fresh()->remember_token);
         $this->assertNull(session(AuthenticationContext::SESSION_KEY));
         $this->assertSame('impersonation', AuthAuditLog::query()->latest('id')->value('auth_method'));
+    }
+
+    public function test_login_listeners_can_tell_a_view_as_from_the_account_holders_own_sign_in(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $seen = [];
+        Event::listen(Login::class, static function () use (&$seen): void {
+            $seen[] = ImpersonationContext::present(request());
+        });
+
+        $this->viewAs()->assertRedirect('/');
+        $this->post('/logout');
+        $this->fakeProvider([]);
+        $this->returnFromProvider($this->startOrdinary())->assertRedirect('/');
+
+        // A listener that records the account holder's own activity (a last sign-in time, a
+        // sign-in location) skips the first and records the second.
+        $this->assertSame([true, false], $seen);
     }
 
     public function test_an_identity_with_act_is_refused_unless_this_application_launched_it(): void

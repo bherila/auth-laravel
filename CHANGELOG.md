@@ -4,6 +4,20 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- A view-as sign-in now marks the session before the guard logs in, so `Login`
+  listeners see `ImpersonationContext::present()` and can leave the account
+  holder's last sign-in and sign-in locations alone. See
+  [`Login` listeners](docs/impersonation.md#login-listeners).
+- Add `ImpersonationContext::end()` and `exitUrl()` for anything that ends a
+  view-as besides "Stop viewing as", such as an idle timeout.
+- Add `admitImpersonation()`, `startImpersonatedSession()` and
+  `logImpersonatedSignIn()` to `RelyingPartyLoginController`, for a subclass
+  that replaces `callback()`. Set `$impersonationKeepsIntendedUrl = false` to
+  drop the remembered landing page as well.
+- No migration or configuration change.
+
 ## v0.34.4 - 2026-12-16
 
 - Add optional protected storage for email challenges from #209. It stays off

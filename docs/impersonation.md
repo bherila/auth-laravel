@@ -52,12 +52,56 @@ grants the administrator `impersonate:<application key>`. The application's regi
    - the session is **never remembered**, whatever `$remember` says;
    - the actor's authentication context is **not** recorded for the account, so no
      recent-authentication gate passes on it;
-   - the session is marked with `ImpersonationContext`;
+   - the session is marked with `ImpersonationContext` **before** the guard logs in, so the
+     `Login` event's listeners can tell a view-as from the account holder's own sign-in;
    - the audit records the sign-in with method `impersonation`.
 
-`OAuthIdentity` is unchanged: an application reading it never sees `act`. A custom controller that
-calls `identityFromCallback()` itself must call `app(ImpersonationCallback::class)->pull()` and
-handle what it returns, or keep the feature off.
+`OAuthIdentity` is unchanged: an application reading it never sees `act`.
+
+### A subclass that replaces `callback()`
+
+A controller that extends `RelyingPartyLoginController` but writes its own `callback()` reuses the
+package's steps rather than copying them, so the refusal rules and the session start stay in one
+place:
+
+```php
+$launched = ImpersonationLaunch::pull($request);          // before the exchange consumes the state
+$identity = $oauth->identityFromCallback($request);
+$impersonation = $this->admitImpersonation($request, $launched, $identity);
+if ($impersonation instanceof Response) {
+    return $impersonation;                                // refused and audited; nothing written
+}
+// ... resolve $account; with a view-as, create, bind and refresh nothing ...
+if ($impersonation !== null) {
+    $this->startImpersonatedSession($request, $account, $identity, $impersonation);
+}
+Auth::login($account);                                    // never remembered under a view-as
+// ... establish the provider session; skip AuthenticationContext::remember() under a view-as ...
+if ($impersonation !== null) {
+    $this->logImpersonatedSignIn($identity, $impersonation);
+}
+```
+
+`startImpersonatedSession()` invalidates the session, keeping only `url.intended` (set
+`protected bool $impersonationKeepsIntendedUrl = false` to drop that too), and sets the marker. A
+controller that calls `identityFromCallback()` without extending `RelyingPartyLoginController` must
+call `app(ImpersonationCallback::class)->pull()` and handle what it returns, or keep the feature off.
+
+### `Login` listeners
+
+A view-as fires Laravel's `Login` event like any sign-in. A listener that records the account
+holder's own activity (a last sign-in time, a new-location alert) must skip it: the actor is at the
+keyboard, on the actor's network.
+
+```php
+public function handle(Login $event): void
+{
+    if (ImpersonationContext::present(request())) {
+        return;
+    }
+    // ...
+}
+```
 
 ## While it runs
 
@@ -254,6 +298,19 @@ application that wants to make it before a sensitive read.
 The provider ends the impersonation and revokes its token. It does **not** sign the actor out of the
 provider, and returns them to the person's page in its directory. No `post_logout_redirect_uri` is
 sent.
+
+Anything else that ends a view-as in the application (an idle timeout, a forced sign-out) ends it the
+same way, never with the guard's plain `logout()` or the provider's ordinary sign-out, which would end
+the actor's own provider session:
+
+```php
+$viewAs = ImpersonationContext::current($request);
+if ($viewAs !== null) {
+    $viewAs->end($request, Auth::guard());       // this device only; the session is invalidated
+    $audit->loggedOut($request, $user);          // still names the actor
+    return redirect()->away($viewAs->exitUrl(route('login')));  // the provider's end-session URL, or the fallback without an OAuth client
+}
+```
 
 ## Design decisions
 
