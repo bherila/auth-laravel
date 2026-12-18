@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.6 - 2026-12-18
 
 - Add provider API token verification and issuer-specific signing key lookup.
   No routes or guards change when the package is installed.
