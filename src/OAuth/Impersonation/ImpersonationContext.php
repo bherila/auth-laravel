@@ -5,6 +5,7 @@ namespace BWH\Auth\OAuth\Impersonation;
 use BWH\Auth\OAuth\OAuthClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use LogicException;
@@ -161,7 +162,10 @@ final readonly class ImpersonationContext
         }
     }
 
-    /** Mark the session just signed in as `$account` as running under `$claims`. */
+    /**
+     * Mark the session as running under `$claims` for `$account`. Call it before the guard's
+     * `login()`, so the `Login` event's listeners see the marker.
+     */
     public static function start(Request $request, Authenticatable $account, string $subject, ImpersonationClaims $claims): self
     {
         $context = new self(
@@ -192,6 +196,32 @@ final readonly class ImpersonationContext
     public function expired(?int $now = null): bool
     {
         return $this->expiresAt <= ($now ?? CarbonImmutable::now()->getTimestamp());
+    }
+
+    /**
+     * End this view-as in this browser: "Stop viewing as", an idle timeout, anything else that
+     * ends it here. Signs out this device only (the account holder's remembered logins elsewhere
+     * stay valid), invalidates the session and keeps who was acting for the audit rows written
+     * after it ({@see self::actor()}). Send the browser to {@see exitUrl()} next.
+     *
+     * The guard must support logoutCurrentDevice(), as Laravel's SessionGuard does.
+     */
+    public function end(Request $request, StatefulGuard $guard): void
+    {
+        self::endingInThisRequest($request);
+        $guard->logoutCurrentDevice();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+    }
+
+    /**
+     * Where to send the browser once {@see end()} has run: the provider's end-session endpoint
+     * ({@see endSessionUrl()}) when the OAuth client is configured, `$fallback` otherwise.
+     * Never the provider's ordinary sign-out, which would end the actor's own provider session.
+     */
+    public function exitUrl(string $fallback): string
+    {
+        return OAuthClient::isConfigured() ? $this->endSessionUrl(app(OAuthClient::class)) : $fallback;
     }
 
     /**

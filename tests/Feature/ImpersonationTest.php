@@ -20,12 +20,14 @@ use BWH\Auth\SignInLinks\SignInLinks;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Closure;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -163,6 +165,31 @@ class ImpersonationTest extends TestCase
         $this->assertNull($target->fresh()->remember_token);
         $this->assertNull(session(AuthenticationContext::SESSION_KEY));
         $this->assertSame('impersonation', AuthAuditLog::query()->latest('id')->value('auth_method'));
+    }
+
+    public function test_login_listeners_can_tell_a_view_as_from_the_account_holders_own_sign_in(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $seen = [];
+        Event::listen(Login::class, static function () use (&$seen): void {
+            $seen[] = ImpersonationContext::present(request());
+        });
+
+        // A second Http::fake would leave the first matching callback in place.
+        $profile = ['sub' => 'target-subject', 'name' => 'Synthetic Member', 'email' => 'member@example.test'];
+        Http::fake([
+            'identity.example.test/oauth/token' => Http::response(['access_token' => 'token']),
+            'identity.example.test/api/oauth/user' => Http::sequence()->push($profile + $this->claims())->push($profile),
+        ]);
+        $start = $this->get('/oauth/redirect?impersonation='.self::HANDLE);
+        $this->returnFromProvider((string) $start->headers->get('Location'))->assertRedirect('/');
+        $this->post('/logout')->assertRedirectContains('impersonation='.self::IMPERSONATION);
+        $this->returnFromProvider($this->startOrdinary())->assertRedirect('/');
+
+        // A listener that records the account holder's own activity (a last sign-in time, a
+        // sign-in location) skips the first and records the second.
+        $this->assertSame([true, false], $seen);
     }
 
     public function test_an_identity_with_act_is_refused_unless_this_application_launched_it(): void
