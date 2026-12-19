@@ -4,6 +4,11 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## v0.34.8 - 2026-12-19
+
+- Add optional [admission review and referral helpers](docs/application-invitations.md#browser-review).
+  Existing clients need no configuration or schema changes.
+
 ## v0.34.7 - 2026-12-19
 
 - Add `WorkspaceRoleSync` for applications that reconcile workspace roles
