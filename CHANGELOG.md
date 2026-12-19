@@ -4,6 +4,13 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## v0.34.7 - 2026-12-19
+
+- Add `WorkspaceRoleSync` for applications that reconcile workspace roles
+  through a delegated access adapter. It previews changes by default.
+  See [Workspace role synchronization](README.md#workspace-role-synchronization)
+  for the roster and transaction requirements.
+
 ## v0.34.6 - 2026-12-18
 
 - Add provider API token verification and issuer-specific signing key lookup.
