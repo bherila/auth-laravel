@@ -298,3 +298,23 @@ is none until then and none again after a resend. It refuses an address that fai
 `FILTER_VALIDATE_EMAIL` with `invalid_request` (422), and checks arguments exactly as the client
 does. Without `withAuthority()`, `authority()` answers that no provider rules are in force. It
 sends nothing over HTTP.
+
+## Browser review
+
+`InvitationReview` stores a proposal of up to 20 addresses (send) or invitation IDs
+(resend or revoke) in the shared cache for ten minutes. Call `propose` with an
+application, actor and grant binding derived on the server. Recompute that binding
+from current authority for every read and confirmation. Use a dedicated cache namespace
+and a store that supports atomic add. Never send the session or confirmation to an agent.
+
+Render `preview` in the authenticated browser, showing the action, audience and every
+recipient. Pass a server-side session identifier to both preview and claim. Protect
+confirmation with CSRF. Claim once before sending and recheck permissions for each
+item. Stop on uncertainty and review the invitation history before another attempt.
+The helper neither sends mail nor grants access.
+
+`ReferralDirectory::members` joins admissions to an already authorized list of local
+members from a single provider and application. Supply each member's id, subject, label
+and optional existing parent. The result omits provider subjects, preserves existing
+links and rejects cycles or ambiguous bindings. Use the first admission for referrals,
+and keep subsequent code redemptions separate for entitlement checks.
