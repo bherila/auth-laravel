@@ -11,7 +11,8 @@ the first entry here is in the git history.
   or in the store named by `ApiKeySet`'s new `cacheStore` argument. Unset keeps
   the default store, so nothing changes until a store is named.
 - An unavailable cache store is now a cache miss: the key set is fetched
-  directly and a warning is logged, instead of the check failing.
+  directly and a warning is logged (at most once a minute per process),
+  instead of the check failing.
 - A `provider-api` guard driver accepts provider-issued API tokens for the
   route's own resource (`ExpectOAuthResource`), within its scope ceiling. It
   resolves the subject to the account bound to it at sign-in and refuses an

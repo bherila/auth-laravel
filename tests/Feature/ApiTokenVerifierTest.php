@@ -5,6 +5,7 @@ namespace BWH\Auth\Tests\Feature;
 use BWH\Auth\OAuth\Api\ApiKeySet;
 use BWH\Auth\OAuth\Api\ApiKeysUnavailable;
 use BWH\Auth\OAuth\Api\ApiTokenVerifier;
+use BWH\Auth\OAuth\Api\CacheOutageWarning;
 use BWH\Auth\Tests\TestCase;
 use Firebase\JWT\JWT;
 use Illuminate\Contracts\Cache\Store;
@@ -31,6 +32,8 @@ final class ApiTokenVerifierTest extends TestCase
         parent::setUp();
         self::$private ??= openssl_pkey_new(['private_key_bits' => 3072]);
         $this->jwk = ApiKeySet::publicJwk(self::$private);
+        // The outage warning is throttled per process; each test starts unwarned.
+        CacheOutageWarning::forget();
     }
 
     private function token(array $claims = [], array $headers = []): string
@@ -195,7 +198,8 @@ final class ApiTokenVerifierTest extends TestCase
         $this->assertSame('person', $this->verify($this->token(), $keys)['sub']);
         $this->assertNull($this->verify($this->token(['scope' => 'admin']), $keys));
         Http::assertSentCount(2);
-        Log::shouldHaveReceived('warning')->twice();
+        // Two uncached checks, one warning: the outage is reported at most once a minute.
+        Log::shouldHaveReceived('warning')->once();
         $this->expectException(ApiKeysUnavailable::class);
         $this->verify($this->token(), $keys);
     }
@@ -209,6 +213,9 @@ final class ApiTokenVerifierTest extends TestCase
         $this->assertSame('person', $this->verify($this->token())['sub']);
         $this->assertSame('person', $this->verify($this->token(), new ApiKeySet(self::ISSUER, cacheStore: 'missing'))['sub']);
         Http::assertSentCount(2);
+        Log::shouldHaveReceived('warning')->once();
+        $this->travel(61)->seconds();
+        $this->verify($this->token());
         Log::shouldHaveReceived('warning')->twice();
     }
 }

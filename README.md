@@ -840,7 +840,7 @@ The set is cached in `bherila-auth.provider_api.cache_store`
 (`BHERILA_AUTH_PROVIDER_API_CACHE_STORE`; null is the default store), or the
 `cacheStore` argument. Every entry can be refetched, so point it at an evicting
 store kept apart from queues and locks. If that store is unavailable, each check
-fetches the key set directly and logs a warning. A cache outage never refuses a
+fetches the key set directly and logs a warning, at most once a minute per process. A cache outage never refuses a
 valid token. It becomes `ApiKeysUnavailable` only if the provider is unreachable too.
 See the [provider rollout](https://github.com/bherila/auth-manager/blob/main/docs/api-authorization.md)
 for the issuer requirements and migration sequence.
