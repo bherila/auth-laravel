@@ -28,6 +28,19 @@ final readonly class ImpersonationContext
     /** A request attribute, never stored: the actor of a view-as this request ended. */
     public const ENDING_ATTRIBUTE = 'bherila_auth.impersonation_ending';
 
+    /**
+     * The `code` of the JSON 403 that refuses a write while viewing as someone, so a client can
+     * show one plain "not saved" notice instead of a generic error.
+     */
+    public const READ_ONLY_CODE = 'view_as_read_only';
+
+    /**
+     * The `code` of the JSON 401 sent once a view-as has ended. Its `redirect` is where the
+     * browser goes next (the provider's end-session URL). A client must not treat it as an
+     * expired session: signing in again would sign the actor in as themselves.
+     */
+    public const ENDED_CODE = 'view_as_ended';
+
     public function __construct(
         /** The local account signed in: the person viewed as. */
         public string $user,
@@ -111,12 +124,13 @@ final readonly class ImpersonationContext
      * What a "Viewing as" banner needs, to share with the page (Blade, Inertia, a view
      * composer); null for an ordinary session. The banner's "Stop viewing as" submits a form to
      * `sign_out_url` with `sign_out_method` and the CSRF token. `user_name` is the person viewed
-     * as: the signed-in account's `users.name_attribute`, or null when it has none. The package's
-     * own Blade banner is `bherila-auth::view-as-banner`.
+     * as: the signed-in account's `users.name_attribute`, or null when it has none. `read_only`
+     * says whether writes are refused (`impersonation.read_only`). The package's own Blade
+     * banner is `bherila-auth::view-as-banner`.
      *
      * @param  string|null  $signOutUrl  where "Stop viewing as" posts; the route named
      *                                   `logout` when not given
-     * @return array{actor_name: string, user_name: string|null, reason: string, expires_at: string, sign_out_url: string, sign_out_method: 'POST'}|null
+     * @return array{actor_name: string, user_name: string|null, reason: string, expires_at: string, read_only: bool, sign_out_url: string, sign_out_method: 'POST'}|null
      *
      * @throws LogicException when no sign-out URL is given and no route is named `logout`
      */
@@ -141,6 +155,7 @@ final readonly class ImpersonationContext
         return [
             ...$context->toArray(),
             'user_name' => is_string($name) && trim($name) !== '' ? $name : null,
+            'read_only' => (bool) config('bherila-auth.impersonation.read_only', true),
             'sign_out_url' => $signOutUrl,
             'sign_out_method' => 'POST',
         ];

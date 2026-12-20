@@ -4,6 +4,22 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- The Blade view-as banner speaks to the viewer ("You're viewing as …"), says
+  when the session is read-only, and counts down to the deadline in the
+  viewer's own time. It turns red in the last two minutes and says when the
+  view has ended. It has a dark theme, a focus ring and an optional `sticky`
+  mode. The countdown script uses the page's CSP nonce (`cspNonce`, or Vite's).
+  See [the banner](docs/impersonation.md#the-banner).
+- `ImpersonationContext::banner()` adds `read_only`.
+- A JSON request refused while viewing as someone gets
+  `code: view_as_read_only`. A JSON request after a view-as has ended gets
+  `code: view_as_ended` and a `redirect` to the provider's end-session URL.
+  The status codes and messages are unchanged.
+- No migration or configuration change. An application that published the
+  banner view keeps its copy until it publishes again.
+
 ## v0.34.8 - 2026-12-19
 
 - Add optional [admission review and referral helpers](docs/application-invitations.md#browser-review).

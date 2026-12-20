@@ -132,13 +132,15 @@ anything else (a view composer, Inertia's shared props):
   "reason": "Reproducing a reported display problem",
   "expires_at": "2026-12-05T12:15:00Z",
   "user_name": "Synthetic Member",
+  "read_only": true,
   "sign_out_url": "/logout",
   "sign_out_method": "POST"
 }
 ```
 
 `user_name` is the person viewed as: the signed-in account's `users.name_attribute` (`name`), or null
-when it has none. `sign_out_url` is the route named `logout` unless you pass another URL as the second
+when it has none. `read_only` is `impersonation.read_only`: say so in the banner only while it is true.
+`sign_out_url` is the route named `logout` unless you pass another URL as the second
 argument; with neither, `banner()` throws, so a misnamed route is found the first time the banner
 renders. The **Stop viewing as** button submits an ordinary form (not `fetch`) with the CSRF token to
 that URL, because the response leaves for the provider. bwh-auth's `ViewAsBanner` component renders it.
@@ -150,12 +152,27 @@ nothing for an ordinary session, and escapes everything it shows:
 @include('bherila-auth::view-as-banner')
 {{-- or, with a sign-out route not named `logout`: --}}
 @include('bherila-auth::view-as-banner', ['signOutUrl' => route('account.sign-out')])
+{{-- kept in view below a sticky header: --}}
+@include('bherila-auth::view-as-banner', ['sticky' => true])
 ```
 
-It reads "*Synthetic Support* is viewing as *Synthetic Member* until 2026-12-05 12:15 UTC", the reason
-below, and a **Stop viewing as** button posting to the sign-out URL. Its root carries
-`data-bherila-auth-view-as` and `role="region"`; publish the views (`--tag=bherila-auth-views`) to
-restyle it.
+It reads "**You're viewing as Synthetic Member.** Read-only: nothing you do here is saved or sent.",
+then "Opened by Synthetic Support · Reason: …", the deadline, and a **Stop viewing as** button
+posting to the sign-out URL. The read-only sentence appears only while `impersonation.read_only` is on.
+
+- **Countdown.** A small inline script replaces "Ends at 2026-12-05 12:15 UTC" with "Ends in 12:40 ·
+  1:15 PM", in the viewer's own time zone. It turns the banner red in the last two minutes, says so
+  once to screen readers, and says when the view has ended. It carries the page's CSP nonce: pass
+  `cspNonce`, or set one through Vite (`Vite::useCspNonce()`), which it reads. Where the script
+  cannot run, the banner keeps the UTC deadline.
+- **Sticky.** With `sticky`, it stays in view while the page scrolls. Set
+  `--bherila-auth-view-as-top` (the height of a sticky header above it) and
+  `--bherila-auth-view-as-z` (its stacking order, 30 by default) in the application's CSS.
+- **Dark theme.** It follows a `dark` class or `data-theme="dark"` on an ancestor, as Tailwind's
+  class strategy sets it. The button has a visible focus ring.
+
+Its root carries `data-bherila-auth-view-as` and `role="region"`; publish the views
+(`--tag=bherila-auth-views`) to restyle it.
 
 `EnforceImpersonation` is appended to `impersonation.middleware_group` (`web`) whether the feature
 is on or not. For a session with the marker it:
@@ -170,10 +187,17 @@ is on or not. For a session with the marker it:
   `Retry-After` and keeps the session until its deadline;
 - while `impersonation.read_only` is on (the default), refuses every request that is not `GET`,
   `HEAD` or `OPTIONS` with 403. Signing out through `RelyingPartyLoginController::logout()` and routes
-  named in `impersonation.allowed_write_routes` (`logout`) are exempt.
+  named in `impersonation.allowed_write_routes` (`logout`) are exempt. A JSON request gets
+  `{"message": "Viewing as another person is read-only.", "code": "view_as_read_only"}`
+  (`ImpersonationContext::READ_ONLY_CODE`), so a client can show one plain "not saved" notice
+  instead of a generic error.
 
 An ended browser session is sent to the provider's end-session endpoint with the impersonation id,
-which returns the actor to the provider's directory. A JSON request gets 401.
+which returns the actor to the provider's directory. A JSON request gets 401 with
+`{"message": "Viewing as another person has ended.", "code": "view_as_ended", "redirect": "<end-session URL>"}`
+(`ImpersonationContext::ENDED_CODE`). A client that answers a 401 by sending the browser to sign in
+again must check this code first and navigate to `redirect` instead: signing in again would sign the
+actor in as themselves, on a page that looked like the person's.
 
 For routes that must never be reached as someone else, even to read (payment details, credentials,
 exports, anything sent in the person's name), add `NotImpersonating`:

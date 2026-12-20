@@ -246,6 +246,9 @@ class ImpersonationTest extends TestCase
         $this->get('/private')->assertOk();
         $this->post('/private')->assertForbidden();
         $this->get('/billing')->assertForbidden();
+        // A client can tell this refusal apart and show one plain notice.
+        $this->postJson('/private')->assertForbidden()
+            ->assertExactJson(['message' => 'Viewing as another person is read-only.', 'code' => ImpersonationContext::READ_ONLY_CODE]);
 
         config(['bherila-auth.impersonation.read_only' => false]);
         $this->post('/private')->assertOk();
@@ -364,8 +367,16 @@ class ImpersonationTest extends TestCase
         $this->viewAs();
 
         $this->travel(16)->minutes();
-        $this->getJson('/private')->assertUnauthorized();
+        $response = $this->getJson('/private')->assertUnauthorized()
+            ->assertJsonPath('code', ImpersonationContext::ENDED_CODE)
+            ->assertJsonPath('message', 'Viewing as another person has ended.');
         $this->assertGuest();
+
+        // Where the browser goes next: the provider's end-session URL for this impersonation, not
+        // a sign-in page, which would sign the actor in as themselves.
+        $redirect = (string) $response->json('redirect');
+        $this->assertStringStartsWith('https://identity.example.test/oauth/end-session?', $redirect);
+        $this->assertSame(self::IMPERSONATION, $this->queryOf($redirect)['impersonation'] ?? null);
     }
 
     public function test_turning_it_off_ends_running_sessions(): void
@@ -566,6 +577,7 @@ class ImpersonationTest extends TestCase
             'reason' => 'Reproducing a reported display problem',
             'expires_at' => '2026-12-05T12:15:00Z',
             'user_name' => 'Synthetic Member',
+            'read_only' => true,
             'sign_out_url' => '/logout',
             'sign_out_method' => 'POST',
         ], ImpersonationContext::banner(request()));
@@ -688,10 +700,21 @@ class ImpersonationTest extends TestCase
         $this->get('/private')->assertOk();
         $html = view('bherila-auth::view-as-banner')->render();
 
-        $this->assertStringContainsString('<strong>Synthetic Support</strong> is viewing as', $html);
-        $this->assertStringContainsString('<strong>Synthetic Member</strong>', $html);
-        $this->assertStringContainsString('<time datetime="2026-12-05T12:15:00Z">2026-12-05 12:15 UTC</time>', $html);
+        $this->assertStringContainsString('<strong>You\'re viewing as Synthetic Member.</strong>', $html);
+        $this->assertStringContainsString('Read-only: nothing you do here is saved or sent.', $html);
+        $this->assertStringContainsString('Opened by Synthetic Support', $html);
+        $this->assertStringContainsString('Ends at <time datetime="2026-12-05T12:15:00Z">2026-12-05 12:15 UTC</time>', $html);
         $this->assertStringContainsString('Reason: Checking &lt;b&gt;layout&lt;/b&gt; &amp; &quot;totals&quot;', $html);
+        $this->assertStringNotContainsString('<b>layout</b>', $html);
+        // Not sticky unless asked; the countdown script carries the page's CSP nonce when given one.
+        $this->assertStringNotContainsString('bherila-auth-view-as--sticky', $html);
+        $this->assertStringContainsString('bherila-auth-view-as--sticky', view('bherila-auth::view-as-banner', ['sticky' => true])->render());
+        $this->assertStringContainsString('<script nonce="synthetic-nonce">',
+            view('bherila-auth::view-as-banner', ['cspNonce' => 'synthetic-nonce'])->render());
+        // It says read-only only while writes are refused.
+        config(['bherila-auth.impersonation.read_only' => false]);
+        $this->assertStringNotContainsString('Read-only', view('bherila-auth::view-as-banner')->render());
+        config(['bherila-auth.impersonation.read_only' => true]);
         $this->assertStringContainsString('<form method="POST" action="/logout"', $html);
         $this->assertStringContainsString('name="_token" value="'.session()->token().'"', $html);
         $this->assertStringContainsString('Stop viewing as', $html);
