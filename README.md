@@ -893,6 +893,23 @@ already declares.
   Leave it off during dual-accept, and turn it on when new connections should go
   to the provider. Existing local tokens keep working through the fallback.
 
+#### Testing with provider tokens
+
+`BWH\Auth\Testing\ProviderApiTestIssuer` mints provider tokens locally, so an
+application's tests need no running provider:
+
+```php
+$issuer = ProviderApiTestIssuer::install();
+$this->withToken($issuer->tokenFor($user, 'mcp', ['mcp:use'], ['amr' => ['otp']]))
+    ->postJson('/api/v1/mcp', $request)->assertOk();
+```
+
+`install()` turns `provider_api` on and pins its own key set in a file, so the
+guard never fetches one. The tokens are real RFC 9068 tokens. The guard still
+checks their audience, scopes, header and claims, so tests can also cover
+refusals: another resource, a missing scope, an unbound subject, or a claim set
+to `null` to drop it. It throws outside the `testing` and `local` environments.
+
 ### Agent API preset
 
 Use this preset when the application itself issues tokens to MCP and REST clients.

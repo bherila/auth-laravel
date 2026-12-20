@@ -24,6 +24,10 @@ the first entry here is in the git history.
 - `provider_api.advertise` (`BHERILA_AUTH_PROVIDER_API_ADVERTISE`) makes
   protected-resource metadata name the provider as the authorization server.
 - `OAuthCredentialOwners::refusesOwner()` checks an account already loaded.
+- `BWH\Auth\Testing\ProviderApiTestIssuer` mints provider API tokens with a
+  local key set for tests and local runs, with the audience, scopes and
+  authentication context a test chooses. It refuses to run outside the
+  `testing` and `local` environments.
 
 ## v0.34.9 - 2026-12-20
 
