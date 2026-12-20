@@ -4,6 +4,34 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- Named authorization servers can be OpenID Connect providers, opt-in per server
+  (`claims_source: id_token`). Their requests carry a `nonce` bound to the pending
+  flow, and the token response's `id_token` is validated before the identity is
+  read: signature against the provider's JWK Set (RS256/384/512, ES256/384; never
+  `none` or HMAC), `iss` against the pinned issuer, `aud`/`azp` against the client,
+  `exp`/`iat`/`nbf` within a small leeway, and the `nonce`. A refusal is
+  `OAuthCallbackRejected` with the new `id_token_invalid` reason. The key set is
+  cached (`oauth_client.jwks_cache_seconds`), with one refetch, at most once a minute,
+  for an unknown `kid`. See
+  [OpenID Connect providers](docs/oauth-authorization-servers.md#openid-connect-providers).
+- `OpenIdDiscovery::discover()` reads a provider's discovery document once, when the
+  provider is saved, and returns settings to pin; flows never read discovery again.
+- Endpoint settings (`authorize_path`, `token_path`, `identity_path`,
+  `end_session_path`, `jwks_path`) may be absolute `https` URLs. Paths on `base_url`
+  work as before.
+- `merge_userinfo` completes `id_token` claims from userinfo; it never overrides `sub`.
+- `name` is optional in an identity: the email's local part stands in for a missing
+  or blank one, for every server. An identity without a valid email is still a 502.
+- `forced_sign_in` sets, per server, the `prompt` value a forced sign-in sends,
+  whether `max_age=0` is sent, and whether `auth_time` must come back. The default
+  is unchanged (`prompt=login`, `auth_time` required).
+- `BWH\Auth\Testing\OpenIdTestIssuer` is a local provider that signs `id_token`s,
+  for tests without the network. It refuses to run outside `testing` and `local`.
+- No configuration change is needed: a server without these settings behaves as
+  before.
+
 ## v0.34.10 - 2026-12-20
 
 - Provider-issued API token verification caches the issuer's key set in
