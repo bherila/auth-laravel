@@ -25,12 +25,14 @@ use BWH\Auth\Http\Middleware\EnforceImpersonation;
 use BWH\Auth\Http\Middleware\EnforceOAuthPkce;
 use BWH\Auth\Http\Middleware\EnforceOAuthResourceIndicator;
 use BWH\Auth\Http\Middleware\EnsureOAuthServerEnabled;
+use BWH\Auth\Http\Middleware\ExpectOAuthResource;
 use BWH\Auth\Http\Middleware\IgnoreTransientTokenCookies;
 use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\Http\Middleware\RefuseTransientTokens;
 use BWH\Auth\Http\Middleware\ResolveOAuthClientMetadataDocument;
 use BWH\Auth\Http\TrustedProxies;
+use BWH\Auth\OAuth\Api\ProviderApiGuard;
 use BWH\Auth\OAuth\ConfiguredIdentityNamespaceResolver;
 use BWH\Auth\OAuth\Credentials\ConfiguredGrantableScopes;
 use BWH\Auth\OAuth\Credentials\CredentialOwnerResolver;
@@ -81,6 +83,8 @@ use BWH\Auth\SignInLinks\SignInLinkSession;
 use BWH\Auth\Support\RateLimits;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\SessionGuard;
+use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
@@ -184,6 +188,8 @@ class AuthServiceProvider extends ServiceProvider
 
         // Before the routes that name them. A limiter the application already defined is kept.
         RateLimits::register();
+
+        $this->registerProviderApiGuard();
 
         // A session restored from a remember-me cookie adopts the provider baseline recorded for
         // its token, so provider lifecycle enforcement checks it rather than ending it at once.
@@ -431,6 +437,33 @@ class AuthServiceProvider extends ServiceProvider
             $kernel->appendMiddlewareToGroup($group, EnforceImpersonation::class);
         } catch (\InvalidArgumentException) {
             // No such group in this application: it registers the middleware itself.
+        }
+    }
+
+    /**
+     * The `provider-api` guard driver. `fallback` names the guard every token that is not a
+     * provider access token goes to (Passport's, during dual-accept); omit it to accept only
+     * provider tokens.
+     */
+    private function registerProviderApiGuard(): void
+    {
+        Auth::extend('provider-api', static function ($app, string $name, array $config): ProviderApiGuard {
+            $fallback = $config['fallback'] ?? null;
+            if ($fallback !== null && (! is_string($fallback) || $fallback === '' || $fallback === $name)) {
+                throw new \LogicException("The [{$name}] guard's fallback must name another guard.");
+            }
+            $guard = new ProviderApiGuard($app['request'], static fn (): ?Guard => $fallback === null ? null : Auth::guard($fallback));
+            $app->refresh('request', $guard, 'setRequest');
+
+            return $guard;
+        });
+
+        // A route declares its resource before any guard reads it. Without a priority, Laravel's
+        // sorting moves authentication ahead of SubstituteBindings (in the `api` group), and the
+        // unprioritized declaration behind it, so a provider token would meet no expected resource.
+        $kernel = $this->app->make(Kernel::class);
+        if ($kernel instanceof \Illuminate\Foundation\Http\Kernel) {
+            $kernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, ExpectOAuthResource::class);
         }
     }
 

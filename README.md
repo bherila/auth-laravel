@@ -823,7 +823,7 @@ that published its document.
 RS256 API token. Supply a trusted HTTPS issuer, the route's exact audience,
 the complete set of allowed scopes and the scopes required on this route.
 The caller must check local account eligibility and operation permissions.
-This helper does not register a guard or switch an application to a new issuer.
+Most applications use the `provider-api` guard below instead of calling it.
 
 ```php
 $keys = new ApiKeySet($issuer, pinnedFile: $optionalPublicKeyFile, revoked: $revokedKeyIds);
@@ -844,6 +844,54 @@ fetches the key set directly and logs a warning. A cache outage never refuses a
 valid token. It becomes `ApiKeysUnavailable` only if the provider is unreachable too.
 See the [provider rollout](https://github.com/bherila/auth-manager/blob/main/docs/api-authorization.md)
 for the issuer requirements and migration sequence.
+
+#### The `provider-api` guard
+
+The guard accepts provider tokens on the routes that declare their resource, and
+can hand every other bearer token to the application's existing guard, so both
+are accepted while connections move over (dual-accept):
+
+```php
+// config/auth.php
+'guards' => [
+    'api' => ['driver' => 'passport', 'provider' => 'users'],
+    'agent' => ['driver' => 'provider-api', 'fallback' => 'api'],
+],
+
+// routes
+Route::middleware([ExpectOAuthResource::class.':mcp', 'auth:agent', RequireScopes::class.':mcp:use'])->group(...);
+```
+
+Set `BHERILA_AUTH_PROVIDER_API_ENABLED=true`. The issuer defaults to the sign-in
+provider's (`BHERILA_AUTH_PROVIDER_API_ISSUER` overrides it). Resources, their
+identifiers and scope ceilings are the `oauth_server.resources` the application
+already declares.
+
+- **Routing is by header.** A token whose `typ` is `at+jwt` and that names a
+  `kid` is verified against the provider's keys only. Any other token goes to the
+  `fallback` guard and is never checked against them. Without a `fallback`, only
+  provider tokens are accepted.
+- **One audience per route.** The token's `aud` must be the identifier of the
+  resource the route names with `ExpectOAuthResource`. A route that names none
+  accepts no provider token. Neither does a resource without a declared `scopes`
+  ceiling, and a token carrying a scope outside the ceiling is refused.
+- **Accounts.** The subject resolves to the account bound to it at sign-in, by
+  provider and subject, never by address. An unknown subject gets 403
+  `account_not_provisioned`: API calls never create accounts. An account the
+  `CredentialOwnerPolicy` refuses (or `is_disabled`, by default) gets 401.
+- **Scopes.** The verified `ProviderAccessToken` is attached to the request
+  (`ProviderAccessToken::fromRequest()`) and, on a model with Passport's
+  `HasApiTokens`, to the account. So `$user->tokenCan()` and Passport's
+  `CheckToken` read it unchanged. `RequireScopes` does the same without Passport:
+  401 with no token, 403 `insufficient_scope` naming the route's scopes.
+- **Outages.** Keys that cannot be read, with none cached, answer 503 with
+  `Retry-After`, so clients keep their tokens.
+- **Challenges.** Render `OAuthProtectedResource::unauthenticated()` for
+  `AuthenticationException`. The 401 names the route's own resource metadata.
+- **Discovery.** `BHERILA_AUTH_PROVIDER_API_ADVERTISE=true` makes the
+  protected-resource metadata name the provider as the authorization server.
+  Leave it off during dual-accept, and turn it on when new connections should go
+  to the provider. Existing local tokens keep working through the fallback.
 
 ### Agent API preset
 

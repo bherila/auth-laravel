@@ -12,6 +12,18 @@ the first entry here is in the git history.
   the default store, so nothing changes until a store is named.
 - An unavailable cache store is now a cache miss: the key set is fetched
   directly and a warning is logged, instead of the check failing.
+- A `provider-api` guard driver accepts provider-issued API tokens for the
+  route's own resource (`ExpectOAuthResource`), within its scope ceiling. It
+  resolves the subject to the account bound to it at sign-in and refuses an
+  unknown subject with 403 `account_not_provisioned`. Any other token goes to an
+  optional `fallback` guard, for dual-accept. Off until
+  `BHERILA_AUTH_PROVIDER_API_ENABLED` is set.
+- The accepted token is attached to the account through Passport's
+  `withAccessToken()`, so `tokenCan()` and `CheckToken` work unchanged. New
+  `RequireScopes` middleware does the same without Passport.
+- `provider_api.advertise` (`BHERILA_AUTH_PROVIDER_API_ADVERTISE`) makes
+  protected-resource metadata name the provider as the authorization server.
+- `OAuthCredentialOwners::refusesOwner()` checks an account already loaded.
 
 ## v0.34.9 - 2026-12-20
 

@@ -31,10 +31,12 @@ final class OAuthCredentialOwners
         }
         $owner = $this->find($userId);
 
-        if ($owner === null) {
-            return true;
-        }
+        return $owner === null || $this->refusesOwner($owner);
+    }
 
+    /** Whether the application's policy refuses this account any API credential. */
+    public function refusesOwner(Authenticatable $owner): bool
+    {
         // Interactive login can be disabled for every user of an OAuth-only host.
         // Only an explicit account disablement is a portable default.
         return app()->bound(CredentialOwnerPolicy::class)
