@@ -40,4 +40,11 @@ enum OAuthCallbackFailure: string
 
     /** The provider's returned `auth_time`, `amr` or `acr` don't meet what the sign-in asked for. */
     case AuthenticationRequirementUnmet = 'authentication_requirement_unmet';
+
+    /**
+     * An OpenID Connect server's `id_token` is missing, or fails validation: its signature,
+     * algorithm or key, `iss`, `aud`/`azp`, `exp`/`iat`/`nbf` or `nonce`. Checked right after
+     * the code exchange, before any identity is read.
+     */
+    case IdTokenInvalid = 'id_token_invalid';
 }
