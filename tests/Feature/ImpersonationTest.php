@@ -707,8 +707,10 @@ class ImpersonationTest extends TestCase
         $this->assertStringContainsString('Reason: Checking &lt;b&gt;layout&lt;/b&gt; &amp; &quot;totals&quot;', $html);
         $this->assertStringNotContainsString('<b>layout</b>', $html);
         // Not sticky unless asked; the countdown script carries the page's CSP nonce when given one.
-        $this->assertStringNotContainsString('bherila-auth-view-as--sticky', $html);
-        $this->assertStringContainsString('bherila-auth-view-as--sticky', view('bherila-auth::view-as-banner', ['sticky' => true])->render());
+        $this->assertStringContainsString('class="bherila-auth-view-as"', $html);
+        $sticky = view('bherila-auth::view-as-banner', ['sticky' => true])->render();
+        $this->assertStringContainsString('class="bherila-auth-view-as bherila-auth-view-as--sticky"', $sticky);
+        $this->assertStringNotContainsString('class="bherila-auth-view-as"', $sticky);
         $this->assertStringContainsString('<script nonce="synthetic-nonce">',
             view('bherila-auth::view-as-banner', ['cspNonce' => 'synthetic-nonce'])->render());
         // It says read-only only while writes are refused.
