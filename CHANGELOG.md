@@ -4,6 +4,15 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- Provider-issued API token verification caches the issuer's key set in
+  `bherila-auth.provider_api.cache_store` (`BHERILA_AUTH_PROVIDER_API_CACHE_STORE`),
+  or in the store named by `ApiKeySet`'s new `cacheStore` argument. Unset keeps
+  the default store, so nothing changes until a store is named.
+- An unavailable cache store is now a cache miss: the key set is fetched
+  directly and a warning is logged, instead of the check failing.
+
 ## v0.34.9 - 2026-12-20
 
 - The Blade view-as banner speaks to the viewer ("You're viewing as …"), says

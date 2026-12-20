@@ -834,7 +834,14 @@ A null result means the credential cannot authorize the request. Map
 `ApiKeysUnavailable` to a temporary 503. Without a pinned file, the key set
 comes from the configured issuer's `/.well-known/jwks.json`, including its mount
 prefix. The cache retains only the last valid set for up to six hours during
-an outage. Revoked key IDs apply even then. Every token still has to be current.
+a provider outage. Revoked key IDs apply even then. Every token still has to be current.
+
+The set is cached in `bherila-auth.provider_api.cache_store`
+(`BHERILA_AUTH_PROVIDER_API_CACHE_STORE`; null is the default store), or the
+`cacheStore` argument. Every entry can be refetched, so point it at an evicting
+store kept apart from queues and locks. If that store is unavailable, each check
+fetches the key set directly and logs a warning. A cache outage never refuses a
+valid token. It becomes `ApiKeysUnavailable` only if the provider is unreachable too.
 See the [provider rollout](https://github.com/bherila/auth-manager/blob/main/docs/api-authorization.md)
 for the issuer requirements and migration sequence.
 

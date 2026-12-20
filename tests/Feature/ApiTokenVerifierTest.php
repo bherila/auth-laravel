@@ -7,8 +7,12 @@ use BWH\Auth\OAuth\Api\ApiKeysUnavailable;
 use BWH\Auth\OAuth\Api\ApiTokenVerifier;
 use BWH\Auth\Tests\TestCase;
 use Firebase\JWT\JWT;
+use Illuminate\Contracts\Cache\Store;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use OpenSSLAsymmetricKey;
+use RuntimeException;
 
 final class ApiTokenVerifierTest extends TestCase
 {
@@ -111,5 +115,100 @@ final class ApiTokenVerifierTest extends TestCase
         } finally {
             unlink($path);
         }
+    }
+
+    public function test_the_key_set_is_cached_in_the_configured_store_only(): void
+    {
+        config(['cache.stores.provider_api' => ['driver' => 'array'], 'bherila-auth.provider_api.cache_store' => 'provider_api']);
+        Http::fake([self::KEYS => Http::response(['keys' => [$this->jwk]])]);
+        $this->assertNotNull($this->verify($this->token()));
+        $this->assertNotNull($this->verify($this->token()));
+        Http::assertSentCount(1);
+        $key = 'provider-api:jwks:'.hash('sha256', self::ISSUER);
+        $this->assertNotNull(Cache::store('provider_api')->get($key));
+        $this->assertNull(Cache::store()->get($key));
+    }
+
+    public function test_an_unavailable_cache_store_is_a_miss_that_never_refuses_a_valid_token(): void
+    {
+        Cache::extend('unavailable', fn () => Cache::repository(new class implements Store
+        {
+            public function get($key): mixed
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function many(array $keys): array
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function put($key, $value, $seconds): bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function putMany(array $values, $seconds): bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function increment($key, $value = 1): int|bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function decrement($key, $value = 1): int|bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function forever($key, $value): bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function forget($key): bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function flush(): bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function touch($key, $seconds): bool
+            {
+                throw new RuntimeException('synthetic outage');
+            }
+
+            public function getPrefix(): string
+            {
+                return '';
+            }
+        }));
+        config(['cache.stores.down' => ['driver' => 'unavailable']]);
+        Log::spy();
+        Http::fake([self::KEYS => Http::sequence()->push(['keys' => [$this->jwk]])->push(['keys' => [$this->jwk]])->pushStatus(503)]);
+        $keys = new ApiKeySet(self::ISSUER, cacheStore: 'down');
+        $this->assertSame('person', $this->verify($this->token(), $keys)['sub']);
+        $this->assertNull($this->verify($this->token(['scope' => 'admin']), $keys));
+        Http::assertSentCount(2);
+        Log::shouldHaveReceived('warning')->twice();
+        $this->expectException(ApiKeysUnavailable::class);
+        $this->verify($this->token(), $keys);
+    }
+
+    public function test_a_cache_driver_that_cannot_start_is_a_miss_too(): void
+    {
+        Cache::extend('unstartable', fn () => throw new RuntimeException('synthetic outage'));
+        config(['cache.stores.unstartable' => ['driver' => 'unstartable'], 'bherila-auth.provider_api.cache_store' => 'unstartable']);
+        Log::spy();
+        Http::fake([self::KEYS => fn () => Http::response(['keys' => [$this->jwk]])]);
+        $this->assertSame('person', $this->verify($this->token())['sub']);
+        $this->assertSame('person', $this->verify($this->token(), new ApiKeySet(self::ISSUER, cacheStore: 'missing'))['sub']);
+        Http::assertSentCount(2);
+        Log::shouldHaveReceived('warning')->twice();
     }
 }
