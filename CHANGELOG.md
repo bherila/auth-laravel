@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.10 - 2026-12-20
 
 - Provider-issued API token verification caches the issuer's key set in
   `bherila-auth.provider_api.cache_store` (`BHERILA_AUTH_PROVIDER_API_CACHE_STORE`),
