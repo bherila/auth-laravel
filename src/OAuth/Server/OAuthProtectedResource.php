@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\OAuth\Server;
 
+use BWH\Auth\OAuth\Api\ProviderApi;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -23,7 +24,9 @@ final class OAuthProtectedResource
     {
         return [
             'resource' => OAuthResourceIndicator::resource($resource),
-            'authorization_servers' => [OAuthResourceIndicator::issuer()],
+            // Once an application flips discovery to the provider (`provider_api.advertise`),
+            // new connections are authorized there; existing local tokens keep refreshing.
+            'authorization_servers' => [ProviderApi::advertised() ? ProviderApi::issuer() : OAuthResourceIndicator::issuer()],
             'scopes_supported' => self::scopes($supportedScopes, $resource),
             'bearer_methods_supported' => ['header'],
         ];

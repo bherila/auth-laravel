@@ -493,6 +493,19 @@ return [
         // evicting store kept apart from queues and locks. An unavailable store costs a fetch per check
         // and logs a warning; it never refuses a token. Null uses the default store.
         'cache_store' => env('BHERILA_AUTH_PROVIDER_API_CACHE_STORE'),
+        // The `provider-api` guard driver (BWH\Auth\OAuth\Api\ProviderApiGuard). Off: provider tokens are
+        // refused and every other token goes to the guard's `fallback`. Resources, their identifiers and
+        // scope ceilings come from `oauth_server.resources`; a route names its own with ExpectOAuthResource.
+        'enabled' => (bool) env('BHERILA_AUTH_PROVIDER_API_ENABLED', false),
+        // The exact `iss` of the tokens. Null uses oauth_client.issuer, then oauth_client.base_url.
+        'issuer' => env('BHERILA_AUTH_PROVIDER_API_ISSUER'),
+        // An absolute path to a deployed key set, for hosts that cannot fetch the provider's.
+        'pinned_jwks_file' => env('BHERILA_AUTH_PROVIDER_API_PINNED_JWKS_FILE'),
+        // Key IDs refused whatever the cache holds: an emergency rotation's compromised key.
+        'revoked_kids' => env('BHERILA_AUTH_PROVIDER_API_REVOKED_KIDS', ''),
+        // Discovery: protected-resource metadata names the provider as the authorization server.
+        // Leave off during dual-accept; turn on when new connections should go to the provider.
+        'advertise' => (bool) env('BHERILA_AUTH_PROVIDER_API_ADVERTISE', false),
     ],
 
     'identity_tombstones' => [
