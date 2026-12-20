@@ -63,8 +63,9 @@ final readonly class ApiKeySet
 
         // Never follow a key locator in a bearer or use a cache entry from another issuer.
         $cache = 'provider-api:jwks:'.hash('sha256', $this->issuer);
-        $store = Cache::store($this->cacheStore ?? config('bherila-auth.provider_api.cache_store'));
         try {
+            // Resolving the store is part of the read: a driver that cannot start is an outage too.
+            $store = Cache::store($this->cacheStore ?? config('bherila-auth.provider_api.cache_store'));
             $last = $store->get($cache);
         } catch (Throwable) {
             // The cache holds nothing that cannot be refetched: an outage costs a fetch per check.

@@ -199,4 +199,16 @@ final class ApiTokenVerifierTest extends TestCase
         $this->expectException(ApiKeysUnavailable::class);
         $this->verify($this->token(), $keys);
     }
+
+    public function test_a_cache_driver_that_cannot_start_is_a_miss_too(): void
+    {
+        Cache::extend('unstartable', fn () => throw new RuntimeException('synthetic outage'));
+        config(['cache.stores.unstartable' => ['driver' => 'unstartable'], 'bherila-auth.provider_api.cache_store' => 'unstartable']);
+        Log::spy();
+        Http::fake([self::KEYS => fn () => Http::response(['keys' => [$this->jwk]])]);
+        $this->assertSame('person', $this->verify($this->token())['sub']);
+        $this->assertSame('person', $this->verify($this->token(), new ApiKeySet(self::ISSUER, cacheStore: 'missing'))['sub']);
+        Http::assertSentCount(2);
+        Log::shouldHaveReceived('warning')->twice();
+    }
 }
