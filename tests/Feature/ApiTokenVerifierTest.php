@@ -230,4 +230,19 @@ final class ApiTokenVerifierTest extends TestCase
         CacheOutageWarning::report();
         Log::shouldHaveReceived('warning')->once();
     }
+
+    public function test_a_worker_that_finds_the_throttle_locked_leaves_the_warning_to_the_holder(): void
+    {
+        Log::spy();
+        $held = fopen(storage_path('framework/bherila-auth-provider-api-cache-outage'), 'c+');
+        $this->assertTrue(flock($held, LOCK_EX));
+        try {
+            CacheOutageWarning::report();
+            Log::shouldNotHaveReceived('warning');
+        } finally {
+            fclose($held);
+        }
+        CacheOutageWarning::report();
+        Log::shouldHaveReceived('warning')->once();
+    }
 }

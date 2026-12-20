@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
  * The last warning's time is kept in a file under the framework storage directory, not in
  * memory, because PHP-FPM discards static state at the end of every request, and not in a
  * cache store, because the cache store is what is unavailable. If the file cannot be
- * written, every outage check warns: noisy, but never silent.
+ * opened, every outage check warns: noisy, but never silent.
  */
 final class CacheOutageWarning
 {
@@ -19,13 +19,36 @@ final class CacheOutageWarning
 
     public static function report(): void
     {
-        $now = now()->timestamp;
-        $path = self::path();
-        $warnedAt = is_file($path) ? @file_get_contents($path) : false;
-        if (is_string($warnedAt) && ctype_digit($warnedAt) && $now - (int) $warnedAt < self::EVERY_SECONDS) {
+        $handle = @fopen(self::path(), 'c+');
+        if ($handle === false) {
+            self::warn();
+
             return;
         }
-        @file_put_contents($path, (string) $now, LOCK_EX);
+        try {
+            // Hold the lock across read, check and write, or concurrent workers all see the
+            // expired time and all warn. A worker that finds it held leaves the decision to
+            // the holder, which is warning or has just warned.
+            if (! flock($handle, LOCK_EX | LOCK_NB)) {
+                return;
+            }
+            $now = now()->timestamp;
+            $warnedAt = stream_get_contents($handle);
+            if (is_string($warnedAt) && ctype_digit($warnedAt) && $now - (int) $warnedAt < self::EVERY_SECONDS) {
+                return;
+            }
+            ftruncate($handle, 0);
+            rewind($handle);
+            fwrite($handle, (string) $now);
+            fflush($handle);
+            self::warn();
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    private static function warn(): void
+    {
         Log::warning('Provider API cache store unavailable; the key set is fetched without caching.');
     }
 
