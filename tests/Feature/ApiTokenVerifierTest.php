@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use OpenSSLAsymmetricKey;
+use ReflectionClass;
 use RuntimeException;
 
 final class ApiTokenVerifierTest extends TestCase
@@ -32,7 +33,7 @@ final class ApiTokenVerifierTest extends TestCase
         parent::setUp();
         self::$private ??= openssl_pkey_new(['private_key_bits' => 3072]);
         $this->jwk = ApiKeySet::publicJwk(self::$private);
-        // The outage warning is throttled per process; each test starts unwarned.
+        // The outage warning is throttled across requests; each test starts unwarned.
         CacheOutageWarning::forget();
     }
 
@@ -217,5 +218,16 @@ final class ApiTokenVerifierTest extends TestCase
         $this->travel(61)->seconds();
         $this->verify($this->token());
         Log::shouldHaveReceived('warning')->twice();
+    }
+
+    public function test_the_outage_throttle_is_kept_on_disk_for_the_next_request(): void
+    {
+        Log::spy();
+        CacheOutageWarning::report();
+        // PHP-FPM drops static state between requests, so the throttle must hold none.
+        $this->assertSame([], (new ReflectionClass(CacheOutageWarning::class))->getStaticProperties());
+        $this->assertSame((string) now()->timestamp, file_get_contents(storage_path('framework/bherila-auth-provider-api-cache-outage')));
+        CacheOutageWarning::report();
+        Log::shouldHaveReceived('warning')->once();
     }
 }
