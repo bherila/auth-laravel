@@ -81,6 +81,15 @@ final class ProviderApiTestIssuerTest extends TestCase
         $issuer->tokenFor(User::query()->create(['name' => 'Local', 'email' => 'local@example.test', 'password' => 'x']), 'mcp', 'mcp:use');
     }
 
+    public function test_an_account_bound_at_another_provider_has_no_token(): void
+    {
+        $issuer = ProviderApiTestIssuer::install();
+
+        $this->expectException(LogicException::class);
+        $issuer->tokenFor(User::query()->create(['name' => 'Elsewhere', 'email' => 'elsewhere@example.test', 'password' => 'x',
+            'oauth_provider' => 'elsewhere', 'oauth_subject' => 'subject-1']), 'mcp', 'mcp:use');
+    }
+
     public function test_it_refuses_to_install_outside_testing_and_local(): void
     {
         $this->app['env'] = 'production';

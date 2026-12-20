@@ -3,6 +3,7 @@
 namespace BWH\Auth\Testing;
 
 use BWH\Auth\OAuth\Api\ApiKeySet;
+use BWH\Auth\OAuth\Api\ProviderApi;
 use BWH\Auth\OAuth\Login\RelyingPartyAccounts;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use Firebase\JWT\JWT;
@@ -78,9 +79,12 @@ final class ProviderApiTestIssuer
      */
     public function tokenFor(Model $user, string $resource, array|string $scopes, array $claims = []): string
     {
-        $subject = $user->getAttribute(RelyingPartyAccounts::configured()->subjectColumn());
-        if (! is_string($subject) || $subject === '') {
-            throw new LogicException('The account is not bound to a provider subject.');
+        $accounts = RelyingPartyAccounts::configured();
+        $subject = $user->getAttribute($accounts->subjectColumn());
+        if ($user->getAttribute($accounts->providerColumn()) !== ProviderApi::provider() || ! is_string($subject) || $subject === '') {
+            // The guard resolves (provider, subject), so another provider's subject would reach
+            // another account or none. Use token() to mint for an arbitrary subject.
+            throw new LogicException('The account is not bound to a subject at the configured provider.');
         }
 
         return $this->token($subject, $resource, $scopes, $claims);
