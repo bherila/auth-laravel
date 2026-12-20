@@ -487,6 +487,14 @@ return [
         'token_cache_store' => env('BHERILA_AUTH_INVITATION_TOKEN_CACHE_STORE'),
     ],
 
+    'provider_api' => [
+        // Short-lived caches for provider-issued API tokens (BWH\Auth\OAuth\Api): the issuer's key set
+        // now, current-status and introspection results later. Every entry can be refetched, so use an
+        // evicting store kept apart from queues and locks. An unavailable store costs a fetch per check
+        // and logs a warning; it never refuses a token. Null uses the default store.
+        'cache_store' => env('BHERILA_AUTH_PROVIDER_API_CACHE_STORE'),
+    ],
+
     'identity_tombstones' => [
         // Consuming the identity provider's deletion tombstone feed
         // (`bherila-auth:consume-identity-tombstones`). Off until the application binds
