@@ -106,6 +106,12 @@ final readonly class EnforceImpersonation
         }
 
         if ((bool) config('bherila-auth.impersonation.read_only', true) && ! $this->reads($request) && ! $this->signsOut($request)) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Viewing as another person is read-only.',
+                    'code' => ImpersonationContext::READ_ONLY_CODE,
+                ], 403)->header('Cache-Control', 'private, no-store');
+            }
             abort(403, 'Viewing as another person is read-only.');
         }
 
@@ -173,12 +179,18 @@ final readonly class EnforceImpersonation
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        if ($request->expectsJson()) {
-            return response()->json(['message' => 'Viewing as another person has ended.'], 401)
-                ->header('Cache-Control', 'private, no-store');
-        }
-
         $target = $context !== null && OAuthClient::isConfigured() ? $context->endSessionUrl($this->oauth) : url('/');
+
+        if ($request->expectsJson()) {
+            // A code and a destination, so a client navigates to the provider rather than
+            // showing its own "session expired, sign in again", which would sign the actor in
+            // as themselves.
+            return response()->json([
+                'message' => 'Viewing as another person has ended.',
+                'code' => ImpersonationContext::ENDED_CODE,
+                'redirect' => $target,
+            ], 401)->header('Cache-Control', 'private, no-store');
+        }
 
         // An Inertia visit cannot follow a cross-origin redirect: it is told to navigate instead.
         $response = ExternalRedirect::respond($request, redirect()->away($target));
