@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.9 - 2026-12-20
 
 - The Blade view-as banner speaks to the viewer ("You're viewing as …"), says
   when the session is read-only, and counts down to the deadline in the
