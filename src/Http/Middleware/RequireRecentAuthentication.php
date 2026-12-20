@@ -3,8 +3,11 @@
 namespace BWH\Auth\Http\Middleware;
 
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
+use BWH\Auth\OAuth\Api\ProviderAccessToken;
 use BWH\Auth\OAuth\AuthenticationRequirement;
+use BWH\Auth\OAuth\Server\OAuthProtectedResource;
 use BWH\Auth\OAuth\Session\AuthenticationContext;
+use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +26,12 @@ use Symfony\Component\HttpFoundation\Response;
  * A browser goes to `recent_authentication.redirect_to`, which must route to
  * {@see RelyingPartyLoginController::redirect()}, and that sign-in
  * asks the provider for the requirement. A JSON client gets a 403 naming what's needed.
+ *
+ * A provider API token is checked against its own `auth_time`, `acr` and `amr` claims, and an
+ * unsatisfied one gets the RFC 9470 401 `insufficient_user_authentication` challenge with
+ * `max_age` and `acr_values`, so the client can ask the provider for a fresh authorization.
+ * Any other bearer request (no session to read, such as a local Passport token) carries no
+ * authentication context, so it gets the same challenge and is never satisfied.
  */
 final class RequireRecentAuthentication
 {
@@ -30,6 +39,20 @@ final class RequireRecentAuthentication
     {
         $requirement = self::parse($arguments);
         $user = $request->user();
+
+        $token = ProviderAccessToken::fromRequest($request);
+        if ($token !== null || ! $request->hasSession()) {
+            if ($token !== null && $requirement->satisfiedBy(
+                $token->authTime(),
+                $token->amr(),
+                $token->acr(),
+                Carbon::now()->getTimestamp(),
+            )) {
+                return $next($request);
+            }
+
+            return OAuthProtectedResource::insufficientUserAuthenticationResponse($requirement);
+        }
 
         if ($user !== null && AuthenticationContext::satisfies($request, $user, $requirement)) {
             return $next($request);
