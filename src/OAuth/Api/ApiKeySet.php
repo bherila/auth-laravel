@@ -6,7 +6,6 @@ use BWH\Auth\OAuth\DelegatedAccess\TrustedUrl;
 use Firebase\JWT\JWK;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use OpenSSLAsymmetricKey;
 use Throwable;
@@ -141,7 +140,7 @@ final readonly class ApiKeySet
     /** A degradation, not an outage: every check still reaches its source. */
     private static function reportUncached(): void
     {
-        Log::warning('Provider API cache store unavailable; the key set is fetched without caching.');
+        CacheOutageWarning::report();
     }
 
     /** @return array<string,string> Validated public PEM keys. Never merge sets across rotations. */

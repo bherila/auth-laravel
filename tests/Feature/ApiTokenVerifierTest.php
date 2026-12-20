@@ -5,6 +5,7 @@ namespace BWH\Auth\Tests\Feature;
 use BWH\Auth\OAuth\Api\ApiKeySet;
 use BWH\Auth\OAuth\Api\ApiKeysUnavailable;
 use BWH\Auth\OAuth\Api\ApiTokenVerifier;
+use BWH\Auth\OAuth\Api\CacheOutageWarning;
 use BWH\Auth\Tests\TestCase;
 use Firebase\JWT\JWT;
 use Illuminate\Contracts\Cache\Store;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use OpenSSLAsymmetricKey;
+use ReflectionClass;
 use RuntimeException;
 
 final class ApiTokenVerifierTest extends TestCase
@@ -31,6 +33,8 @@ final class ApiTokenVerifierTest extends TestCase
         parent::setUp();
         self::$private ??= openssl_pkey_new(['private_key_bits' => 3072]);
         $this->jwk = ApiKeySet::publicJwk(self::$private);
+        // The outage warning is throttled across requests; each test starts unwarned.
+        CacheOutageWarning::forget();
     }
 
     private function token(array $claims = [], array $headers = []): string
@@ -195,7 +199,8 @@ final class ApiTokenVerifierTest extends TestCase
         $this->assertSame('person', $this->verify($this->token(), $keys)['sub']);
         $this->assertNull($this->verify($this->token(['scope' => 'admin']), $keys));
         Http::assertSentCount(2);
-        Log::shouldHaveReceived('warning')->twice();
+        // Two uncached checks, one warning: the outage is reported at most once a minute.
+        Log::shouldHaveReceived('warning')->once();
         $this->expectException(ApiKeysUnavailable::class);
         $this->verify($this->token(), $keys);
     }
@@ -209,6 +214,119 @@ final class ApiTokenVerifierTest extends TestCase
         $this->assertSame('person', $this->verify($this->token())['sub']);
         $this->assertSame('person', $this->verify($this->token(), new ApiKeySet(self::ISSUER, cacheStore: 'missing'))['sub']);
         Http::assertSentCount(2);
+        Log::shouldHaveReceived('warning')->once();
+        $this->travel(61)->seconds();
+        $this->verify($this->token());
         Log::shouldHaveReceived('warning')->twice();
     }
+
+    public function test_the_outage_throttle_is_kept_on_disk_for_the_next_request(): void
+    {
+        Log::spy();
+        CacheOutageWarning::report();
+        // PHP-FPM drops static state between requests, so the throttle must hold none.
+        $this->assertSame([], (new ReflectionClass(CacheOutageWarning::class))->getStaticProperties());
+        $this->assertSame((string) now()->timestamp, file_get_contents(storage_path('framework/bherila-auth-provider-api-cache-outage')));
+        CacheOutageWarning::report();
+        Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_a_worker_that_finds_the_throttle_locked_leaves_the_warning_to_the_holder(): void
+    {
+        Log::spy();
+        $held = fopen(storage_path('framework/bherila-auth-provider-api-cache-outage'), 'c+');
+        $this->assertTrue(flock($held, LOCK_EX));
+        try {
+            CacheOutageWarning::report();
+            Log::shouldNotHaveReceived('warning');
+        } finally {
+            fclose($held);
+        }
+        CacheOutageWarning::report();
+        Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_a_throttle_file_that_cannot_be_written_still_warns_and_never_fails_the_check(): void
+    {
+        stream_wrapper_register('fullstorage', FullStorageStream::class);
+        try {
+            $this->app->useStoragePath('fullstorage://storage');
+            Log::spy();
+            CacheOutageWarning::report();
+            FullStorageStream::$throwOnWrite = true;
+            CacheOutageWarning::report();
+            // Nothing could be recorded, so both checks warn rather than either failing.
+            Log::shouldHaveReceived('warning')->twice();
+        } finally {
+            FullStorageStream::$throwOnWrite = false;
+            stream_wrapper_unregister('fullstorage');
+        }
+    }
+}
+
+/** A storage stream whose writes fail, as on a full disk or an exhausted quota. */
+final class FullStorageStream
+{
+    public static bool $throwOnWrite = false;
+
+    /** @var resource|null */
+    public $context;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_lock(int $operation): bool
+    {
+        return true;
+    }
+
+    public function stream_read(int $count): string
+    {
+        return '';
+    }
+
+    /** @return array<string, int> */
+    public function stream_stat(): array
+    {
+        return [];
+    }
+
+    public function stream_eof(): bool
+    {
+        return true;
+    }
+
+    public function stream_seek(int $offset, int $whence): bool
+    {
+        return true;
+    }
+
+    public function stream_tell(): int
+    {
+        return 0;
+    }
+
+    public function stream_truncate(int $size): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        if (self::$throwOnWrite) {
+            throw new RuntimeException('No space left on device');
+        }
+        trigger_error('fwrite(): Write failed: No space left on device', E_USER_WARNING);
+
+        return 0;
+    }
+
+    public function stream_flush(): bool
+    {
+        return false;
+    }
+
+    public function stream_close(): void {}
 }
