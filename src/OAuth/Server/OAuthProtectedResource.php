@@ -3,6 +3,7 @@
 namespace BWH\Auth\OAuth\Server;
 
 use BWH\Auth\OAuth\Api\ProviderApi;
+use BWH\Auth\OAuth\AuthenticationRequirement;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -178,18 +179,46 @@ final class OAuthProtectedResource
         ]);
     }
 
-    /** @param list<string> $scopes @param array<string, mixed> $body */
+    /**
+     * The RFC 9470 401 for a bearer token whose authentication is too old or too weak: the
+     * challenge carries `max_age` and `acr_values`, which the client sends to the provider's
+     * authorization endpoint to get a token that meets them.
+     */
+    public static function insufficientUserAuthenticationResponse(AuthenticationRequirement $requirement): JsonResponse
+    {
+        // A forced fresh sign-in has no RFC 9470 parameter; max_age=0 asks for the same.
+        $maxAge = $requirement->maxAge ?? ($requirement->forceLogin ? 0 : null);
+        $parameters = array_filter([
+            'max_age' => $maxAge === null ? null : (string) $maxAge,
+            'acr_values' => $requirement->acrValues === [] ? null : implode(' ', $requirement->acrValues),
+        ], static fn (?string $value): bool => $value !== null);
+        $description = 'A more recent or stronger authentication is required.';
+
+        return self::challengeResponse(401, 'insufficient_user_authentication', $description, [], [
+            'error' => 'insufficient_user_authentication',
+            'error_description' => $description,
+            'max_age' => $maxAge,
+            'acr_values' => $requirement->acrValues,
+        ], $parameters);
+    }
+
+    /**
+     * @param  list<string>  $scopes
+     * @param  array<string, mixed>  $body
+     * @param  array<string, string>  $extraParameters
+     */
     private static function challengeResponse(
         int $status,
         ?string $error,
         ?string $errorDescription,
         array $scopes,
         array $body,
+        array $extraParameters = [],
     ): JsonResponse {
         return response()->json($body, $status, [
             'Cache-Control' => 'private, no-store',
             'Pragma' => 'no-cache',
-            'WWW-Authenticate' => self::bearerChallenge($error, $errorDescription, $scopes),
+            'WWW-Authenticate' => self::bearerChallenge($error, $errorDescription, $scopes, $extraParameters),
         ]);
     }
 

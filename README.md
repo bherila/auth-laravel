@@ -884,6 +884,22 @@ already declares.
   `HasApiTokens`, to the account. So `$user->tokenCan()` and Passport's
   `CheckToken` read it unchanged. `RequireScopes` does the same without Passport:
   401 with no token, 403 `insufficient_scope` naming the route's scopes.
+- **Step-up.** `RequireRecentAuthentication` checks a provider token against its
+  own `auth_time`, `acr` and `amr` claims, with the same rules as for a session
+  (rungs only from `acr`, methods only from `amr`). An unsatisfied token gets the
+  RFC 9470 401 `insufficient_user_authentication`, whose challenge carries
+  `max_age` and `acr_values` for the client to send to the provider:
+
+  ```php
+  Route::middleware([ExpectOAuthResource::class.':mcp', 'auth:agent',
+      RequireRecentAuthentication::class.':300,amr=otp|hwk|swk'])->post(...);
+  // WWW-Authenticate: Bearer error="insufficient_user_authentication", ...,
+  //   max_age="300", acr_values="urn:auth-manager:amr:otp urn:auth-manager:amr:hwk urn:auth-manager:amr:swk"
+  ```
+
+  A bearer request with no provider token and no session, such as a local
+  Passport token, carries no authentication context. It gets the same challenge
+  and never satisfies a step-up route.
 - **Outages.** Keys that cannot be read, with none cached, answer 503 with
   `Retry-After`, so clients keep their tokens.
 - **Challenges.** Render `OAuthProtectedResource::unauthenticated()` for

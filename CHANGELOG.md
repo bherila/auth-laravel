@@ -4,6 +4,16 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- `RequireRecentAuthentication` accepts provider API tokens: it checks the
+  token's own `auth_time`, `acr` and `amr` claims and answers an unsatisfied
+  one with the RFC 9470 401 `insufficient_user_authentication`, carrying
+  `max_age` and `acr_values` in the challenge
+  (`OAuthProtectedResource::insufficientUserAuthenticationResponse()`). A
+  bearer request with no provider token and no session gets the same challenge
+  instead of failing on the missing session. Session behaviour is unchanged.
+
 ## v0.34.10 - 2026-12-20
 
 - Provider-issued API token verification caches the issuer's key set in
