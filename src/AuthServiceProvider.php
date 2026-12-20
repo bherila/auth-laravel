@@ -25,6 +25,7 @@ use BWH\Auth\Http\Middleware\EnforceImpersonation;
 use BWH\Auth\Http\Middleware\EnforceOAuthPkce;
 use BWH\Auth\Http\Middleware\EnforceOAuthResourceIndicator;
 use BWH\Auth\Http\Middleware\EnsureOAuthServerEnabled;
+use BWH\Auth\Http\Middleware\ExpectOAuthResource;
 use BWH\Auth\Http\Middleware\IgnoreTransientTokenCookies;
 use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\OAuthEndpointCors;
@@ -83,6 +84,7 @@ use BWH\Auth\Support\RateLimits;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
@@ -455,6 +457,14 @@ class AuthServiceProvider extends ServiceProvider
 
             return $guard;
         });
+
+        // A route declares its resource before any guard reads it. Without a priority, Laravel's
+        // sorting moves authentication ahead of SubstituteBindings (in the `api` group), and the
+        // unprioritized declaration behind it, so a provider token would meet no expected resource.
+        $kernel = $this->app->make(Kernel::class);
+        if ($kernel instanceof \Illuminate\Foundation\Http\Kernel) {
+            $kernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, ExpectOAuthResource::class);
+        }
     }
 
     /**

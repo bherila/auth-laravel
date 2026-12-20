@@ -93,6 +93,10 @@ final class ProviderApiGuardTest extends TestCase
                 'token_can_read' => $request->user()->tokenCan('read'),
             ])->middleware([ExpectOAuthResource::class.":{$resource}", 'auth:agent']);
         }
+        // The documented configuration inside Laravel's `api` group, whose SubstituteBindings
+        // would otherwise pull authentication ahead of the resource declaration.
+        Route::middleware('api')->get('/grouped/mcp', fn (Request $request) => ['user' => $request->user()->email])
+            ->middleware([ExpectOAuthResource::class.':mcp', 'auth:agent']);
         Route::get('/undeclared', fn (Request $request) => ['user' => $request->user()->email])->middleware('auth:agent');
         Route::get('/mcp/read', fn () => ['ok' => true])
             ->middleware([ExpectOAuthResource::class.':mcp', 'auth:provider-only', RequireScopes::class.':mcp:use,read']);
@@ -120,6 +124,11 @@ final class ProviderApiGuardTest extends TestCase
             ->assertHeader('WWW-Authenticate', 'Bearer error="invalid_token", error_description="Authentication is required.", resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/api/v1"');
         $this->withToken($this->token(['aud' => self::REST, 'scope' => 'read']))->getJson('/rest')
             ->assertOk()->assertJsonPath('user', 'person@example.test');
+    }
+
+    public function test_the_resource_is_declared_before_authentication_inside_the_api_group(): void
+    {
+        $this->withToken($this->token())->getJson('/grouped/mcp')->assertOk()->assertJsonPath('user', 'person@example.test');
     }
 
     public function test_the_resource_ceiling_and_declaration_bound_what_a_provider_token_may_carry(): void
