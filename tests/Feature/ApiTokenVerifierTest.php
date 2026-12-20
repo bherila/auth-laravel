@@ -245,4 +245,88 @@ final class ApiTokenVerifierTest extends TestCase
         CacheOutageWarning::report();
         Log::shouldHaveReceived('warning')->once();
     }
+
+    public function test_a_throttle_file_that_cannot_be_written_still_warns_and_never_fails_the_check(): void
+    {
+        stream_wrapper_register('fullstorage', FullStorageStream::class);
+        try {
+            $this->app->useStoragePath('fullstorage://storage');
+            Log::spy();
+            CacheOutageWarning::report();
+            FullStorageStream::$throwOnWrite = true;
+            CacheOutageWarning::report();
+            // Nothing could be recorded, so both checks warn rather than either failing.
+            Log::shouldHaveReceived('warning')->twice();
+        } finally {
+            FullStorageStream::$throwOnWrite = false;
+            stream_wrapper_unregister('fullstorage');
+        }
+    }
+}
+
+/** A storage stream whose writes fail, as on a full disk or an exhausted quota. */
+final class FullStorageStream
+{
+    public static bool $throwOnWrite = false;
+
+    /** @var resource|null */
+    public $context;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_lock(int $operation): bool
+    {
+        return true;
+    }
+
+    public function stream_read(int $count): string
+    {
+        return '';
+    }
+
+    /** @return array<string, int> */
+    public function stream_stat(): array
+    {
+        return [];
+    }
+
+    public function stream_eof(): bool
+    {
+        return true;
+    }
+
+    public function stream_seek(int $offset, int $whence): bool
+    {
+        return true;
+    }
+
+    public function stream_tell(): int
+    {
+        return 0;
+    }
+
+    public function stream_truncate(int $size): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        if (self::$throwOnWrite) {
+            throw new RuntimeException('No space left on device');
+        }
+        trigger_error('fwrite(): Write failed: No space left on device', E_USER_WARNING);
+
+        return 0;
+    }
+
+    public function stream_flush(): bool
+    {
+        return false;
+    }
+
+    public function stream_close(): void {}
 }
