@@ -934,6 +934,42 @@ already declares.
   Leave it off during dual-accept, and turn it on when new connections should go
   to the provider. Existing local tokens keep working through the fallback.
 
+#### The catalog fragment
+
+The provider's API catalog takes each application's resources and scopes from a
+fragment the application generates, so consent copy and the scope ceilings the
+guard enforces come from one declaration. Name the API in
+`provider_api.catalog` (`api`, `name`, and optionally `resources` and
+`default_resource`), give every scope a description in `oauth_server.scopes`,
+then:
+
+```bash
+php artisan bherila-auth:api-catalog --generated-from="records@$(git rev-parse --short HEAD)"
+php artisan bherila-auth:api-catalog --check     # in CI: fails when the committed file is stale
+php artisan bherila-auth:api-catalog:verify      # after each deploy and daily
+```
+
+The fragment (`provider-api-catalog.json` by default) lists every resource with a
+scope ceiling, its identifier, its scopes, and `requires` for the connection
+scopes it carries. Each scope has its description, plus `sensitive` and
+`connection` where they apply. Its `sha256` is the digest of the canonical JSON
+of `name`, `default_resource`, `resources` and `scopes`. In that canonical form:
+
+- object keys and scope lists are sorted;
+- `requires` appears only when non-empty, and `sensitive` and `connection` only
+  when true;
+- slashes and Unicode are left unescaped.
+
+The instance catalog pins that digest. `verify` fetches the provider's
+`/.well-known/api-catalog/{api}` and fails on any of these:
+
+- a different digest, name, default resource, identifier, `requires`,
+  description or flag;
+- a scope the application requires but the provider lacks.
+
+It warns about a scope or resource the provider offers but this application
+does not, and ignores the provider's alias resources.
+
 #### Testing with provider tokens
 
 `BWH\Auth\Testing\ProviderApiTestIssuer` mints provider tokens locally, so an

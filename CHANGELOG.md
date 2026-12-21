@@ -21,9 +21,14 @@ the first entry here is in the git history.
   client address before they reach the provider.
 - `ProviderAccessToken::clientId()` returns null for a personal token, which
   has `personal` set.
+- `bherila-auth:api-catalog` writes the application's provider API catalog
+  fragment from `oauth_server.resources` and `oauth_server.scopes`, with a
+  documented canonical digest; `--check` fails CI on a stale fragment, and
+  `bherila-auth:api-catalog:verify` compares it with the provider's published
+  catalog.
 - Applications that publish `config/bherila-auth.php` add
-  `provider_api.introspection`, `sensitive_scopes`, `connection_scopes` and
-  `personal_tokens`.
+  `provider_api.introspection`, `sensitive_scopes`, `connection_scopes`,
+  `personal_tokens` and `catalog`.
 
 - `RequireRecentAuthentication` accepts provider API tokens: it checks the
   token's own `auth_time`, `acr` and `amr` claims and answers an unsatisfied
