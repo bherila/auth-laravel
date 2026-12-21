@@ -19,6 +19,13 @@ use Illuminate\Http\Request;
  */
 class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
 {
+    /**
+     * Characters kept of a credential id presented in a failed passkey sign-in. The caller chose
+     * it and nothing has verified it. WebAuthn ids are at most 1023 bytes, 1364 characters in
+     * base64url, so a genuine one is always logged whole.
+     */
+    private const int MAX_PRESENTED_CREDENTIAL_ID_LENGTH = 1364;
+
     public function loginSucceeded(Request $request, Authenticatable $user, ?string $method = 'password'): void
     {
         $this->record($request, [
@@ -97,7 +104,7 @@ class DatabaseAuthAuditLogger extends AbstractAuthAuditLogger
             'user_id' => $this->userId($user),
             'email' => $this->userEmail($user),
             'reason' => $reason,
-            'metadata' => $credentialId !== null ? ['credential_id' => $credentialId] : null,
+            'metadata' => $credentialId !== null ? ['credential_id' => mb_substr($credentialId, 0, self::MAX_PRESENTED_CREDENTIAL_ID_LENGTH)] : null,
         ]);
     }
 

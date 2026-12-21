@@ -4,6 +4,12 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- The database audit logger keeps at most 1364 characters of the credential id presented in a
+  failed passkey sign-in, the longest a WebAuthn credential id can be in base64url. The id
+  used to find the passkey is not cut.
+
 ## v0.34.11 - 2026-12-21
 
 - Named authorization servers can be OpenID Connect providers, opt-in per server
