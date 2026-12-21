@@ -5,6 +5,8 @@ namespace BWH\Auth\OAuth;
 use BWH\Auth\OAuth\Client\AuthorizationServer;
 use BWH\Auth\OAuth\Client\AuthorizationServerMetadata;
 use BWH\Auth\OAuth\Client\GuestFlowBinding;
+use BWH\Auth\OAuth\Client\IdTokenValidator;
+use BWH\Auth\OAuth\Client\JsonWebKeySet;
 use BWH\Auth\OAuth\Client\OAuthHttpTransport;
 use BWH\Auth\OAuth\Client\PendingFlow;
 use BWH\Auth\OAuth\Impersonation\ImpersonationCallback;
@@ -41,6 +43,11 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
  * session instead of a person, and is a separate kind of flow from a connect flow. A person
  * already signed in can sign in there again ({@see redirectForReauthentication()},
  * {@see reauthenticateFromCallback()}): bound to the browser and to that person.
+ *
+ * A named server can be an OpenID Connect provider (`claims_source` `id_token`, usually from
+ * {@see OpenIdDiscovery}): its requests carry a `nonce` bound to the pending flow, and the
+ * `id_token` of its token response is validated against its pinned issuer and key set before
+ * the identity is read from it. See docs/oauth-authorization-servers.md.
  */
 final class OAuthClient
 {
@@ -177,7 +184,9 @@ final class OAuthClient
                 $namespace = null;
             }
             // The identity is read after the code is spent: refuse a server that cannot give one now.
-            $server->endpoint('identity_path');
+            if (! $server->usesIdToken() || $server->mergesUserinfo()) {
+                $server->endpoint('identity_path');
+            }
             GuestFlowBinding::throttle($request);
             $guest = GuestFlowBinding::issue($request->session());
         } else {
@@ -188,6 +197,20 @@ final class OAuthClient
         $state = Str::random(40);
         $verifier = Str::random(96);
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+
+        $nonce = null;
+        if ($server->usesIdToken()) {
+            // Read now so a server that could not validate its id_token is refused before the
+            // person is sent anywhere.
+            $server->jwksUri();
+            $server->idTokenAlgorithms();
+            $server->idTokenLeeway();
+            $nonce = Str::random(43);
+        }
+
+        $requirement = $requirement === null || $requirement->isEmpty() ? null : $requirement;
+        // A forced sign-in is spelled the way this server understands it (`forced_sign_in`).
+        $forced = $requirement?->forceLogin === true ? $server->forcedSignIn() : null;
 
         $flow = new PendingFlow(
             server: $server->name,
@@ -200,10 +223,12 @@ final class OAuthClient
             user: $user,
             startedAt: Carbon::now()->getTimestamp(),
             scope: $server->value('scope'),
-            requirement: $requirement === null || $requirement->isEmpty() ? null : $requirement,
+            requirement: $requirement,
             identityNamespace: $namespace,
             guest: $guest,
             reauthentication: $reauthentication,
+            nonce: $nonce,
+            authTimeOptional: $requirement !== null && $forced?->acceptsMissingAuthTime($requirement) === true,
         );
 
         $authorize = $server->endpoint('authorize_path');
@@ -213,10 +238,11 @@ final class OAuthClient
             'response_type' => 'code',
             'scope' => $flow->scope,
             'state' => $state,
+            'nonce' => $nonce,
             'code_challenge' => $challenge,
             'code_challenge_method' => 'S256',
             'resource' => $flow->resource,
-            ...($flow->requirement?->parameters() ?? []),
+            ...($requirement === null ? [] : ($forced?->parameters($requirement) ?? $requirement->parameters())),
         ], static fn (?string $value): bool => $value !== null);
 
         $flow->store($request->session(), $state);
@@ -241,13 +267,17 @@ final class OAuthClient
         return $this->exchangeCallback($request)[0];
     }
 
-    /** @return array{OAuthTokens, PendingFlow} */
+    /**
+     * @return array{OAuthTokens, PendingFlow, array<string, mixed>|null} the tokens, the flow, and
+     *                                                                    the validated `id_token` claims of an OpenID Connect server
+     */
     private function exchangeCallback(Request $request, bool $signIn = false, bool $reauthentication = false): array
     {
         $server = $this->authorizationServer();
         [$flow, $code] = $this->verifiedResponse($request, $server, $signIn, $reauthentication);
 
-        return [$this->requestTokens($server, $flow->issuer, $flow->resource, [
+        $idToken = null;
+        $tokens = $this->requestTokens($server, $flow->issuer, $flow->resource, [
             'grant_type' => 'authorization_code',
             'client_id' => $server->value('client_id'),
             'client_secret' => $server->value('client_secret'),
@@ -257,7 +287,35 @@ final class OAuthClient
         ], 'The identity provider rejected the authorization code.',
             // What the flow requested, not today's setting; unknown for a flow that predates it.
             $flow->scope === null ? null : self::scopeList($flow->scope),
-        ), $flow];
+            idToken: $idToken,
+        );
+
+        return [$tokens, $flow, $flow->nonce === null ? null : $this->idTokenClaims($server, $flow, $idToken)];
+    }
+
+    /**
+     * The claims of the token response's `id_token`, validated (OpenID Connect Core §3.1.3.7)
+     * against the issuer and `nonce` the flow was started with and this server's key set.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws OAuthCallbackRejected (403) IdTokenInvalid when it is missing or refused
+     */
+    private function idTokenClaims(AuthorizationServer $server, PendingFlow $flow, #[SensitiveParameter] mixed $idToken): array
+    {
+        $keys = new JsonWebKeySet($server->jwksUri(), $this->transport ?? null);
+        $claims = IdTokenValidator::validate(
+            $idToken,
+            $flow->issuer,
+            $server->value('client_id'),
+            (string) $flow->nonce,
+            $server->idTokenAlgorithms(),
+            $server->idTokenLeeway(),
+            Carbon::now()->getTimestamp(),
+            $keys->keys(...),
+        );
+
+        return $claims ?? throw new OAuthCallbackRejected(OAuthCallbackFailure::IdTokenInvalid);
     }
 
     /**
@@ -368,33 +426,89 @@ final class OAuthClient
     /** @return array{OAuthIdentity, OAuthTokens} */
     private function resolveIdentity(Request $request, bool $signIn, bool $reauthentication = false): array
     {
-        [$tokens, $flow] = $this->exchangeCallback($request, $signIn, $reauthentication);
+        [$tokens, $flow, $idTokenClaims] = $this->exchangeCallback($request, $signIn, $reauthentication);
+        $server = $this->authorizationServer();
 
-        $url = $this->authorizationServer()->endpoint('identity_path');
-        $request = Http::acceptJson()->withToken($tokens->accessToken);
-        $outbound = ($this->transport ?? null)?->prepare($request, $url) ?? $request;
-        // Only the sign-in provider, and only when the application opted in, is asked for the
-        // credential that refreshes this person's profile between sign-ins (ProviderSession).
-        $profileRefresh = $this->server === null && ProviderProfileRefresh::enabled();
-        $identityResponse = $outbound->withoutRedirecting()->get($url, $profileRefresh ? ['profile_refresh' => '1'] : []);
+        $identityResponse = null;
+        if ($idTokenClaims !== null) {
+            $claims = $server->mergesUserinfo()
+                ? self::mergeUserinfo($idTokenClaims, $this->identityResponse($server, $tokens, profileRefresh: false))
+                : $idTokenClaims;
+            // Only the standard claims: the identity endpoint's Auth Manager extensions (apps,
+            // credential generation, recovery epoch, profile refresh) are not read from a token.
+            $identity = $this->identityFromClaims($claims, profileRefresh: false, extensions: false);
+        } else {
+            // Only the sign-in provider, and only when the application opted in, is asked for the
+            // credential that refreshes this person's profile between sign-ins (ProviderSession).
+            $profileRefresh = $this->server === null && ProviderProfileRefresh::enabled();
+            $identityResponse = $this->identityResponse($server, $tokens, $profileRefresh);
+            $identity = $this->validatedIdentity($identityResponse, $profileRefresh);
+        }
 
-        $identity = $this->validatedIdentity($identityResponse, $profileRefresh);
-
-        // The enforcement: a provider that ignored the request is refused here.
-        if ($flow->requirement !== null && ! $flow->requirement->satisfiedBy(
-            $identity->authTime,
-            $identity->amr,
-            $identity->acr,
-            Carbon::now()->getTimestamp(),
-            $flow->startedAt,
-        )) {
+        // The enforcement: a provider that ignored the request is refused here. A server that
+        // cannot report `auth_time` is excused only for a bare forced sign-in (`forced_sign_in`).
+        if ($flow->requirement !== null
+            && ! ($flow->authTimeOptional && $identity->authTime === null)
+            && ! $flow->requirement->satisfiedBy(
+                $identity->authTime,
+                $identity->amr,
+                $identity->acr,
+                Carbon::now()->getTimestamp(),
+                $flow->startedAt,
+            )) {
             throw new OAuthCallbackRejected(OAuthCallbackFailure::AuthenticationRequirementUnmet);
         }
 
         // A provider-issued "view as" (docs/impersonation.md), for the sign-in to accept or refuse.
-        app(ImpersonationCallback::class)->capture($this->server === null ? $identityResponse->json() : null);
+        app(ImpersonationCallback::class)->capture($this->server === null ? $identityResponse?->json() : null);
 
         return [$identity, $tokens];
+    }
+
+    private function identityResponse(AuthorizationServer $server, OAuthTokens $tokens, bool $profileRefresh): Response
+    {
+        $url = $server->endpoint('identity_path');
+        $request = Http::acceptJson()->withToken($tokens->accessToken);
+        $outbound = ($this->transport ?? null)?->prepare($request, $url) ?? $request;
+
+        return $outbound->withoutRedirecting()->get($url, $profileRefresh ? ['profile_refresh' => '1'] : []);
+    }
+
+    /**
+     * Complete validated `id_token` claims from the userinfo response. It only fills what the
+     * token left out, and its `sub` must be the token's (OpenID Connect Core §5.3.2): userinfo
+     * never changes who signed in. `email_verified` is taken only with the email it speaks for.
+     *
+     * @param  array<string, mixed>  $claims
+     * @return array<string, mixed>
+     */
+    private static function mergeUserinfo(array $claims, Response $userinfo): array
+    {
+        abort_unless($userinfo->successful(), 502, 'The identity provider did not return an account.');
+        $info = $userinfo->json();
+        abort_unless(
+            is_array($info) && is_string($info['sub'] ?? null) && $info['sub'] === $claims['sub'],
+            502,
+            'The identity provider returned an invalid account.',
+        );
+
+        if (($claims['name'] ?? null) === null && array_key_exists('name', $info)) {
+            $claims['name'] = $info['name'];
+        }
+        if (($claims['email'] ?? null) === null) {
+            if (array_key_exists('email', $info)) {
+                $claims['email'] = $info['email'];
+                unset($claims['email_verified']);
+                if (array_key_exists('email_verified', $info)) {
+                    $claims['email_verified'] = $info['email_verified'];
+                }
+            }
+        } elseif (! array_key_exists('email_verified', $claims) && array_key_exists('email_verified', $info)
+            && ($info['email'] ?? null) === $claims['email']) {
+            $claims['email_verified'] = $info['email_verified'];
+        }
+
+        return $claims;
     }
 
     /**
@@ -431,7 +545,9 @@ final class OAuthClient
         if ($flow->server !== $server->name
             || $flow->issuer !== $server->issuer()
             || $flow->callback !== $server->value('redirect_uri')
-            || $flow->resource !== $server->resource()) {
+            || $flow->resource !== $server->resource()
+            // An OpenID Connect flow is completed only as one, and only while the server is one.
+            || ($flow->nonce !== null) !== $server->usesIdToken()) {
             throw $reject(OAuthCallbackFailure::ServerMismatch);
         }
         // The sign-in provider's callback route has never been checked against its setting,
@@ -521,6 +637,7 @@ final class OAuthClient
         string $refusal,
         ?array $scopesWhenOmitted,
         #[SensitiveParameter] ?string $refreshTokenWhenOmitted = null,
+        #[SensitiveParameter] mixed &$idToken = null,
     ): OAuthTokens {
         if ($resource !== null) {
             $parameters['resource'] = $resource;
@@ -549,6 +666,7 @@ final class OAuthClient
         $tokenType = $response->json('token_type');
         $body = $response->json();
         $hasRefreshToken = is_array($body) && array_key_exists('refresh_token', $body);
+        $idToken = is_array($body) ? ($body['id_token'] ?? null) : null;
         $refreshToken = $hasRefreshToken ? $body['refresh_token'] : null;
         $expiresIn = $response->json('expires_in');
         $expiresIn = is_string($expiresIn) && ctype_digit($expiresIn) ? (int) $expiresIn : $expiresIn;
@@ -693,18 +811,41 @@ final class OAuthClient
         abort_unless($response->successful(), 502, 'The identity provider did not return an account.');
 
         $identity = $response->json();
+        abort_unless(is_array($identity), 502, 'The identity provider returned an invalid account.');
+
+        return $this->identityFromClaims($identity, $profileRefresh, extensions: true);
+    }
+
+    /**
+     * An identity from an identity response or validated `id_token` claims.
+     *
+     * `name` is optional: without one (or with a blank one) the email's local part stands in,
+     * never an empty string.
+     *
+     * @param  array<array-key, mixed>  $identity
+     * @param  bool  $extensions  whether to read the identity endpoint's Auth Manager extensions
+     */
+    private function identityFromClaims(array $identity, bool $profileRefresh, bool $extensions): OAuthIdentity
+    {
         abort_unless(
-            is_array($identity)
-            && is_string($identity['sub'] ?? null)
+            is_string($identity['sub'] ?? null)
             && $identity['sub'] !== ''
             && strlen($identity['sub']) <= 191
-            && is_string($identity['name'] ?? null)
-            && trim($identity['name']) !== ''
+            && (($identity['name'] ?? null) === null || is_string($identity['name']))
             && is_string($identity['email'] ?? null)
             && filter_var($identity['email'], FILTER_VALIDATE_EMAIL) !== false,
             502,
             'The identity provider returned an invalid account.',
         );
+
+        $name = trim((string) ($identity['name'] ?? ''));
+        if ($name === '') {
+            $name = substr($identity['email'], 0, (int) strrpos($identity['email'], '@'));
+        }
+
+        if (! $extensions) {
+            $identity = array_diff_key($identity, array_flip(['credential_version', 'recovery_epoch', 'apps', 'profile_refresh']));
+        }
 
         $generation = $identity['credential_version'] ?? null;
         abort_unless($generation === null || (is_int($generation) && $generation >= 0),
@@ -730,7 +871,7 @@ final class OAuthClient
         return new OAuthIdentity(
             provider: $this->providerName(),
             subject: $identity['sub'],
-            name: trim($identity['name']),
+            name: $name,
             email: Str::lower($identity['email']),
             apps: $this->applications($identity['apps'] ?? null),
             credentialVersion: $generation,
