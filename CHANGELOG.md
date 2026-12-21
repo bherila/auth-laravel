@@ -6,6 +6,16 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- **Before upgrading:** an application that has `provider_api.enabled` on, uses
+  `RequireScopes`, and binds a `ScopePresentation` with a sensitive group must first
+  set up its introspection credential. Get it from the provider
+  (`auth-manager:apis:introspection-credential`) and set
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID` and
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_SECRET`. Without it, routes that
+  require a scope of a sensitive group start answering 503 to provider tokens after
+  the upgrade. `ScopeGroup`'s `sensitive` flag was presentation only until now.
+  Sessions and Passport tokens are not affected, nor are applications with
+  `provider_api.enabled` off.
 - Operations that require a sensitive scope (`provider_api.sensitive_scopes`,
   or a sensitive group of the bound `ScopePresentation`) check a provider
   token's current status: `RequireScopes` introspects it with the API's

@@ -1155,7 +1155,9 @@ Validation (first use; `LogicException` naming the id or scope): every scope is 
 
 Per surface, groups keep only offered scopes in declared order, drop empty groups, and add a final `other` group (`consent.ungrouped_label`) for offered scopes in no group. A preset appears only where every one of its scopes is offered. The index adds `scope_groups` and `scope_presets`, plus `token_scope_groups` and `token_scope_presets` beside `token_scopes`, only when groups or presets are bound; `token_connection_scopes` stays ungrouped. A group is `{id, label, description, sensitive, scopes}`, a preset `{id, label, description, scopes}`; `scopes` are ids from the sibling list.
 
-Presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent.
+Grouping is presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent.
+
+`sensitive` does more than mark the group where the application accepts provider tokens (`provider_api.enabled`): `RequireScopes` then checks a provider token's current status before any operation that requires one of the group's scopes. Set up the introspection credential first, or those operations answer 503 to provider tokens; see [the `provider-api` guard](#the-provider-api-guard).
 
 ##### Scope implications
 
