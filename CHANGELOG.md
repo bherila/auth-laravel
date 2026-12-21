@@ -22,6 +22,9 @@ the first entry here is in the git history.
   `end_session_path`, `jwks_path`) may be absolute `https` URLs. Paths on `base_url`
   work as before.
 - `merge_userinfo` completes `id_token` claims from userinfo; it never overrides `sub`.
+- `OAuthIdentity::$idTokenClaims` holds every claim the validated `id_token` signed, so an
+  application can check provider-specific ones such as a tenant or hosted domain. Claims
+  filled from userinfo are not in it, and it is never stored in the session.
 - `name` is optional in an identity: the email's local part stands in for a missing
   or blank one, for every server. An identity without a valid email is still a 502.
 - `forced_sign_in` sets, per server, the `prompt` value a forced sign-in sends,
