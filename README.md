@@ -954,6 +954,21 @@ already declares.
   Leave it off during dual-accept, and turn it on when new connections should go
   to the provider. Existing local tokens keep working through the fallback.
 
+  An application that takes only provider tokens, with `oauth_server.enabled` off,
+  still serves those documents. Turn `provider_api.advertise` on and register them
+  alone:
+
+  ```php
+  // routes/web.php
+  AgentOAuthServer::protectedResourceRoutes();
+  ```
+
+  That adds one document per `oauth_server.resources` entry and nothing else: no
+  authorization-server metadata, registration, token or consent route. An
+  application that already calls `AgentOAuthServer::routes()` needs no change; its
+  other routes keep answering 404 while the server is off. With the server off and
+  `advertise` off, the documents name no authorization server.
+
 #### The catalog fragment
 
 The provider's API catalog takes each application's resources and scopes from a

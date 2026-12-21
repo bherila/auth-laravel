@@ -31,6 +31,11 @@ the first entry here is in the git history.
 - The `provider-api` guard keeps a user set with `setUser()` across requests, so
   `actingAs()` and `Passport::actingAs()` work in tests. A user resolved from a
   token is still dropped when the request changes, now in the fallback guard too.
+- Protected-resource metadata no longer needs the local authorization server: it
+  answers when `oauth_server.enabled` or `provider_api.enabled` is on.
+  `AgentOAuthServer::protectedResourceRoutes()` registers only those documents, for
+  an application that takes only provider tokens. The authorization-server
+  metadata, registration and token routes still need `oauth_server.enabled`.
 - `ProviderAccessToken::clientId()` returns null for a personal token, which
   has `personal` set.
 - `bherila-auth:api-catalog` writes the application's provider API catalog
