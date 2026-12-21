@@ -5,8 +5,9 @@ namespace BWH\Auth\OAuth\DelegatedAccess;
 /**
  * Whether a person may use one of this application's provider-issued APIs, decided by the application.
  *
- * The provider asks through the delegated access endpoint before it issues or refreshes a token, and
- * `provider_api.check_eligibility` asks the same handler locally when a token is used. Binding an
+ * The provider asks through the delegated access endpoint before it issues or refreshes a token. When
+ * a token is used, this handler is asked only with `provider_api.check_eligibility`, which is off by
+ * default: turn it on where personal tokens are accepted, because they are never refreshed. Binding an
  * implementation is separate from {@see ApplicationAccessAdapter}: either works without the other.
  *
  * Asking is a read. It must never create, bind or update an account: a subject with none is

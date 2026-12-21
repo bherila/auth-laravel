@@ -528,7 +528,8 @@ return [
         'sensitive_scopes' => env('BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES', ''),
         // Also ask the application's own ApiEligibility handler on those operations and on every
         // personal-token call. Needs the handler bound and `catalog.api` set; without them, or when the
-        // handler fails, such calls are refused with 503.
+        // handler fails, such calls are refused with 503. Off, someone suspended only in this application
+        // keeps using a personal token until it expires, even with the handler bound.
         'check_eligibility' => (bool) env('BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY', false),
         // Scopes only a connection may carry: a personal token naming one, or presented to a
         // resource whose ceiling holds one, is refused.

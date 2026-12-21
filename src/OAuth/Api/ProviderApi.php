@@ -3,6 +3,7 @@
 namespace BWH\Auth\OAuth\Api;
 
 use BWH\Auth\OAuth\Credentials\ScopePresentation;
+use BWH\Auth\OAuth\DelegatedAccess\ApiEligibility;
 use RuntimeException;
 
 /** Configuration of provider-issued API access tokens (`bherila-auth.provider_api`). */
@@ -102,6 +103,22 @@ final class ProviderApi
         $scopes = is_string($configured) ? explode(',', $configured) : (array) $configured;
 
         return array_values(array_filter(array_map(trim(...), $scopes), static fn (string $scope): bool => $scope !== ''));
+    }
+
+    /**
+     * A warning for the operator when personal tokens are accepted and the application binds an
+     * {@see ApiEligibility} handler that nothing asks when such a token is used; null otherwise.
+     * The catalog commands print it.
+     */
+    public static function eligibilityWarning(): ?string
+    {
+        if (! self::enabled() || ! config('bherila-auth.provider_api.personal_tokens.enabled', false)
+            || config('bherila-auth.provider_api.check_eligibility', false) || ! app()->bound(ApiEligibility::class)) {
+            return null;
+        }
+
+        return 'Personal tokens are accepted without asking the bound ApiEligibility handler: someone suspended only in this application '
+            .'keeps access until the token expires. Set BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY=true to ask it on every call.';
     }
 
     public static function verifier(): ApiTokenVerifier

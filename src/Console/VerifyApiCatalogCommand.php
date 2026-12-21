@@ -22,6 +22,10 @@ final class VerifyApiCatalogCommand extends Command
 
     public function handle(): int
     {
+        // First, so it is seen whatever the comparison finds. It never changes the exit code.
+        if (($warning = ProviderApi::eligibilityWarning()) !== null) {
+            $this->warn($warning);
+        }
         try {
             $fragment = ApiCatalogFragment::generate();
             $url = rtrim(ProviderApi::issuer(), '/').'/.well-known/api-catalog/'.$fragment['api'];

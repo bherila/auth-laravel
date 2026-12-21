@@ -3,6 +3,7 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\OAuth\Api\ApiCatalogFragment;
+use BWH\Auth\OAuth\DelegatedAccess\ApiEligibility;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -116,6 +117,36 @@ final class ApiCatalogFragmentTest extends TestCase
         $this->assertStringContainsString('[records:write] has no description', Artisan::output());
         config(['bherila-auth.provider_api.catalog.api' => null]);
         $this->assertSame(1, Artisan::call('bherila-auth:api-catalog', ['--path' => $this->path]));
+    }
+
+    public function test_the_checks_warn_about_an_eligibility_handler_that_nothing_asks(): void
+    {
+        $commands = ['bherila-auth:api-catalog' => ['--check' => true, '--path' => $this->path], 'bherila-auth:api-catalog:verify' => []];
+        Artisan::call('bherila-auth:api-catalog', ['--path' => $this->path]);
+        $warns = function (bool $expected) use ($commands): void {
+            foreach ($commands as $command => $options) {
+                // A warning only: the exit code stays the comparison's own.
+                $this->assertSame(0, Artisan::call($command, $options));
+                $this->assertSame($expected, str_contains(Artisan::output(), 'BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY=true'), $command);
+            }
+        };
+
+        config(['bherila-auth.provider_api.enabled' => true, 'bherila-auth.provider_api.personal_tokens.enabled' => true]);
+        $warns(false);
+        $this->app->bind(ApiEligibility::class, fn () => throw new \LogicException('The check never resolves the handler.'));
+        $warns(true);
+
+        foreach (['check_eligibility' => true, 'personal_tokens.enabled' => false, 'enabled' => false] as $key => $value) {
+            $before = config('bherila-auth.provider_api.'.$key);
+            config(['bherila-auth.provider_api.'.$key => $value]);
+            $warns(false);
+            config(['bherila-auth.provider_api.'.$key => $before]);
+        }
+
+        // Still seen when the comparison itself fails.
+        $this->published = null;
+        $this->assertSame(1, Artisan::call('bherila-auth:api-catalog:verify'));
+        $this->assertStringContainsString('without asking the bound ApiEligibility handler', Artisan::output());
     }
 
     public function test_verify_passes_on_a_match_and_names_each_drift(): void

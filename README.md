@@ -927,8 +927,9 @@ already declares.
   a cached answer, valid or not, without asking the provider. It is not a 401,
   so a client behind a shared address keeps its valid token. The token on the request has
   `personal` set and no `clientId()`. Personal tokens cannot step up: they carry
-  no authentication context. The provider never asks the application whether the
-  person is still eligible during introspection; the next check does.
+  no authentication context. Introspection does not say whether the application
+  still allows the person: the provider asks that when it creates the token, not
+  when the token is used. Turn on the next check wherever personal tokens are on.
 - **The application's own eligibility.** With
   `BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY=true`, `ProviderTokenStatus::allows()`
   (so `RequireScopes` too) also asks the application's
@@ -938,7 +939,13 @@ already declares.
   (`not_permitted` or `suspended`), or `account_not_provisioned`. The check fails
   closed: a handler that throws, no bound handler, or no `provider_api.catalog.api`
   is reported and answered 503. A route using neither `RequireScopes` nor
-  `allows()` is not checked. Binding the handler alone changes nothing here.
+  `allows()` is not checked.
+
+  This check is off by default, and binding the handler does not turn it on.
+  Without it, someone suspended only in the application (not at the provider, and
+  not refused by the `CredentialOwnerPolicy`) keeps using a personal token until
+  it expires. `bherila-auth:api-catalog --check` and `:verify` warn when personal
+  tokens are on and a handler is bound but this check is off.
 - **Outages.** Keys that cannot be read, with none cached, answer 503 with
   `Retry-After`, so clients keep their tokens.
 - **Challenges.** Render `OAuthProtectedResource::unauthenticated()` for
@@ -983,7 +990,9 @@ The instance catalog pins that digest. `verify` fetches the provider's
   its scope definitions.
 
 It warns about a scope or resource the provider offers but this application
-does not, and ignores the provider's alias resources.
+does not, and ignores the provider's alias resources. `verify` and `--check` also
+warn, without failing, when personal tokens are accepted and the bound
+`ApiEligibility` handler is not asked about them.
 
 #### Testing with provider tokens
 
@@ -2400,7 +2409,8 @@ $this->app->bind(ApiEligibility::class, RecordsApiEligibility::class); // in reg
   `ApiEligibility`, every other operation without an adapter. An application may bind either alone;
   it still needs the endpoint configuration and the nonce table above.
 
-The same handler can check tokens in use: see `provider_api.check_eligibility` under
+Binding the handler does not check tokens in use. That takes `provider_api.check_eligibility`, off by
+default; turn it on if the application accepts personal tokens. See
 [the `provider-api` guard](#the-provider-api-guard).
 
 `BWH\Auth\Testing\AssertsApiEligibility` asks the application's handler through the real endpoint.

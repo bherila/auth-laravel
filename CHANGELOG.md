@@ -51,7 +51,10 @@ the first entry here is in the git history.
   off) asks the same handler on every personal-token call and on operations
   requiring a sensitive scope, in `ProviderTokenStatus::allows()` and so in
   `RequireScopes`. A withheld scope is a 403 `account_not_eligible`, or
-  `account_not_provisioned`; a check that cannot be made is a 503.
+  `account_not_provisioned`; a check that cannot be made is a 503. While it is off,
+  someone suspended only in the application keeps using a personal token until it
+  expires, even with a handler bound. `bherila-auth:api-catalog --check` and
+  `bherila-auth:api-catalog:verify` warn about that combination without failing.
 - `BWH\Auth\Testing\AssertsApiEligibility` checks an application's handler through
   the real endpoint.
 - Applications that publish `config/bherila-auth.php` add
