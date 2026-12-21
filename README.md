@@ -1609,24 +1609,17 @@ Set `BHERILA_AUTH_AUDIT_ROUTES=true` to register read endpoints (the package shi
 
 ### Retention
 
-Rows are kept **forever by default**. Two settings, each a whole number of days, limit that:
-
-| Setting (`bherila-auth.audit.*`) | Env | After that many days |
-|---|---|---|
-| `retention_days` | `BHERILA_AUTH_AUDIT_RETENTION_DAYS` | the row is deleted |
-| `anonymize_after_days` | `BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS` | `email`, `ip_address`, `user_agent` and `session_id` are cleared; the account, event, outcome, `reason` and `metadata` stay |
-
-Blank, `0`, a negative number or anything that is not a whole number leaves that setting off. An
-application with a published config file adds the `anonymize_after_days` line to it. Keep both
-settings longer than `throttle.decay_minutes`: the default login throttle counts these rows.
-
-Nothing happens until this command runs:
+Retention is **off by default** (`bherila-auth.audit.retention_days = null`), so nothing is ever pruned. To enable pruning, set `BHERILA_AUTH_AUDIT_RETENTION_DAYS` and run the artisan command:
 
 ```bash
 php artisan bherila-auth:prune-audit-log
 ```
 
-Schedule it daily:
+The command deletes all rows older than `bherila-auth.audit.retention_days` and prints the count of removed rows. It is a no-op when `retention_days` is `null`. Only a whole number of days from 1 through 36500 turns pruning on: a blank value, `0` or anything else keeps every row, and the command prints a warning.
+
+> **v0.34.10 and earlier:** a blank value or `0` deleted the whole log. Leave the variable out of `.env` on those versions.
+
+To run it automatically, add it to your application's scheduler (optional):
 
 ```php
 // bootstrap/app.php or a scheduler
@@ -1639,28 +1632,16 @@ You can also continue to use Laravel's built-in prune infrastructure if you pref
 Schedule::command('model:prune', ['--model' => [\BWH\Auth\Models\AuthAuditLog::class]])->daily();
 ```
 
-**Deleting an account.** The table's foreign keys only unlink an account's rows; the email and
-network details stay in them. Clear those in the transaction that deletes the account, before the
-account row goes:
+### Deleting an account
+
+The table's foreign keys only unlink an account's rows: the email, IP address, browser and session ID stay in them. Clear those where the account is permanently deleted, in the same transaction and before the account row goes:
 
 ```php
-app(\BWH\Auth\Contracts\AuthAuditRetention::class)
-    ->erasePerson($user->id, $user->email, $user->oauth_subject);
+app(\BWH\Auth\Services\AuthAuditErasure::class)
+    ->erase($user->id, $user->email, $user->oauth_subject);
 ```
 
-It clears the email from rows about the person and from unlinked rows naming the same address, and
-the network details from rows made in the person's own browser. When an administrator acted on the
-account, the administrator's network details stay.
-
-**Rows that need other rules.** The command and `erasePerson()` go through the `AuthAuditRetention`
-contract, so an application can bind its own implementation:
-
-- To keep some rows longer, such as those under a legal hold, extend `DatabaseAuthAuditRetention`
-  and override `expirable()`. `erasePerson()` does not use it: refuse to delete a held account.
-- Where rows are part of a tamper-evident chain, implement the contract. Changing or deleting such a
-  row in place breaks the chain.
-
-`model:prune` deletes by `retention_days` alone and does not use the contract; use the command.
+It clears the email from rows about the person and from unlinked rows naming the same address, and the network details from rows made in the person's own browser. When an administrator acted on the account, the administrator's network details stay. `reason` and `metadata` stay too, so keep personal details out of them. Do not use it on rows sealed in a tamper-evident chain: changing one breaks the chain.
 
 > **Since 0.4.2.** The `bherila-auth:prune-audit-log` artisan command was added in 0.4.2.
 

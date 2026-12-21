@@ -24,7 +24,8 @@ use Throwable;
  * The document at `{issuer}/.well-known/openid-configuration` (OpenID Connect Discovery §4)
  * must name exactly that issuer (§4.3), support the `code` response type, publish absolute
  * `https` endpoints and a key set, and sign `id_token`s with an algorithm this client verifies.
- * A provider that lists PKCE methods must list `S256`.
+ * A provider that lists PKCE methods must list `S256`, and one that lists token endpoint
+ * authentication methods must list `client_secret_post`, the one this client uses.
  */
 final class OpenIdDiscovery
 {
@@ -69,6 +70,13 @@ final class OpenIdDiscovery
         $challengeMethods = $document['code_challenge_methods_supported'] ?? null;
         if ($challengeMethods !== null && (! is_array($challengeMethods) || ! in_array('S256', $challengeMethods, true))) {
             throw new OpenIdDiscoveryFailed('The provider does not support S256 PKCE.');
+        }
+
+        // Absent means `client_secret_basic` (Discovery §3), but a provider that accepts both may leave
+        // it out, so only a list that rules this client out is refused.
+        $authMethods = $document['token_endpoint_auth_methods_supported'] ?? null;
+        if ($authMethods !== null && (! is_array($authMethods) || ! in_array('client_secret_post', $authMethods, true))) {
+            throw new OpenIdDiscoveryFailed('The provider does not accept a client secret in the token request (client_secret_post).');
         }
 
         $algorithms = $document['id_token_signing_alg_values_supported'] ?? null;

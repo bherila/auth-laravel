@@ -6,14 +6,12 @@ the first entry here is in the git history.
 
 ## Unreleased
 
-- **Fix:** a blank or `0` `BHERILA_AUTH_AUDIT_RETENTION_DAYS` deleted every auth audit row on the
-  next prune. Only a whole number of days, 1 or more, now turns retention on.
-- `audit.anonymize_after_days` (`BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS`, off by default) clears the
-  email, network address, browser and session from older auth audit rows and keeps the rows.
-  `bherila-auth:prune-audit-log` applies it. An application with a published config adds the line.
-- `Contracts\AuthAuditRetention` is what that command uses, and an application can bind its own.
-  Its `erasePerson()` clears a deleted person's details from the log; call it where accounts are
-  deleted. See [Retention](README.md#retention).
+- `Services\AuthAuditErasure` clears a deleted person's email, IP address, browser and session ID
+  from the auth audit log and keeps the rows. Applications call it where they permanently delete
+  an account. See [Deleting an account](README.md#deleting-an-account).
+
+## v0.34.11 - 2026-12-21
+
 - Named authorization servers can be OpenID Connect providers, opt-in per server
   (`claims_source: id_token`). Their requests carry a `nonce` bound to the pending
   flow, and the token response's `id_token` is validated before the identity is
@@ -22,14 +20,20 @@ the first entry here is in the git history.
   `exp`/`iat`/`nbf` within a small leeway, and the `nonce`. A refusal is
   `OAuthCallbackRejected` with the new `id_token_invalid` reason. The key set is
   cached (`oauth_client.jwks_cache_seconds`), with one refetch, at most once a minute,
-  for an unknown `kid`. See
+  for an unknown `kid`; a set that is unreadable or has no usable key is a 503 and is
+  not cached. See
   [OpenID Connect providers](docs/oauth-authorization-servers.md#openid-connect-providers).
 - `OpenIdDiscovery::discover()` reads a provider's discovery document once, when the
-  provider is saved, and returns settings to pin; flows never read discovery again.
+  provider is saved, and returns settings to pin; flows never read discovery again. A
+  provider whose listed token endpoint authentication methods leave out
+  `client_secret_post` is refused there.
 - Endpoint settings (`authorize_path`, `token_path`, `identity_path`,
   `end_session_path`, `jwks_path`) may be absolute `https` URLs. Paths on `base_url`
   work as before.
 - `merge_userinfo` completes `id_token` claims from userinfo; it never overrides `sub`.
+- `OAuthIdentity::$idTokenClaims` holds every claim the validated `id_token` signed, so an
+  application can check provider-specific ones such as a tenant or hosted domain. Claims
+  filled from userinfo are not in it, and it is never stored in the session.
 - `name` is optional in an identity: the email's local part stands in for a missing
   or blank one, for every server. An identity without a valid email is still a 502.
 - `forced_sign_in` sets, per server, the `prompt` value a forced sign-in sends,
@@ -46,6 +50,10 @@ the first entry here is in the git history.
   (`OAuthProtectedResource::insufficientUserAuthenticationResponse()`). A
   bearer request with no provider token and no session gets the same challenge
   instead of failing on the missing session. Session behaviour is unchanged.
+- Fix: a blank or `0` `BHERILA_AUTH_AUDIT_RETENTION_DAYS` no longer deletes the whole
+  sign-in log. Only a whole number of days from 1 through 36500 turns pruning on;
+  anything else keeps every row, and `bherila-auth:prune-audit-log` prints a warning.
+  On earlier versions, leave the variable out of `.env`.
 
 ## v0.34.10 - 2026-12-20
 

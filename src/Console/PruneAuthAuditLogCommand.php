@@ -2,28 +2,25 @@
 
 namespace BWH\Auth\Console;
 
-use BWH\Auth\Contracts\AuthAuditRetention;
-use BWH\Auth\Support\RetentionDays;
+use BWH\Auth\Models\AuthAuditLog;
 use Illuminate\Console\Command;
 
 class PruneAuthAuditLogCommand extends Command
 {
     protected $signature = 'bherila-auth:prune-audit-log';
 
-    protected $description = 'Delete auth audit log rows past bherila-auth.audit.retention_days, and clear personal details from rows past bherila-auth.audit.anonymize_after_days. Each is off unless set to a whole number of days, 1 or more.';
+    protected $description = 'Delete auth audit log rows older than the configured retention window (bherila-auth.audit.retention_days). No-op unless retention_days is a whole number of days from 1 through 36500.';
 
-    public function handle(AuthAuditRetention $retention): int
+    public function handle(): int
     {
-        $keep = RetentionDays::config('bherila-auth.audit.retention_days');
-        $identify = RetentionDays::config('bherila-auth.audit.anonymize_after_days');
+        if (config('bherila-auth.audit.retention_days') !== null && AuthAuditLog::retentionDays() === null) {
+            $this->warn('bherila-auth.audit.retention_days is not a whole number of days from 1 through 36500; nothing was pruned.');
 
-        $pruned = $keep === null ? 0 : $retention->prune(now()->subDays($keep));
-        $this->info("Pruned {$pruned} auth audit log row(s).");
-
-        if ($identify !== null) {
-            $anonymized = $retention->anonymize(now()->subDays($identify));
-            $this->info("Anonymized {$anonymized} auth audit log row(s).");
+            return self::SUCCESS;
         }
+
+        $count = (new AuthAuditLog)->pruneAll();
+        $this->info("Pruned {$count} auth audit log row(s).");
 
         return self::SUCCESS;
     }

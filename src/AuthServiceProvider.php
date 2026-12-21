@@ -15,7 +15,6 @@ use BWH\Auth\Console\PruneRefreshTokenFamiliesCommand;
 use BWH\Auth\Console\PublishIconCommand;
 use BWH\Auth\Console\SignInLinkCommand;
 use BWH\Auth\Contracts\AuthAuditLogger;
-use BWH\Auth\Contracts\AuthAuditRetention;
 use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
 use BWH\Auth\Contracts\LoginThrottle;
@@ -77,7 +76,6 @@ use BWH\Auth\OAuth\Session\RememberedProviderLogins;
 use BWH\Auth\Services\AuthAuditLogLoginThrottle;
 use BWH\Auth\Services\ConfiguredLocalCredentialPolicy;
 use BWH\Auth\Services\DatabaseAuthAuditLogger;
-use BWH\Auth\Services\DatabaseAuthAuditRetention;
 use BWH\Auth\Services\DefaultAuthUserPolicy;
 use BWH\Auth\Services\NullAuthAuditLogger;
 use BWH\Auth\SignInLinks\SignInLinks;
@@ -146,7 +144,6 @@ class AuthServiceProvider extends ServiceProvider
                 ? $app->make(DatabaseAuthAuditLogger::class)
                 : $app->make(NullAuthAuditLogger::class);
         });
-        $this->app->bindIf(AuthAuditRetention::class, DatabaseAuthAuditRetention::class);
         $this->app->bind(LoginThrottle::class, AuthAuditLogLoginThrottle::class);
         $this->app->scoped(OAuthIntrospectionValidationContext::class);
         $this->app->scoped(ImpersonationCallback::class);

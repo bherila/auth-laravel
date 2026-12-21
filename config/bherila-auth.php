@@ -547,12 +547,9 @@ return [
         'table' => 'auth_audit_log',
         // Expose the package's read endpoints (own login history + admin list). Off by default.
         'routes_enabled' => env('BHERILA_AUTH_AUDIT_ROUTES', false),
-        // Days to keep rows, and days until the email, network address, browser and session are
-        // cleared from rows that stay. Each is off (keep) unless a whole number, 1 or more, and
-        // applied only when `bherila-auth:prune-audit-log` runs: schedule it daily. Keep both
-        // longer than throttle.decay_minutes, which counts these rows.
+        // null = retain forever (no pruning). A whole number of days from 1 through 36500 enables
+        // `model:prune`; anything else, including a blank value or 0, also retains forever.
         'retention_days' => env('BHERILA_AUTH_AUDIT_RETENTION_DAYS'),
-        'anonymize_after_days' => env('BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS'),
         // Gate ability required for the cross-user admin endpoint; null disables that route.
         // IMPORTANT: the ability must verify that the user is active/approved AND is an admin.
         // The package enforces its own RequireActiveUser check on top of this gate, but the

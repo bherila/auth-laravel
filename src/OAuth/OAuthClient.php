@@ -436,7 +436,7 @@ final class OAuthClient
                 : $idTokenClaims;
             // Only the standard claims: the identity endpoint's Auth Manager extensions (apps,
             // credential generation, recovery epoch, profile refresh) are not read from a token.
-            $identity = $this->identityFromClaims($claims, profileRefresh: false, extensions: false);
+            $identity = $this->identityFromClaims($claims, profileRefresh: false, extensions: false, idTokenClaims: $idTokenClaims);
         } else {
             // Only the sign-in provider, and only when the application opted in, is asked for the
             // credential that refreshes this person's profile between sign-ins (ProviderSession).
@@ -824,8 +824,9 @@ final class OAuthClient
      *
      * @param  array<array-key, mixed>  $identity
      * @param  bool  $extensions  whether to read the identity endpoint's Auth Manager extensions
+     * @param  array<string, mixed>  $idTokenClaims  the validated `id_token` claims, before userinfo completed them
      */
-    private function identityFromClaims(array $identity, bool $profileRefresh, bool $extensions): OAuthIdentity
+    private function identityFromClaims(array $identity, bool $profileRefresh, bool $extensions, array $idTokenClaims = []): OAuthIdentity
     {
         abort_unless(
             is_string($identity['sub'] ?? null)
@@ -883,6 +884,7 @@ final class OAuthClient
             recoveryEpoch: $epoch,
             profileRefreshToken: $refresh['profileRefreshToken'] ?? null,
             profileRefreshExpiresAt: $refresh['profileRefreshExpiresAt'] ?? null,
+            idTokenClaims: $idTokenClaims,
         );
     }
 
