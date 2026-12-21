@@ -41,6 +41,12 @@ final class ProviderApiGuard implements Guard
 
     private bool $resolved = false;
 
+    /** Whether the user was given to setUser() rather than resolved from the request's token. */
+    private bool $explicit = false;
+
+    /** The fallback guard, when it resolved its user for this request on our behalf. */
+    private ?Guard $asked = null;
+
     /** @param  Closure(): ?Guard  $fallback */
     public function __construct(private Request $request, private Closure $fallback) {}
 
@@ -50,13 +56,14 @@ final class ProviderApiGuard implements Guard
             return $this->user;
         }
         $this->resolved = true;
+        $this->explicit = false;
 
         $token = $this->request->bearerToken();
         if (is_string($token) && self::isPersonalToken($token)) {
             return $this->user = $this->personalUser($token);
         }
         if (! is_string($token) || ! self::isProviderToken($token)) {
-            return $this->user = ($this->fallback)()?->user();
+            return $this->user = $this->fallbackUser();
         }
 
         return $this->user = $this->providerUser($token);
@@ -68,13 +75,42 @@ final class ProviderApiGuard implements Guard
         return false;
     }
 
+    /**
+     * Set the user outright, as `actingAs()` does. Like Laravel's own guards, this one then keeps
+     * the user across requests. Setting the instance the token resolved to changes nothing.
+     */
+    public function setUser(Authenticatable $user): static
+    {
+        $this->explicit = $this->explicit || $user !== $this->user;
+        $this->user = $user;
+
+        return $this;
+    }
+
+    /** A user resolved from the last request's token is dropped, here and in the fallback guard. */
     public function setRequest(Request $request): self
     {
         $this->request = $request;
-        $this->user = null;
         $this->resolved = false;
+        if (! $this->explicit) {
+            $this->user = null;
+        }
+        if ($this->asked !== null && method_exists($this->asked, 'forgetUser')) {
+            $this->asked->forgetUser();
+        }
+        $this->asked = null;
 
         return $this;
+    }
+
+    private function fallbackUser(): ?Authenticatable
+    {
+        $guard = ($this->fallback)();
+        // Laravel's guards keep the user they resolved when the request changes. One set
+        // explicitly on the fallback was there before we asked, and stays.
+        $this->asked = $guard?->hasUser() === false ? $guard : null;
+
+        return $guard?->user();
     }
 
     /** Whether a bearer token claims, by its header, to be a provider-issued access token. */

@@ -28,6 +28,9 @@ the first entry here is in the git history.
   `aud` and `resource` with the route's resource, and limits unknown tokens per
   client address before they reach the provider. Over the limit the answer is a
   429 `rate_limited` with `Retry-After`, never a 401.
+- The `provider-api` guard keeps a user set with `setUser()` across requests, so
+  `actingAs()` and `Passport::actingAs()` work in tests. A user resolved from a
+  token is still dropped when the request changes, now in the fallback guard too.
 - `ProviderAccessToken::clientId()` returns null for a personal token, which
   has `personal` set.
 - `bherila-auth:api-catalog` writes the application's provider API catalog
