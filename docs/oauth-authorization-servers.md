@@ -565,6 +565,12 @@ from the claims. The identity endpoint's Auth Manager extensions (`apps`, `crede
 answer only fills claims the token left out, its `sub` must equal the token's (a 502 otherwise),
 and its `email_verified` is used only together with the email it describes.
 
+Every claim the validated token signed is in `$identity->idTokenClaims`, for checks that belong
+to one provider: Google's `hd`, or Microsoft Entra's `tid` and `oid`. Check a claim's type as
+well as its value. Nothing `merge_userinfo` added is in it, so an unsigned value can't pass for a
+signed one. It is empty for a server whose identity comes from an identity endpoint, a dump shows
+only the claim names, and the session never stores it.
+
 `name` is optional for every server, an Auth Manager included: without one, or with a blank
 one, the email's local part stands in. It is never an empty string.
 

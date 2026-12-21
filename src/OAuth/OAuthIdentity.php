@@ -25,6 +25,11 @@ final readonly class OAuthIdentity
      *                                            asked for one (`provider_identity.profile_refresh.enabled`). A secret: kept out of dumps
      *                                            and stored encrypted by {@see Session\ProviderSession}.
      * @param  int|null  $profileRefreshExpiresAt  when that credential stops working, a Unix time.
+     * @param  array<string, mixed>  $idTokenClaims  every claim of the validated `id_token` of an
+     *                                               OpenID Connect server, for provider-specific checks (a tenant or hosted domain, say).
+     *                                               Only what that token signed: nothing `merge_userinfo` added. Their types are the
+     *                                               provider's, so check each one. Empty for a server whose identity comes from an
+     *                                               identity endpoint, and never stored by {@see Session\ProviderSession}.
      */
     public function __construct(
         public string $provider,
@@ -41,6 +46,7 @@ final readonly class OAuthIdentity
         public ?int $recoveryEpoch = null,
         #[\SensitiveParameter] public ?string $profileRefreshToken = null,
         public ?int $profileRefreshExpiresAt = null,
+        public array $idTokenClaims = [],
     ) {}
 
     /** @return array<string, mixed> */
@@ -50,6 +56,8 @@ final readonly class OAuthIdentity
         if ($this->profileRefreshToken !== null) {
             $properties['profileRefreshToken'] = '[redacted]';
         }
+        // Provider-specific identifiers: which claims arrived, not what they say.
+        $properties['idTokenClaims'] = array_keys($this->idTokenClaims);
 
         return $properties;
     }

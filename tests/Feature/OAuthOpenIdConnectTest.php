@@ -100,6 +100,7 @@ class OAuthOpenIdConnectTest extends TestCase
         $signIn = $this->complete($browser, ['state' => self::parameters($url)['state'], 'code' => 'synthetic-code', 'iss' => self::AUTH_MANAGER], 'manager');
 
         $this->assertSame('manager-subject-1', $signIn->identity->subject);
+        $this->assertSame([], $signIn->identity->idTokenClaims);
         Http::assertNotSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'jwks'));
     }
 
@@ -310,6 +311,30 @@ class OAuthOpenIdConnectTest extends TestCase
         // A userinfo answer about someone else is refused.
         $url = $this->start($browser);
         $this->assertHttp(502, fn () => $this->complete($browser, $this->issuer->authorize($url, userinfo: ['sub' => 'someone-else'])));
+    }
+
+    public function test_the_identity_carries_the_claims_the_id_token_signed_and_nothing_userinfo_added(): void
+    {
+        config(['bherila-auth.oauth_client.servers.idp.merge_userinfo' => true]);
+        $browser = $this->browser();
+        $url = $this->start($browser);
+        $identity = $this->complete($browser, $this->issuer->authorize(
+            $url,
+            ['tid' => 'synthetic-tenant', 'xms_edov' => true, 'email' => null, 'email_verified' => null],
+            userinfo: ['email' => 'userinfo@example.test', 'email_verified' => true, 'hd' => 'unsigned.example.test'],
+        ))->identity;
+
+        $this->assertSame('synthetic-tenant', $identity->idTokenClaims['tid']);
+        $this->assertTrue($identity->idTokenClaims['xms_edov']);
+        $this->assertSame('openid-subject-1', $identity->idTokenClaims['sub']);
+        // The identity uses the userinfo address; the signed claims do not gain it.
+        $this->assertSame('userinfo@example.test', $identity->email);
+        foreach (['email', 'email_verified', 'hd'] as $unsigned) {
+            $this->assertArrayNotHasKey($unsigned, $identity->idTokenClaims);
+        }
+        $dump = print_r($identity, true);
+        $this->assertStringContainsString('tid', $dump);
+        $this->assertStringNotContainsString('synthetic-tenant', $dump);
     }
 
     public function test_a_forced_sign_in_uses_the_server_map(): void
