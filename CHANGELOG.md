@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## v0.34.11 - 2026-12-21
+## Unreleased
 
 - **Before upgrading**, if the application accepts provider tokens
   (`provider_api.enabled`) and its bound `ScopePresentation` has a group marked
@@ -64,6 +64,8 @@ the first entry here is in the git history.
   `provider_api.introspection`, `sensitive_scopes`, `connection_scopes`,
   `personal_tokens`, `catalog` and `check_eligibility`, and
   `delegated_access.eligibility_per_minute`.
+
+## v0.34.11 - 2026-12-21
 
 - Named authorization servers can be OpenID Connect providers, opt-in per server
   (`claims_source: id_token`). Their requests carry a `nonce` bound to the pending
