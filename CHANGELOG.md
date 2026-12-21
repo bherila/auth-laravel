@@ -41,6 +41,10 @@ the first entry here is in the git history.
   (`OAuthProtectedResource::insufficientUserAuthenticationResponse()`). A
   bearer request with no provider token and no session gets the same challenge
   instead of failing on the missing session. Session behaviour is unchanged.
+- Fix: a blank or `0` `BHERILA_AUTH_AUDIT_RETENTION_DAYS` no longer deletes the whole
+  sign-in log. Only a whole number of days from 1 through 36500 turns pruning on;
+  anything else keeps every row, and `bherila-auth:prune-audit-log` prints a warning.
+  On earlier versions, leave the variable out of `.env`.
 
 ## v0.34.10 - 2026-12-20
 

@@ -4,6 +4,7 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class AuthAuditRetentionTest extends TestCase
 {
@@ -43,6 +44,45 @@ class AuthAuditRetentionTest extends TestCase
         $pruned = (new AuthAuditLog)->pruneAll();
 
         $this->assertSame(1, $pruned);
+        $this->assertSame(1, AuthAuditLog::count());
+    }
+
+    /** @return array<string, array{mixed}> */
+    public static function valuesThatKeepEverything(): array
+    {
+        return [
+            'blank line in .env' => [''],
+            'spaces' => ['  '],
+            'zero' => [0],
+            'zero from .env' => ['0'],
+            'negative' => ['-30'],
+            'not a number' => ['forever'],
+            'number with a unit' => ['30 days'],
+            'fraction' => ['0.5'],
+            'true' => [true],
+            'false' => [false],
+            'out of range' => ['999999999'],
+        ];
+    }
+
+    #[DataProvider('valuesThatKeepEverything')]
+    public function test_nothing_is_pruned_when_retention_is_not_a_number_of_days(mixed $value): void
+    {
+        config(['bherila-auth.audit.retention_days' => $value]);
+        $this->makeLog(3650);
+        $this->makeLog(1);
+
+        $this->assertSame(0, (new AuthAuditLog)->pruneAll());
+        $this->assertSame(2, AuthAuditLog::count());
+    }
+
+    public function test_a_number_of_days_read_from_the_environment_still_prunes(): void
+    {
+        config(['bherila-auth.audit.retention_days' => '30']);
+        $this->makeLog(60);
+        $this->makeLog(5);
+
+        $this->assertSame(1, (new AuthAuditLog)->pruneAll());
         $this->assertSame(1, AuthAuditLog::count());
     }
 }
