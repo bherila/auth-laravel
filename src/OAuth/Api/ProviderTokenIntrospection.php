@@ -13,7 +13,9 @@ use Throwable;
  * introspection credential, and caches the answer in `provider_api.cache_store`.
  *
  * Fails closed: an answer the provider cannot give (a timeout, an error, 429, a malformed
- * body) is {@see ProviderApiUnavailable}, a 503, never a stored answer. Cache trouble only
+ * body, an active answer missing a field this side compares) is {@see ProviderApiUnavailable},
+ * a 503, never a stored answer. A well-formed active answer about another token, subject,
+ * client or resource is inactive. Cache trouble only
  * costs a request: entries are written best effort and a store that cannot be read is
  * skipped. Keys carry the issuer's hash, this credential's client ID and a token-derived ID,
  * never the token.
@@ -29,6 +31,9 @@ final readonly class ProviderTokenIntrospection
     public const PERSONAL_INACTIVE_SECONDS = 10;
 
     private const MAX_BYTES = 16384;
+
+    /** The fields every active answer carries: strings, except `exp`. */
+    private const ACTIVE_FIELDS = ['iss', 'sub', 'aud', 'resource', 'jti', 'scope'];
 
     public function __construct(
         public string $issuer,
@@ -54,10 +59,10 @@ final readonly class ProviderTokenIntrospection
             return $cached['active'];
         }
 
-        $answer = $this->ask($raw);
-        $active = $answer !== null && ($answer['aud'] ?? null) === $resource && ($answer['resource'] ?? $resource) === $resource
-            && ($answer['jti'] ?? null) === $token->id() && ($answer['sub'] ?? null) === $token->subject()
-            && ($answer['client_id'] ?? null) === $token->clientId() && ($answer['iss'] ?? null) === $this->issuer;
+        $answer = $this->ask($raw, ['client_id']);
+        $active = $answer !== null && $answer['aud'] === $resource && $answer['resource'] === $resource
+            && $answer['jti'] === $token->id() && $answer['sub'] === $token->subject()
+            && $answer['client_id'] === $token->clientId() && $answer['iss'] === $this->issuer;
         $this->write($key, ['active' => $active], min(self::STATUS_SECONDS, max(1, $token->expiresAt() - now()->timestamp)));
 
         return $active;
@@ -78,9 +83,9 @@ final readonly class ProviderTokenIntrospection
             return $cached['answer'];
         }
 
-        $answer = $this->ask($token);
+        $answer = $this->ask($token, integers: ['credential_version']);
         $this->write($key, ['answer' => $answer], $answer === null ? self::PERSONAL_INACTIVE_SECONDS
-            : min(self::PERSONAL_ACTIVE_SECONDS, max(1, (int) ($answer['exp'] ?? 0) - now()->timestamp)));
+            : min(self::PERSONAL_ACTIVE_SECONDS, max(1, $answer['exp'] - now()->timestamp)));
 
         return $answer;
     }
@@ -92,13 +97,16 @@ final readonly class ProviderTokenIntrospection
     }
 
     /**
-     * The active answer, or null for `active: false`.
+     * The active answer, or null for `active: false`. An active answer lacking one of
+     * {@see ACTIVE_FIELDS}, `exp` or the extra fields named here is no answer at all.
      *
+     * @param  list<string>  $strings  further non-empty string fields this caller compares
+     * @param  list<string>  $integers  further integer fields this caller reads
      * @return array<string, mixed>|null
      *
      * @throws ProviderApiUnavailable
      */
-    private function ask(#[SensitiveParameter] string $token): ?array
+    private function ask(#[SensitiveParameter] string $token, array $strings = [], array $integers = []): ?array
     {
         try {
             $response = Http::asForm()->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(3)
@@ -120,7 +128,21 @@ final readonly class ProviderTokenIntrospection
             throw new ProviderApiUnavailable;
         }
 
-        return $answer['active'] ? $answer : null;
+        if (! $answer['active']) {
+            return null;
+        }
+        foreach ([...self::ACTIVE_FIELDS, ...$strings] as $field) {
+            if (! is_string($answer[$field] ?? null) || $answer[$field] === '') {
+                throw new ProviderApiUnavailable;
+            }
+        }
+        foreach (['exp', ...$integers] as $field) {
+            if (! is_int($answer[$field] ?? null)) {
+                throw new ProviderApiUnavailable;
+            }
+        }
+
+        return $answer;
     }
 
     private function key(string $kind, string $id): string

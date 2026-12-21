@@ -144,6 +144,8 @@ final class ApiCatalogFragment
         foreach ($fragment['scopes'] as $scope => $definition) {
             $provider = $theirs['scopes'][$scope] ?? null;
             if ($provider === null) {
+                $errors[] = "The provider has no definition for [{$scope}], so its consent screen cannot describe it.";
+
                 continue;
             }
             if (($provider['description'] ?? null) !== $definition['description']) {

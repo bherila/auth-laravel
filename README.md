@@ -911,14 +911,16 @@ already declares.
   the same token, subject, client and route resource. Answers are cached for
   30 seconds by `jti`. An operation registry outside the routes calls
   `ProviderTokenStatus::allows($request, $token, $scopes)` itself. A provider
-  that cannot answer (timeout, error, 429), or a missing credential, is a 503:
-  the check fails closed.
+  that cannot answer (timeout, error, 429, or an active answer missing `iss`,
+  `sub`, `aud`, `resource`, `jti`, `scope`, `client_id` or an integer `exp`), or
+  a missing credential, is a 503 and is not cached: the check fails closed.
 - **Personal tokens.** With `BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS=true`, an
   `amp_` bearer token is introspected rather than handed to the fallback. It is
   accepted only for the route's resource (`aud` and `resource`), within its
   ceiling, and never with a connection scope (`provider_api.connection_scopes`,
   `mcp:use` by default) or on a resource whose ceiling holds one. Answers are
-  cached by the token's SHA-256: 60 seconds when active, 10 when not. Each client
+  cached by the token's SHA-256: 60 seconds when active, 10 when not. An active
+  answer missing a field, or an integer `credential_version`, is a 503, uncached. Each client
   address may present 20 unknown or inactive personal tokens a minute
   (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`); beyond that they
   are refused without asking the provider. The token on the request has
@@ -945,7 +947,7 @@ then:
 
 ```bash
 php artisan bherila-auth:api-catalog --generated-from="records@$(git rev-parse --short HEAD)"
-php artisan bherila-auth:api-catalog --check     # in CI: fails when the committed file is stale
+php artisan bherila-auth:api-catalog --check     # in CI: fails when the committed file is stale (digest, api or fragment_version)
 php artisan bherila-auth:api-catalog:verify      # after each deploy and daily
 ```
 
@@ -965,7 +967,8 @@ The instance catalog pins that digest. `verify` fetches the provider's
 
 - a different digest, name, default resource, identifier, `requires`,
   description or flag;
-- a scope the application requires but the provider lacks.
+- a scope the application requires but the provider lacks, on a resource or in
+  its scope definitions.
 
 It warns about a scope or resource the provider offers but this application
 does not, and ignores the provider's alias resources.

@@ -137,7 +137,14 @@ final class ProviderApiIntrospectionTest extends TestCase
             $this->withToken($token)->getJson('/mcp/write')->assertStatus(503)
                 ->assertJsonPath('error', 'temporarily_unavailable')->assertHeader('Retry-After');
         }
-        $this->answer = $this->activeFor($token);
+        // An active answer missing a field this side compares is no answer, and is not cached.
+        $complete = $this->activeFor($token);
+        foreach ([['active' => true], array_diff_key($complete, ['client_id' => 1]), array_diff_key($complete, ['resource' => 1]),
+            [...$complete, 'jti' => 7], [...$complete, 'sub' => ''], [...$complete, 'exp' => (string) $complete['exp']]] as $answer) {
+            $this->answer = $answer;
+            $this->withToken($token)->getJson('/mcp/write')->assertStatus(503)->assertJsonPath('error', 'temporarily_unavailable');
+        }
+        $this->answer = $complete;
         $this->withToken($token)->getJson('/mcp/write')->assertOk();
 
         config(['bherila-auth.provider_api.introspection.client_secret' => null]);
@@ -216,10 +223,17 @@ final class ProviderApiIntrospectionTest extends TestCase
         $this->travel(61)->seconds();
         $this->answer = fn () => Http::response(status: 503);
         $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertStatus(503);
+        // An incomplete active answer fails closed the same way, uncached.
+        foreach ([['active' => true], array_diff_key($this->personal(), ['credential_version' => 1]), $this->personal(['scope' => null])] as $answer) {
+            $this->answer = $answer;
+            $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertStatus(503);
+        }
+        $this->answer = $this->personal();
+        $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertOk();
 
         config(['bherila-auth.provider_api.personal_tokens.enabled' => false]);
         $this->answer = $this->personal();
         $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertUnauthorized();
-        Http::assertSentCount(21);
+        Http::assertSentCount(25);
     }
 }

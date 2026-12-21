@@ -30,8 +30,11 @@ final class ApiCatalogCommand extends Command
 
         if ($this->option('check')) {
             $committed = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+            // The digest leaves out `api` and the fragment version, so those are compared too.
             if (! is_array($committed) || ($committed['sha256'] ?? null) !== $fragment['sha256']
-                || ApiCatalogFragment::digest($committed) !== $fragment['sha256']) {
+                || ApiCatalogFragment::digest($committed) !== $fragment['sha256']
+                || ($committed['api'] ?? null) !== $fragment['api']
+                || ($committed['fragment_version'] ?? null) !== $fragment['fragment_version']) {
                 $this->error('The provider API catalog fragment is stale. Run bherila-auth:api-catalog and commit '.$path.'.');
 
                 return self::FAILURE;

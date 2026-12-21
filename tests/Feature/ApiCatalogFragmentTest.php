@@ -98,6 +98,15 @@ final class ApiCatalogFragmentTest extends TestCase
         $committed['scopes']['records:read']['description'] = 'Read all of your records';
         file_put_contents($this->path, json_encode($committed));
         $this->assertSame(1, Artisan::call('bherila-auth:api-catalog', ['--check' => true, '--path' => $this->path]));
+
+        // So is a committed file for another API key or fragment version, which the digest leaves out.
+        config(['bherila-auth.oauth_server.scopes.records:read' => 'Read your records']);
+        $this->assertSame(0, Artisan::call('bherila-auth:api-catalog', ['--path' => $this->path]));
+        $current = json_decode(file_get_contents($this->path), true);
+        foreach ([['api' => 'records-old'], ['fragment_version' => 2]] as $change) {
+            file_put_contents($this->path, json_encode([...$current, ...$change]));
+            $this->assertSame(1, Artisan::call('bherila-auth:api-catalog', ['--check' => true, '--path' => $this->path]), json_encode($change));
+        }
     }
 
     public function test_a_scope_without_a_description_or_a_missing_api_key_is_refused(): void
@@ -128,6 +137,12 @@ final class ApiCatalogFragmentTest extends TestCase
             $this->assertStringContainsString($line, $output);
         }
         $this->assertStringNotContainsString('mcp_alias', $output);
+
+        // A scope a resource lists but the catalog does not define is drift, not silence.
+        $this->published['resources']['rest']['scopes'] = ['records:read', 'records:write'];
+        unset($this->published['scopes']['records:write']);
+        $this->assertSame(1, Artisan::call('bherila-auth:api-catalog:verify'));
+        $this->assertStringContainsString('no definition for [records:write]', Artisan::output());
 
         $this->published = null;
         $this->assertSame(1, Artisan::call('bherila-auth:api-catalog:verify'));
