@@ -1712,7 +1712,9 @@ Retention is **off by default** (`bherila-auth.audit.retention_days = null`), so
 php artisan bherila-auth:prune-audit-log
 ```
 
-The command deletes all rows older than `bherila-auth.audit.retention_days` and prints the count of removed rows. It is a no-op when `retention_days` is `null`.
+The command deletes all rows older than `bherila-auth.audit.retention_days` and prints the count of removed rows. It is a no-op when `retention_days` is `null`. Only a whole number of days from 1 through 36500 turns pruning on: a blank value, `0` or anything else keeps every row, and the command prints a warning.
+
+> **v0.34.10 and earlier:** a blank value or `0` deleted the whole log. Leave the variable out of `.env` on those versions.
 
 To run it automatically, add it to your application's scheduler (optional):
 

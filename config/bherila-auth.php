@@ -586,7 +586,8 @@ return [
         'table' => 'auth_audit_log',
         // Expose the package's read endpoints (own login history + admin list). Off by default.
         'routes_enabled' => env('BHERILA_AUTH_AUDIT_ROUTES', false),
-        // null = retain forever (no pruning). Set a positive integer to enable `model:prune`.
+        // null = retain forever (no pruning). A whole number of days from 1 through 36500 enables
+        // `model:prune`; anything else, including a blank value or 0, also retains forever.
         'retention_days' => env('BHERILA_AUTH_AUDIT_RETENTION_DAYS'),
         // Gate ability required for the cross-user admin endpoint; null disables that route.
         // IMPORTANT: the ability must verify that the user is active/approved AND is an admin.

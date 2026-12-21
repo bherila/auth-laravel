@@ -133,12 +133,15 @@ final class IdTokenValidatorTest extends TestCase
             return ['kty' => 'RSA', 'kid' => $kid, 'n' => self::encode($details['rsa']['n']), 'e' => self::encode($details['rsa']['e'])];
         }
 
+        // OpenSSL drops a coordinate's leading zero bytes; a JWK keeps its full length (RFC 7518 §6.2.1.2).
+        $size = intdiv($details['bits'], 8);
+
         return [
             'kty' => 'EC',
             'kid' => $kid,
             'crv' => $details['bits'] === 256 ? 'P-256' : 'P-384',
-            'x' => self::encode($details['ec']['x']),
-            'y' => self::encode($details['ec']['y']),
+            'x' => self::encode(str_pad($details['ec']['x'], $size, "\0", STR_PAD_LEFT)),
+            'y' => self::encode(str_pad($details['ec']['y'], $size, "\0", STR_PAD_LEFT)),
         ];
     }
 

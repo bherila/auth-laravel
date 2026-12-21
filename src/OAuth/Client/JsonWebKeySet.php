@@ -12,10 +12,12 @@ use Throwable;
  *
  * A key ID the cached set does not hold gets one refetch, at most once a minute per set,
  * whoever asks: a token naming random key IDs costs the provider one request a minute, not
- * one per sign-in. A refetched set replaces the cached one; sets are never merged.
+ * one per sign-in. A refetched set replaces the cached one; sets are never merged. A caller
+ * that finds another request has already refetched reads the set that one stored.
  *
- * A set that cannot be read and was never cached is a 503: there is nothing to check a
- * signature with, and the person is told to try again rather than that they were refused.
+ * A set that cannot be read, or holds no key this client can use, is a 503 and is never
+ * cached: there is nothing to check a signature with, and the person is told to try again
+ * rather than that they were refused.
  *
  * @internal
  */
@@ -37,8 +39,9 @@ final class JsonWebKeySet
     ) {}
 
     /**
-     * The set's usable keys. With `$refresh`, a refetch for an unknown key ID, or null when one
-     * is not allowed now.
+     * The set's usable keys. With `$refresh`, a refetch for an unknown key ID; when one is not
+     * allowed now, the cached set again, which another request may have replaced since it was
+     * first read. Null when there is nothing newer to look at.
      *
      * @return list<array{kid: string|null, kty: string, crv: string|null, alg: string|null, pem: string}>|null
      */
@@ -47,26 +50,31 @@ final class JsonWebKeySet
         $cacheKey = self::CACHE_PREFIX.hash('sha256', $this->uri);
 
         if ($refresh) {
-            if ($this->fetched || ! Cache::add($cacheKey.':refetch', true, self::REFETCH_INTERVAL)) {
+            if ($this->fetched) {
                 return null;
             }
 
-            return $this->fetchAndRemember($cacheKey);
+            return Cache::add($cacheKey.':refetch', true, self::REFETCH_INTERVAL)
+                ? $this->fetchAndRemember($cacheKey)
+                : self::cached($cacheKey);
         }
 
+        return self::cached($cacheKey) ?? $this->fetchAndRemember($cacheKey);
+    }
+
+    /** @return list<array{kid: string|null, kty: string, crv: string|null, alg: string|null, pem: string}>|null */
+    private static function cached(string $cacheKey): ?array
+    {
         $cached = Cache::get($cacheKey);
-        if (is_array($cached) && array_is_list($cached)) {
-            return $cached;
-        }
 
-        return $this->fetchAndRemember($cacheKey);
+        return is_array($cached) && $cached !== [] && array_is_list($cached) ? $cached : null;
     }
 
     /** @return list<array{kid: string|null, kty: string, crv: string|null, alg: string|null, pem: string}> */
     private function fetchAndRemember(string $cacheKey): array
     {
         $keys = $this->fetch();
-        abort_if($keys === null, 503, "The identity provider's signing keys could not be read.");
+        abort_if($keys === null || $keys === [], 503, "The identity provider's signing keys could not be read.");
         $this->fetched = true;
         Cache::put($cacheKey, $keys, self::ttl());
 
