@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.34.11 - 2026-12-21
 
 - Named authorization servers can be OpenID Connect providers, opt-in per server
   (`claims_source: id_token`). Their requests carry a `nonce` bound to the pending
