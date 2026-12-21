@@ -498,8 +498,9 @@ $provider->settings = $pinned + [
 
 `discover()` reads `{issuer}/.well-known/openid-configuration` and refuses a document that
 does not name exactly that issuer, lacks the `code` response type, lists PKCE methods without
-`S256`, signs `id_token`s with no algorithm this client verifies, or has an endpoint that is
-not an absolute `https` URL. It returns the settings to store with the provider:
+`S256`, lists token endpoint authentication methods without `client_secret_post` (the client
+sends its secret in the request body), signs `id_token`s with no algorithm this client
+verifies, or has an endpoint that is not an absolute `https` URL without a query. It returns the settings to store with the provider:
 
 ```php
 [
@@ -554,8 +555,9 @@ After the exchange, the token response's `id_token` must (OpenID Connect Core §
 
 Anything else is `OAuthCallbackRejected` with `id_token_invalid`. The key set is cached; a
 `kid` it does not hold gets one refetch, at most once a minute per key set however many
-callbacks ask, and the replacement set is used alone. A key set that cannot be read (with
-none cached, or on that refetch) is a 503, not a refusal.
+callbacks ask, and the replacement set is used alone. A key set that cannot be read, or has no
+key this client can use, is a 503 rather than a refusal (with none cached, or on that refetch),
+and is not cached.
 
 ### The identity
 
@@ -568,8 +570,14 @@ and its `email_verified` is used only together with the email it describes.
 Every claim the validated token signed is in `$identity->idTokenClaims`, for checks that belong
 to one provider: Google's `hd`, or Microsoft Entra's `tid` and `oid`. Check a claim's type as
 well as its value. Nothing `merge_userinfo` added is in it, so an unsigned value can't pass for a
-signed one. It is empty for a server whose identity comes from an identity endpoint, a dump shows
-only the claim names, and the session never stores it.
+signed one. It is empty for a server whose identity comes from an identity endpoint, and the session
+never stores it. `var_dump` and `print_r` show only the claim names, but `dd()`, `dump()`, JSON,
+serialization and log context show the values, so don't log an identity or send one to a browser.
+
+A valid `email` is required from every provider: without one the callback is a 502, before the
+application sees any claim. Microsoft Entra leaves `email` out for an account with no mail address,
+even with the `email` scope. `merge_userinfo` can fill it in only if userinfo has one, and no
+other claim (`preferred_username`, `upn`) ever stands in for it.
 
 `name` is optional for every server, an Auth Manager included: without one, or with a blank
 one, the email's local part stands in. It is never an empty string.

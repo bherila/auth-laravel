@@ -14,10 +14,13 @@ the first entry here is in the git history.
   `exp`/`iat`/`nbf` within a small leeway, and the `nonce`. A refusal is
   `OAuthCallbackRejected` with the new `id_token_invalid` reason. The key set is
   cached (`oauth_client.jwks_cache_seconds`), with one refetch, at most once a minute,
-  for an unknown `kid`. See
+  for an unknown `kid`; a set that is unreadable or has no usable key is a 503 and is
+  not cached. See
   [OpenID Connect providers](docs/oauth-authorization-servers.md#openid-connect-providers).
 - `OpenIdDiscovery::discover()` reads a provider's discovery document once, when the
-  provider is saved, and returns settings to pin; flows never read discovery again.
+  provider is saved, and returns settings to pin; flows never read discovery again. A
+  provider whose listed token endpoint authentication methods leave out
+  `client_secret_post` is refused there.
 - Endpoint settings (`authorize_path`, `token_path`, `identity_path`,
   `end_session_path`, `jwks_path`) may be absolute `https` URLs. Paths on `base_url`
   work as before.

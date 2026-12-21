@@ -56,7 +56,8 @@ final readonly class OAuthIdentity
         if ($this->profileRefreshToken !== null) {
             $properties['profileRefreshToken'] = '[redacted]';
         }
-        // Provider-specific identifiers: which claims arrived, not what they say.
+        // Provider-specific identifiers: which claims arrived, not what they say. PHP's own dumps
+        // read this; Symfony's dump() and dd(), JSON and serialization do not.
         $properties['idTokenClaims'] = array_keys($this->idTokenClaims);
 
         return $properties;

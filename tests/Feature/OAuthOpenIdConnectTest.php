@@ -3,6 +3,7 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\OAuth\AuthenticationRequirement;
+use BWH\Auth\OAuth\Client\JsonWebKeySet;
 use BWH\Auth\OAuth\FederatedIdentity;
 use BWH\Auth\OAuth\OAuthCallbackFailure;
 use BWH\Auth\OAuth\OAuthCallbackRejected;
@@ -17,6 +18,7 @@ use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -247,6 +249,49 @@ class OAuthOpenIdConnectTest extends TestCase
         $this->assertSame(2, $this->issuer->keySetRequests());
     }
 
+    public function test_a_callback_uses_the_rotated_set_another_request_just_fetched(): void
+    {
+        $browser = $this->browser();
+        $url = $this->start($browser);
+        $this->complete($browser, $this->issuer->authorize($url));
+        $cacheKey = 'bherila-auth:oauth-client:jwks:'.hash('sha256', 'https://keys.openid.example.test/jwks');
+        $old = Cache::get($cacheKey);
+        $this->assertIsArray($old);
+
+        // Another request refetches the rotated set and holds the minute's one refetch.
+        $this->issuer->rotateKey();
+        $url = $this->start($browser);
+        $this->complete($browser, $this->issuer->authorize($url));
+        $new = Cache::get($cacheKey);
+        $this->assertNotSame($old, $new);
+        $this->assertSame(2, $this->issuer->keySetRequests());
+
+        // This one read the old set just before that, and the new one when it looks again.
+        $keys = new JsonWebKeySet('https://keys.openid.example.test/jwks');
+        Cache::put($cacheKey, $old, 60);
+        $this->assertSame($old, $keys->keys());
+        Cache::put($cacheKey, $new, 60);
+        $this->assertSame($new, $keys->keys(refresh: true));
+        $this->assertSame(2, $this->issuer->keySetRequests());
+    }
+
+    public function test_a_key_set_without_a_usable_key_is_an_outage_and_is_not_cached(): void
+    {
+        $uri = 'https://keys.openid.example.test/empty';
+        Http::fake([$uri => Http::sequence()
+            ->push(['keys' => []])
+            ->push(['keys' => [['kty' => 'oct', 'kid' => 'unusable', 'k' => 'c3ludGhldGlj']]])]);
+        config(['bherila-auth.oauth_client.servers.idp.jwks_path' => $uri]);
+
+        foreach (['an empty set', 'a set of unusable keys'] as $case) {
+            $browser = $this->browser();
+            $url = $this->start($browser);
+            $this->assertHttp(503, fn () => $this->complete($browser, $this->issuer->authorize($url)));
+            $this->assertNull(Cache::get('bherila-auth:oauth-client:jwks:'.hash('sha256', $uri)), $case);
+        }
+        Http::assertSentCount(4); // Each callback: one token request, one key set request.
+    }
+
     public function test_an_unreadable_key_set_is_an_outage_not_a_refusal(): void
     {
         Http::fake(['https://keys.openid.example.test/unavailable' => Http::response('unavailable', 503)]);
@@ -427,6 +472,12 @@ class OAuthOpenIdConnectTest extends TestCase
             'identity_path' => 'https://userinfo.openid.example.test/userinfo',
         ], $settings);
         $this->assertSame(array_intersect_key($this->issuer->serverSettings(), $settings), $settings);
+
+        // Listing the method this client uses, among others, changes nothing.
+        $document = ['token_endpoint_auth_methods_supported' => ['client_secret_basic', 'client_secret_post']] + $this->issuer->discoveryDocument();
+        Http::swap(new Factory);
+        Http::fake([OpenIdTestIssuer::DEFAULT_ISSUER.'/.well-known/openid-configuration' => Http::response($document)]);
+        $this->assertSame($settings, OpenIdDiscovery::discover(OpenIdTestIssuer::DEFAULT_ISSUER));
     }
 
     public function test_discovery_refuses_a_document_it_cannot_trust(): void
@@ -436,6 +487,7 @@ class OAuthOpenIdConnectTest extends TestCase
             ['issuer' => 'https://other.example.test'],
             ['response_types_supported' => ['token']],
             ['code_challenge_methods_supported' => ['plain']],
+            ['token_endpoint_auth_methods_supported' => ['client_secret_basic', 'private_key_jwt']],
             ['id_token_signing_alg_values_supported' => ['none', 'HS256']],
             ['token_endpoint' => 'http://token.openid.example.test/oauth2/token'],
             ['jwks_uri' => null],
