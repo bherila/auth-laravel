@@ -922,8 +922,10 @@ already declares.
   cached by the token's SHA-256: 60 seconds when active, 10 when not. An active
   answer missing a field, or an integer `credential_version`, is a 503, uncached. Each client
   address may present 20 unknown or inactive personal tokens a minute
-  (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`); beyond that they
-  are refused without asking the provider. The token on the request has
+  (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`); beyond that
+  the address gets 429 `rate_limited` with `Retry-After` for every token without
+  a cached answer, valid or not, without asking the provider. It is not a 401,
+  so a client behind a shared address keeps its valid token. The token on the request has
   `personal` set and no `clientId()`. Personal tokens cannot step up: they carry
   no authentication context. The provider never asks the application whether the
   person is still eligible during introspection; the next check does.

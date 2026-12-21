@@ -533,8 +533,6 @@ return [
         // Scopes only a connection may carry: a personal token naming one, or presented to a
         // resource whose ceiling holds one, is refused.
         'connection_scopes' => ['mcp:use'],
-        // Opaque `amp_` personal tokens, validated by introspection (60 seconds active, 10 inactive).
-        // Unknown or inactive tokens are limited per client address before they reach the provider.
         // This application's fragment of the provider's API catalog (`bherila-auth:api-catalog`,
         // `--check` in CI, `:verify` after deploys). Resources default to every configured
         // resource with a scope ceiling; descriptions come from oauth_server.scopes.
@@ -545,6 +543,9 @@ return [
             'default_resource' => null,
             'path' => 'provider-api-catalog.json',
         ],
+        // Opaque `amp_` personal tokens, validated by introspection (60 seconds active, 10 inactive).
+        // Unknown or inactive tokens are limited per client address before they reach the provider;
+        // past the limit, a token without a cached answer is refused with 429 and `Retry-After`.
         'personal_tokens' => [
             'enabled' => (bool) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS', false),
             'unknown_per_minute' => (int) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE', 20),

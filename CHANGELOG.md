@@ -18,7 +18,10 @@ the first entry here is in the git history.
   the `provider-api` guard introspects them (60 seconds cached when active, 10
   when not), refuses connection scopes and resources that admit one, compares
   `aud` and `resource` with the route's resource, and limits unknown tokens per
-  client address before they reach the provider.
+  client address before they reach the provider. An address past that limit gets
+  429 `rate_limited` with `Retry-After`, not a 401: the token has not been checked.
+- The `provider-api` guard repeats a 503 or 429 when its user is read again in the
+  same request. The second read used to answer "no user", which became a 401.
 - `ProviderAccessToken::clientId()` returns null for a personal token, which
   has `personal` set.
 - `bherila-auth:api-catalog` writes the application's provider API catalog
