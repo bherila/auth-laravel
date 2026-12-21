@@ -11,6 +11,7 @@ use BWH\Auth\OAuth\DelegatedAccess\DelegatedContract;
 use BWH\Auth\OAuth\DelegatedAccess\DelegatedReceipt;
 use BWH\Auth\OAuth\DelegatedAccess\DelegatedRequestContext;
 use BWH\Auth\OAuth\DelegatedAccess\NonceStore;
+use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\JsonResponse;
@@ -203,6 +204,8 @@ final class DelegatedAccessController extends Controller
     /**
      * `eligibility`: the application's answer, with the subject, the API and the request's nonce
      * repeated for it. A handler that fails is a 500, never a refusal: only an answer may deny.
+     * An API or resource this application is not configured for is `invalid_request`, which denies
+     * nobody either, and never reaches the handler.
      *
      * @param  array<string, mixed>  $question
      */
@@ -210,6 +213,9 @@ final class DelegatedAccessController extends Controller
     {
         ['subject' => $subject, 'api' => $api, 'resource' => $resource, 'scopes' => $scopes] = $question;
         try {
+            if (! self::serves($api, $resource)) {
+                return self::error('invalid_request', 422);
+            }
             $answer = $container->make(ApiEligibility::class)->answer($subject, $api, $resource, $scopes)->within($scopes);
             $response = ['contract_version' => DelegatedContract::VERSION_3, 'application' => $application, 'operation' => DelegatedContract::ELIGIBILITY,
                 'subject' => $subject, 'api' => $api, 'nonce' => $nonce, ...$answer];
@@ -221,6 +227,25 @@ final class DelegatedAccessController extends Controller
 
             return self::error('internal_error', 500);
         }
+    }
+
+    /**
+     * Whether the question is about this application's own API, as far as its configuration says.
+     *
+     * Without `oauth_server.resources` the only resource is a default derived from the application's
+     * URL, which nobody declared. An application that verifies provider tokens itself may have
+     * nothing more, so its handler decides about the resource. The same goes for an unset API key.
+     */
+    private static function serves(string $api, string $resource): bool
+    {
+        $configured = config('bherila-auth.provider_api.catalog.api');
+        if (is_string($configured) && $configured !== '' && $api !== $configured) {
+            return false;
+        }
+        $declared = config('bherila-auth.oauth_server.resources');
+
+        return $declared === null || $declared === []
+            || in_array($resource, array_column(OAuthResourceIndicator::resources(), 'uri'), true);
     }
 
     /**

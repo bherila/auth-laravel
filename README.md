@@ -914,6 +914,11 @@ already declares.
   that cannot answer (timeout, error, 429, or an active answer missing `iss`,
   `sub`, `aud`, `resource`, `jti`, `scope`, `client_id` or an integer `exp`), or
   a missing credential, is a 503 and is not cached: the check fails closed.
+
+  **Before upgrading** from a release without this check: an application with
+  `BHERILA_AUTH_PROVIDER_API_ENABLED=true` and a group already marked `sensitive`
+  must configure the introspection credential first. Until it does, `RequireScopes`
+  routes that require a scope of that group answer provider tokens with 503.
 - **Personal tokens.** With `BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS=true`, an
   `amp_` bearer token is introspected rather than handed to the fallback. It is
   accepted only for the route's resource (`aud` and `resource`), within its
@@ -921,9 +926,12 @@ already declares.
   `mcp:use` by default) or on a resource whose ceiling holds one. Answers are
   cached by the token's SHA-256: 60 seconds when active, 10 when not. An active
   answer missing a field, or an integer `credential_version`, is a 503, uncached. Each client
-  address may present 20 unknown or inactive personal tokens a minute
-  (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`); beyond that they
-  are refused without asking the provider. The token on the request has
+  address may present 20 unknown personal tokens a minute
+  (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`). Each is counted before
+  the provider is asked, so failed and parallel requests count, and given back when
+  the answer is active. Beyond that, a token without a cached answer gets 429
+  `rate_limited` with `Retry-After` and the provider is not asked: the token may be
+  valid, so it is not a 401. The token on the request has
   `personal` set and no `clientId()`. Personal tokens cannot step up: they carry
   no authentication context. The provider never asks the application whether the
   person is still eligible during introspection; the next check does.
@@ -2390,6 +2398,11 @@ $this->app->bind(ApiEligibility::class, RecordsApiEligibility::class); // in reg
 - The package adds `subject`, `api` and `nonce` (the assertion's `jti`), which tie the unsigned
   answer to its question. A handler that throws is reported and answered `internal_error` (500),
   which the provider treats as no answer, never as a refusal.
+- **Only about this application's API.** A `resource` that is not the identifier of one of the
+  `oauth_server.resources`, or an `api` that differs from `provider_api.catalog.api`, is
+  `invalid_request` (422) before the handler runs. The provider treats that as no answer, so it
+  denies nobody. Each check needs its setting. An application without them, because it verifies
+  provider tokens itself, is asked about any; its handler should throw for one it does not serve.
 - An operation whose handler is not bound is `invalid_request` (422): `eligibility` without an
   `ApiEligibility`, every other operation without an adapter. An application may bind either alone;
   it still needs the endpoint configuration and the nonce table above.

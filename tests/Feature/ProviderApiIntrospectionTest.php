@@ -10,13 +10,19 @@ use BWH\Auth\OAuth\Credentials\ScopePresentation;
 use BWH\Auth\Testing\ProviderApiTestIssuer;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Cache\NullStore;
+use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Mockery;
+use RuntimeException;
 
 final class ProviderApiIntrospectionTest extends TestCase
 {
@@ -216,8 +222,14 @@ final class ProviderApiIntrospectionTest extends TestCase
             $this->withToken('amp_'.str_pad((string) $i, 48, 'y'))->getJson('/rest/read')->assertUnauthorized();
         }
         Http::assertSentCount(20);
+        // The provider was not asked about this one, so it is not called invalid.
         $this->answer = $this->personal();
-        $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertUnauthorized();
+        $this->travel(15)->seconds();
+        for ($i = 0; $i < 3; $i++) {
+            $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertTooManyRequests()
+                ->assertExactJson(['error' => 'rate_limited'])->assertHeader('Retry-After', '45')
+                ->assertHeaderContains('Cache-Control', 'no-store')->assertHeaderMissing('WWW-Authenticate');
+        }
         Http::assertSentCount(20);
 
         $this->travel(61)->seconds();
@@ -235,5 +247,82 @@ final class ProviderApiIntrospectionTest extends TestCase
         $this->answer = $this->personal();
         $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertUnauthorized();
         Http::assertSentCount(25);
+    }
+
+    public function test_a_valid_personal_token_whose_cached_answer_lapsed_is_told_to_retry(): void
+    {
+        config(['bherila-auth.provider_api.personal_tokens.unknown_per_minute' => 2]);
+        $this->answer = $this->personal();
+        $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertOk();
+        $this->travel(50)->seconds();
+        $this->answer = ['active' => false];
+        foreach (['a', 'b'] as $dead) {
+            $this->withToken($this->token($dead))->getJson('/rest/read')->assertUnauthorized();
+        }
+        $this->answer = $this->personal();
+        // Still cached, so the spent budget does not matter; then lapsed.
+        $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertOk();
+        $this->travel(11)->seconds();
+        $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertTooManyRequests();
+        $this->travel(50)->seconds();
+        $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertOk();
+    }
+
+    public function test_active_personal_tokens_do_not_use_up_the_unknown_budget(): void
+    {
+        config(['bherila-auth.provider_api.personal_tokens.unknown_per_minute' => 2]);
+        for ($i = 0; $i < 6; $i++) {
+            $this->answer = $this->personal(['jti' => 'personal-'.$i]);
+            $this->withToken($this->token('valid'.$i))->getJson('/rest/read')->assertOk();
+        }
+        // Nor is credit left behind: exactly two unknown tokens still reach the provider.
+        $this->answer = ['active' => false];
+        foreach ([401, 401, 429, 429] as $i => $status) {
+            $this->withToken($this->token('dead'.$i))->getJson('/rest/read')->assertStatus($status);
+        }
+        Http::assertSentCount(8);
+    }
+
+    public function test_provider_failures_and_requests_in_flight_count_against_the_unknown_budget(): void
+    {
+        config(['bherila-auth.provider_api.personal_tokens.unknown_per_minute' => 2]);
+        $this->answer = fn () => Http::response(status: 503);
+        foreach ([503, 503, 429] as $i => $status) {
+            $this->withToken($this->token('failed'.$i))->getJson('/rest/read')->assertStatus($status);
+        }
+        Http::assertSentCount(2);
+
+        // While the provider is being asked, the token already counts.
+        $this->travel(61)->seconds();
+        $counted = null;
+        $this->answer = function () use (&$counted) {
+            $counted = RateLimiter::attempts($this->limit());
+
+            return Http::response($this->personal());
+        };
+        $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertOk();
+        $this->assertSame([1, 0], [$counted, RateLimiter::attempts($this->limit())]);
+    }
+
+    public function test_a_limiter_that_cannot_count_refuses_without_asking_the_provider(): void
+    {
+        $this->answer = $this->personal();
+        $failing = Mockery::mock(Store::class);
+        $failing->shouldReceive('get', 'add', 'put', 'increment')->andThrow(new RuntimeException('store gone'));
+        foreach ([new NullStore, $failing] as $store) {
+            RateLimiter::swap(new \Illuminate\Cache\RateLimiter(new Repository($store)));
+            $this->withToken(self::PERSONAL)->getJson('/rest/read')->assertStatus(503)->assertHeader('Retry-After');
+        }
+        Http::assertNothingSent();
+    }
+
+    private function token(string $name): string
+    {
+        return 'amp_'.str_pad($name, 48, 'z');
+    }
+
+    private function limit(): string
+    {
+        return 'provider-api-personal:'.hash('sha256', ProviderApiTestIssuer::DEFAULT_ISSUER).':127.0.0.1';
     }
 }

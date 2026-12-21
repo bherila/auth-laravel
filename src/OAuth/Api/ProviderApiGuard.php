@@ -118,20 +118,19 @@ final class ProviderApiGuard implements Guard
         }
         $introspection = ProviderApi::introspection() ?? throw new ProviderApiUnavailable;
 
-        // Unknown or dead tokens are limited per address before they can reach the provider.
+        // An unknown token counts against its address before the provider is asked, so parallel
+        // requests and provider failures count too. Only an active answer gives the count back.
         $limit = 'provider-api-personal:'.hash('sha256', $introspection->issuer).':'.$this->request->ip();
-        $budget = max(1, (int) config('bherila-auth.provider_api.personal_tokens.unknown_per_minute', 20));
         $known = $introspection->knows($token);
-        if (! $known && RateLimiter::tooManyAttempts($limit, $budget)) {
-            return null;
+        if (! $known) {
+            self::countUnknown($limit);
         }
         $answer = $introspection->personal($token);
         if ($answer === null) {
-            if (! $known) {
-                RateLimiter::hit($limit, 60);
-            }
-
             return null;
+        }
+        if (! $known) {
+            self::uncount($limit);
         }
 
         $scope = $answer['scope'] ?? null;
@@ -146,6 +145,45 @@ final class ProviderApiGuard implements Guard
         }
 
         return $this->accountFor(array_intersect_key($answer, array_flip(['iss', 'sub', 'aud', 'scope', 'jti', 'iat', 'exp', 'credential_version'])), true);
+    }
+
+    /**
+     * @throws ProviderApiRateLimited over the address's budget
+     * @throws ProviderApiUnavailable when the limiter store cannot count
+     */
+    private static function countUnknown(string $limit): void
+    {
+        $budget = max(1, (int) config('bherila-auth.provider_api.personal_tokens.unknown_per_minute', 20));
+        try {
+            $count = RateLimiter::hit($limit, 60);
+            $retryAfter = $count > $budget ? max(1, RateLimiter::availableIn($limit)) : null;
+        } catch (Throwable $failure) {
+            report($failure);
+
+            throw new ProviderApiUnavailable;
+        }
+        // Some stores report a failed increment as false, which arrives here as 0.
+        if ($count < 1) {
+            throw new ProviderApiUnavailable;
+        }
+        if ($retryAfter !== null) {
+            // The provider is not asked about this token, so retries do not use up the budget.
+            self::uncount($limit);
+
+            throw new ProviderApiRateLimited($retryAfter);
+        }
+    }
+
+    /** Give one count back, unless its minute has ended. A failure only leaves the count higher. */
+    private static function uncount(string $limit): void
+    {
+        try {
+            if (RateLimiter::attempts($limit) > 0) {
+                RateLimiter::decrement($limit, 60);
+            }
+        } catch (Throwable $failure) {
+            report($failure);
+        }
     }
 
     private function providerUser(string $token): ?Authenticatable

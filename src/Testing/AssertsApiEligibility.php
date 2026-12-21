@@ -11,7 +11,8 @@ use Illuminate\Foundation\Testing\TestCase;
  * Assert what every {@see ApiEligibility} handler owes, by asking it through the real endpoint the
  * way the provider does. Each question is also checked to change nothing the application records.
  *
- * Bind the handler in a service provider's `register()`, so the endpoint route exists.
+ * Bind the handler in a service provider's `register()`, so the endpoint route exists. Ask about the
+ * application's own API key and one of its configured resource identifiers; the endpoint refuses others.
  *
  * @mixin TestCase
  */

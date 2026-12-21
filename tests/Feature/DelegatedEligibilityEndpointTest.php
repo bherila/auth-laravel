@@ -147,6 +147,39 @@ class DelegatedEligibilityEndpointTest extends TestCase
         $this->assertSame([], $this->asked);
     }
 
+    public function test_a_question_about_another_api_or_resource_never_reaches_the_application(): void
+    {
+        config(['bherila-auth.provider_api.catalog.api' => 'records', 'bherila-auth.oauth_server.resources' => [
+            'mcp' => ['uri' => 'https://records.example.test/api/mcp', 'scopes' => ['mcp:use']],
+            'rest' => ['uri' => self::QUESTION['resource'], 'scopes' => ['records:read', 'records:write']],
+        ]]);
+        foreach ([['api' => 'billing'], ['resource' => 'https://records.example.test/api/v2'], ['resource' => self::QUESTION['resource'].'/'],
+            ['resource' => 'HTTPS://records.example.test/api/v1'], ['resource' => 'rest']] as $change) {
+            $this->ask($change)->assertUnprocessable()->assertExactJson(['error' => 'invalid_request']);
+        }
+        $this->assertSame([], $this->asked);
+        $this->ask()->assertOk();
+        $this->ask(['resource' => 'https://records.example.test/api/mcp'])->assertOk();
+    }
+
+    public function test_an_application_that_declares_neither_is_asked_about_any(): void
+    {
+        foreach ([null, []] as $resources) {
+            config(['bherila-auth.provider_api.catalog.api' => null, 'bherila-auth.oauth_server.resources' => $resources]);
+            $this->ask()->assertOk();
+        }
+        $this->assertCount(2, $this->asked);
+    }
+
+    public function test_misconfigured_resources_are_reported_and_never_a_refusal(): void
+    {
+        Exceptions::fake();
+        config(['bherila-auth.oauth_server.resources' => ['rest' => ['uri' => 'not a url']]]);
+        $this->ask()->assertStatus(500)->assertExactJson(['error' => 'internal_error']);
+        Exceptions::assertReported(RuntimeException::class);
+        $this->assertSame([], $this->asked);
+    }
+
     public function test_eligibility_and_management_never_use_up_each_others_limit(): void
     {
         config(['bherila-auth.delegated_access.per_minute' => 1, 'bherila-auth.delegated_access.eligibility_per_minute' => 2]);

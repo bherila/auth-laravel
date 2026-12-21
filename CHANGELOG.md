@@ -6,6 +6,14 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- **Before upgrading**, if the application accepts provider tokens
+  (`provider_api.enabled`) and its bound `ScopePresentation` has a group marked
+  `sensitive`: configure `provider_api.introspection` first
+  (`BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID` and `_CLIENT_SECRET`, from
+  the provider's `auth-manager:apis:introspection-credential`). Every scope in
+  such a group now counts as sensitive, with no other setting, so without the
+  credential the `RequireScopes` routes that require one answer provider tokens
+  with 503.
 - Operations that require a sensitive scope (`provider_api.sensitive_scopes`,
   or a sensitive group of the bound `ScopePresentation`) check a provider
   token's current status: `RequireScopes` introspects it with the API's
@@ -18,7 +26,8 @@ the first entry here is in the git history.
   the `provider-api` guard introspects them (60 seconds cached when active, 10
   when not), refuses connection scopes and resources that admit one, compares
   `aud` and `resource` with the route's resource, and limits unknown tokens per
-  client address before they reach the provider.
+  client address before they reach the provider. Over the limit the answer is a
+  429 `rate_limited` with `Retry-After`, never a 401.
 - `ProviderAccessToken::clientId()` returns null for a personal token, which
   has `personal` set.
 - `bherila-auth:api-catalog` writes the application's provider API catalog
@@ -32,8 +41,10 @@ the first entry here is in the git history.
   `some()` or `none()`. Only the provider itself, as the assertion's subject, may
   ask it, and it may ask nothing else (`not_authorized`, 403). The endpoint's
   route now exists when either this or `ApplicationAccessAdapter` is bound; an
-  operation without its handler is `invalid_request` (422). Questions have their
-  own rate limit, `delegated_access.eligibility_per_minute` (600).
+  operation without its handler is `invalid_request` (422). So is a question about
+  an API other than `provider_api.catalog.api` or a resource not in
+  `oauth_server.resources`, where those are set. Questions have their own rate
+  limit, `delegated_access.eligibility_per_minute` (600).
 - `provider_api.check_eligibility` (`BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY`,
   off) asks the same handler on every personal-token call and on operations
   requiring a sensitive scope, in `ProviderTokenStatus::allows()` and so in

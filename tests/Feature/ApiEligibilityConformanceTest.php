@@ -76,6 +76,13 @@ class ApiEligibilityConformanceTest extends TestCase
         $this->conformance();
     }
 
+    public function test_the_assertions_work_for_an_application_that_declares_its_api_and_resources(): void
+    {
+        config(['bherila-auth.provider_api.catalog.api' => self::API,
+            'bherila-auth.oauth_server.resources' => ['rest' => ['uri' => self::RESOURCE, 'scopes' => self::SCOPES]]]);
+        $this->conformance();
+    }
+
     #[DataProvider('brokenHandlers')]
     public function test_a_broken_handler_is_caught(Closure $broken, string $message): void
     {

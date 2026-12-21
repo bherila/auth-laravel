@@ -10,8 +10,11 @@ namespace BWH\Auth\OAuth\DelegatedAccess;
  * implementation is separate from {@see ApplicationAccessAdapter}: either works without the other.
  *
  * Asking is a read. It must never create, bind or update an account: a subject with none is
- * `not_provisioned`. Answer from current local state, and quickly: token refreshes wait for it. Refuse
- * an API or resource this application does not serve.
+ * `not_provisioned`. Answer from current local state, and quickly: token refreshes wait for it.
+ *
+ * The endpoint refuses an `api` other than `provider_api.catalog.api` and a `resource` that is not in
+ * `oauth_server.resources` before asking. Where either is not configured, throw for one this
+ * application does not serve.
  */
 interface ApiEligibility
 {
