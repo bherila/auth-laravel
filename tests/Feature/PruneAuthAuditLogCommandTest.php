@@ -45,4 +45,16 @@ class PruneAuthAuditLogCommandTest extends TestCase
 
         $this->assertSame(1, AuthAuditLog::count());
     }
+
+    public function test_command_warns_and_keeps_every_row_when_retention_is_blank(): void
+    {
+        config(['bherila-auth.audit.retention_days' => '']);
+        $this->makeLog(3650);
+
+        $this->artisan('bherila-auth:prune-audit-log')
+            ->expectsOutputToContain('nothing was pruned')
+            ->assertSuccessful();
+
+        $this->assertSame(1, AuthAuditLog::count());
+    }
 }

@@ -151,18 +151,37 @@ class AuthAuditLog extends Model
     /**
      * Rows eligible for pruning by `model:prune`.
      *
-     * Returns a query matching nothing unless `bherila-auth.audit.retention_days`
-     * is configured, so retention is OFF by default and never deletes audit data
-     * for apps that rely on indefinite retention.
+     * Returns a query matching nothing unless {@see self::retentionDays()} is
+     * set, so retention is OFF by default and never deletes audit data for apps
+     * that rely on indefinite retention.
      */
     public function prunable(): Builder
     {
-        $days = config('bherila-auth.audit.retention_days');
+        $days = self::retentionDays();
 
         if ($days === null) {
             return static::query()->whereRaw('1 = 0');
         }
 
-        return static::query()->where('created_at', '<', now()->subDays((int) $days));
+        return static::query()->where('created_at', '<', now()->subDays($days));
+    }
+
+    /**
+     * How many days of the log to keep, or null to keep all of it.
+     *
+     * Only a whole number of days from 1 through 36500 turns pruning on. A blank
+     * line in `.env` arrives as an empty string, and casting that to an integer
+     * would mean "keep 0 days" and delete the whole log, so anything else keeps
+     * every row.
+     */
+    public static function retentionDays(): ?int
+    {
+        $days = config('bherila-auth.audit.retention_days');
+        if (! is_int($days) && ! is_string($days)) {
+            return null;
+        }
+        $days = filter_var($days, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 36500]]);
+
+        return $days === false ? null : $days;
     }
 }
