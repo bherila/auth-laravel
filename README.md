@@ -925,8 +925,18 @@ already declares.
   (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`); beyond that they
   are refused without asking the provider. The token on the request has
   `personal` set and no `clientId()`. Personal tokens cannot step up: they carry
-  no authentication context. Check the account's own eligibility in the
-  application, since the provider never asks it during introspection.
+  no authentication context. The provider never asks the application whether the
+  person is still eligible during introspection; the next check does.
+- **The application's own eligibility.** With
+  `BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY=true`, `ProviderTokenStatus::allows()`
+  (so `RequireScopes` too) also asks the application's
+  [`ApiEligibility` handler](#answering-api-eligibility) about the scopes the
+  operation requires, on every personal-token call and on operations requiring a
+  sensitive scope. A withheld scope is a 403 `account_not_eligible` with `reason`
+  (`not_permitted` or `suspended`), or `account_not_provisioned`. The check fails
+  closed: a handler that throws, no bound handler, or no `provider_api.catalog.api`
+  is reported and answered 503. A route using neither `RequireScopes` nor
+  `allows()` is not checked. Binding the handler alone changes nothing here.
 - **Outages.** Keys that cannot be read, with none cached, answer 503 with
   `Retry-After`, so clients keep their tokens.
 - **Challenges.** Render `OAuthProtectedResource::unauthenticated()` for
@@ -1938,6 +1948,7 @@ applications applies to every operation.
 | `update` | `subject`, `expected_revision`, `access`, `display_name` (provisioning only), `operation_id` | a state |
 | `remove` | `subject`, `expected_revision`, `operation_id` | a state |
 | `receipt` | `operation_id` | `operation_id`, `status`, and when known `response_status`, `response` |
+| `eligibility` | `subject`, `api`, `resource`, `scopes` | `subject`, `api`, `nonce`, `allowed_scopes`, `reason` ([below](#answering-api-eligibility)) |
 
 A state is `subject`, `provisioned`, `revision`, `access`, `allowed_edits`, optionally with the
 metadata below. `allowed_edits.remove` is a required boolean: whether a
@@ -2135,7 +2146,8 @@ The package serves `POST /application-access` for contract version 3. The applic
 only what is its own: an adapter deciding who may manage access and what they may see and change.
 
 1. Implement `BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter` and bind it in a service
-   provider's `register()`. Binding it is the opt-in: without a binding there is no route.
+   provider's `register()`. Binding it is the opt-in: without a binding (of it or of
+   [`ApiEligibility`](#answering-api-eligibility)) there is no route.
 
    ```php
    $this->app->bind(ApplicationAccessAdapter::class, MyApplicationAccessAdapter::class);
@@ -2161,7 +2173,8 @@ only what is its own: an adapter deciding who may manage access and what they ma
    | `DELEGATED_ACCESS_RECEIPT_CONNECTION` | optional; the receipts table's connection, the nonce connection otherwise. Durable and shared by every worker |
 
    `bherila-auth.delegated_access.path` (default `/application-access`) and `per_minute` (default
-   120 per client IP) are config-only. The limit is applied inside the controller after the enabled
+   120 per client IP; `eligibility_per_minute`, default 600, counts `eligibility` questions
+   separately) are config-only. The limit is applied inside the controller after the enabled
    check, so a disabled endpoint answers 404 and never 429. If any listed key
    file is unreadable, `OAUTH_PROVIDER` is unset or disagrees with `oauth_client.provider`, or
    `DELEGATED_ACCESS_ISSUER` is not the sign-in provider's `oauth_client.base_url` (a trailing
@@ -2341,6 +2354,59 @@ $this->assertDelegatedReceiptsReplayThroughTheEndpoint($administrator, $target);
 ```
 
 The workspaces search check only confirms an empty page for it.
+
+#### Answering API eligibility
+
+Before the provider issues, refreshes or creates a token for one of this application's APIs, it can
+ask whether the person may still use it: the `eligibility` operation on the same endpoint. The
+application answers through its own small interface, separate from the adapter:
+
+```php
+final class RecordsApiEligibility implements ApiEligibility
+{
+    public function answer(string $subject, string $api, string $resource, array $scopes): ApiEligibilityAnswer
+    {
+        $account = $this->accountFor($subject); // by provider and subject; never create one here
+
+        return match (true) {
+            $account === null => ApiEligibilityAnswer::none('not_provisioned'),
+            $account->is_suspended => ApiEligibilityAnswer::none('suspended'),
+            default => ApiEligibilityAnswer::some($account->apiScopes()), // the rest are `not_permitted`
+        };
+    }
+}
+
+$this->app->bind(ApiEligibility::class, RecordsApiEligibility::class); // in register()
+```
+
+- `all()`, `some($scopes, $reason)` and `none($reason)` are read against the scopes asked about, so
+  `some()` may name everything a role permits: nothing wider is sent, and a reason goes with an
+  answer only when a scope is withheld. Reasons are `not_provisioned`, `not_permitted` and `suspended`.
+- **Only the provider asks.** The assertion's subject is the issuer itself and the person is the
+  `subject` parameter. Anyone else asking, and the issuer attempting any other operation, is
+  refused with `not_authorized` (403) before application code runs.
+- **Asking changes nothing.** It never provisions an account, needs no `writes_enabled`, and keeps
+  no receipt.
+- The package adds `subject`, `api` and `nonce` (the assertion's `jti`), which tie the unsigned
+  answer to its question. A handler that throws is reported and answered `internal_error` (500),
+  which the provider treats as no answer, never as a refusal.
+- An operation whose handler is not bound is `invalid_request` (422): `eligibility` without an
+  `ApiEligibility`, every other operation without an adapter. An application may bind either alone;
+  it still needs the endpoint configuration and the nonce table above.
+
+The same handler can check tokens in use: see `provider_api.check_eligibility` under
+[the `provider-api` guard](#the-provider-api-guard).
+
+`BWH\Auth\Testing\AssertsApiEligibility` asks the application's handler through the real endpoint.
+Implement `apiEligibilityRecord()` to read every account and identity binding from the
+application's tables; each question is checked to leave it unchanged.
+
+```php
+$this->assertApiEligibilityAllows($editor, 'records', $resource, ['records:read', 'records:write']);
+$this->assertApiEligibilityWithholds($viewer, 'records', $resource, ['records:read', 'records:write'], ['records:read'], 'not_permitted');
+$this->assertApiEligibilityNeverProvisions('records', $resource, ['records:read']);
+$this->assertApiEligibilityRefusesPeople($editor, 'records', $resource, ['records:read']);
+```
 
 ## Workspace role synchronization
 

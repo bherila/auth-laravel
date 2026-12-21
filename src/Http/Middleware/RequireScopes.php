@@ -17,7 +17,8 @@ use Symfony\Component\HttpFoundation\Response;
  * resource metadata; a missing scope is a 403 `insufficient_scope` naming the scopes the
  * route requires. Applications on Passport may keep its `CheckToken`: it reads the same
  * provider token through `withAccessToken()`, but only this middleware checks the current
- * status of a provider token required to carry a sensitive scope.
+ * status of a provider token required to carry a sensitive scope, and the account's own
+ * eligibility ({@see ProviderTokenStatus}).
  */
 final class RequireScopes
 {

@@ -444,8 +444,9 @@ return [
 
     'delegated_access' => [
         // The endpoint an identity provider calls to manage people's access in this application
-        // (delegated access contract version 3). Its route exists only when the application binds
-        // BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter, and answers 404 until enabled.
+        // (delegated access contract version 3), and to ask who may use its APIs. Its route exists only
+        // when the application binds BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter or
+        // ApiEligibility, and answers 404 until enabled.
         'enabled' => env('DELEGATED_ACCESS_ENABLED', false),
         // Whether delegated changes (`update`, `remove`) are accepted. Off by default, independent of the
         // provider's own switch, so this application decides when it accepts writes.
@@ -467,7 +468,10 @@ return [
         // shared by every worker, like the nonces: a lost receipt lets a repeated write run again.
         'receipt_connection' => env('DELEGATED_ACCESS_RECEIPT_CONNECTION', env('DELEGATED_ACCESS_NONCE_CONNECTION')),
         'path' => '/application-access',
+        // Requests per client address. `eligibility` questions have their own limit: the provider asks
+        // at token refreshes, which must not use up what the administration screens need.
         'per_minute' => 120,
+        'eligibility_per_minute' => 600,
     ],
 
     'application_invitations' => [
@@ -522,6 +526,10 @@ return [
         // Scopes whose operations check the token's current status first (30-second cache, fail
         // closed), beside every scope in a sensitive group of the bound ScopePresentation.
         'sensitive_scopes' => env('BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES', ''),
+        // Also ask the application's own ApiEligibility handler on those operations and on every
+        // personal-token call. Needs the handler bound and `catalog.api` set; without them, or when the
+        // handler fails, such calls are refused with 503.
+        'check_eligibility' => (bool) env('BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY', false),
         // Scopes only a connection may carry: a personal token naming one, or presented to a
         // resource whose ceiling holds one, is refused.
         'connection_scopes' => ['mcp:use'],

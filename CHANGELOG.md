@@ -26,9 +26,25 @@ the first entry here is in the git history.
   documented canonical digest; `--check` fails CI on a stale fragment, and
   `bherila-auth:api-catalog:verify` compares it with the provider's published
   catalog.
+- The delegated access endpoint answers the provider's `eligibility` question
+  ("may this person use this API with these scopes?") through a new interface the
+  application binds, `ApiEligibility`, with `ApiEligibilityAnswer::all()`,
+  `some()` or `none()`. Only the provider itself, as the assertion's subject, may
+  ask it, and it may ask nothing else (`not_authorized`, 403). The endpoint's
+  route now exists when either this or `ApplicationAccessAdapter` is bound; an
+  operation without its handler is `invalid_request` (422). Questions have their
+  own rate limit, `delegated_access.eligibility_per_minute` (600).
+- `provider_api.check_eligibility` (`BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY`,
+  off) asks the same handler on every personal-token call and on operations
+  requiring a sensitive scope, in `ProviderTokenStatus::allows()` and so in
+  `RequireScopes`. A withheld scope is a 403 `account_not_eligible`, or
+  `account_not_provisioned`; a check that cannot be made is a 503.
+- `BWH\Auth\Testing\AssertsApiEligibility` checks an application's handler through
+  the real endpoint.
 - Applications that publish `config/bherila-auth.php` add
   `provider_api.introspection`, `sensitive_scopes`, `connection_scopes`,
-  `personal_tokens` and `catalog`.
+  `personal_tokens`, `catalog` and `check_eligibility`, and
+  `delegated_access.eligibility_per_minute`.
 
 - Named authorization servers can be OpenID Connect providers, opt-in per server
   (`claims_source: id_token`). Their requests carry a `nonce` bound to the pending

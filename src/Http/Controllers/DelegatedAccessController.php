@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Http\Controllers;
 
+use BWH\Auth\OAuth\DelegatedAccess\ApiEligibility;
 use BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter;
 use BWH\Auth\OAuth\DelegatedAccess\DatabaseReceiptStore;
 use BWH\Auth\OAuth\DelegatedAccess\DelegatedAccessException;
@@ -32,6 +33,9 @@ use Throwable;
  * Writes (`update`, `remove`) are idempotent by `operation_id` through {@see DatabaseReceiptStore}:
  * claimed before the adapter runs, answered from the receipt when repeated, and readable through
  * the `receipt` operation, which the package answers itself.
+ *
+ * `eligibility` is the provider's own question about a person's API access, answered by the
+ * application's {@see ApiEligibility}: only the issuer may ask it, and the issuer may ask nothing else.
  */
 final class DelegatedAccessController extends Controller
 {
@@ -44,29 +48,31 @@ final class DelegatedAccessController extends Controller
             return self::error('not_found', 404);
         }
 
-        if (! $container->bound(ApplicationAccessAdapter::class)) {
+        if (! $container->bound(ApplicationAccessAdapter::class) && ! $container->bound(ApiEligibility::class)) {
             report(new DelegatedAccessException('invalid_adapter_configuration', 500));
 
             return self::error('internal_error', 500);
         }
 
-        $limiterKey = 'bherila-auth-delegated-access:'.$request->ip();
-        if (RateLimiter::tooManyAttempts($limiterKey, max(1, (int) $config->get('bherila-auth.delegated_access.per_minute', 120)))) {
-            return self::error('rate_limited', 429);
-        }
-        RateLimiter::hit($limiterKey, 60);
-
         // A declared oversize body is refused before it is read. Laravel's global middleware may read
         // a JSON body before any controller runs, so the web server in front should bound this route's
         // body to the same ceiling; this covers servers without that rule.
         $declared = $request->headers->get('Content-Length');
-        if ($declared !== null && (! ctype_digit($declared) || (int) $declared > DelegatedContract::MAX_REQUEST_BYTES)) {
-            return self::error('invalid_request', 422);
+        $oversize = $declared !== null && (! ctype_digit($declared) || (int) $declared > DelegatedContract::MAX_REQUEST_BYTES);
+        $body = $oversize ? '' : $request->getContent();
+        $oversize = $oversize || strlen($body) > DelegatedContract::MAX_REQUEST_BYTES;
+
+        // The body is not verified yet, so it only chooses which of two limits counts this request.
+        $eligibility = ! $oversize && $container->bound(ApiEligibility::class) && self::asksEligibility($body);
+        [$limiterKey, $limit] = $eligibility
+            ? ['bherila-auth-delegated-eligibility:'.$request->ip(), $config->get('bherila-auth.delegated_access.eligibility_per_minute', 600)]
+            : ['bherila-auth-delegated-access:'.$request->ip(), $config->get('bherila-auth.delegated_access.per_minute', 120)];
+        if (RateLimiter::tooManyAttempts($limiterKey, max(1, (int) $limit))) {
+            return self::error('rate_limited', 429);
         }
+        RateLimiter::hit($limiterKey, 60);
 
-        $body = $request->getContent();
-
-        if (strlen($body) > DelegatedContract::MAX_REQUEST_BYTES) {
+        if ($oversize) {
             return self::error('invalid_request', 422);
         }
 
@@ -99,6 +105,19 @@ final class DelegatedAccessController extends Controller
             $payload = $contract->request($application, $input, DelegatedContract::VERSION_3);
             $operation = (string) $payload['operation'];
             unset($payload['contract_version'], $payload['application']);
+
+            // Eligibility is the provider's own question, so no person may ask it; and the provider is
+            // not a person, so it may not manage anyone's access.
+            $asksEligibility = $operation === DelegatedContract::ELIGIBILITY;
+            if (($verified->subject === $verified->issuer) !== $asksEligibility) {
+                throw new DelegatedAccessException('not_authorized', 403);
+            }
+            if (! $container->bound($asksEligibility ? ApiEligibility::class : ApplicationAccessAdapter::class)) {
+                throw new DelegatedAccessException('invalid_request', 422);
+            }
+            if ($asksEligibility) {
+                return self::eligibility($contract, $container, $application, $payload, $verified->jti);
+            }
 
             // The package's own read: what was answered to one of this actor's writes, if anything.
             if ($operation === 'receipt') {
@@ -172,6 +191,36 @@ final class DelegatedAccessController extends Controller
         }
 
         return $claimed === null ? self::json($json, 200) : self::stored($claimed, $application, 200, $json);
+    }
+
+    private static function asksEligibility(string $body): bool
+    {
+        $input = json_decode($body, true, 32);
+
+        return is_array($input) && ($input['operation'] ?? null) === DelegatedContract::ELIGIBILITY;
+    }
+
+    /**
+     * `eligibility`: the application's answer, with the subject, the API and the request's nonce
+     * repeated for it. A handler that fails is a 500, never a refusal: only an answer may deny.
+     *
+     * @param  array<string, mixed>  $question
+     */
+    private static function eligibility(DelegatedContract $contract, Container $container, string $application, array $question, string $nonce): JsonResponse
+    {
+        ['subject' => $subject, 'api' => $api, 'resource' => $resource, 'scopes' => $scopes] = $question;
+        try {
+            $answer = $container->make(ApiEligibility::class)->answer($subject, $api, $resource, $scopes)->within($scopes);
+            $response = ['contract_version' => DelegatedContract::VERSION_3, 'application' => $application, 'operation' => DelegatedContract::ELIGIBILITY,
+                'subject' => $subject, 'api' => $api, 'nonce' => $nonce, ...$answer];
+            $contract->eligibility($response, $application, $question, $nonce);
+
+            return self::json(self::encode($response), 200);
+        } catch (Throwable $failure) {
+            report($failure);
+
+            return self::error('internal_error', 500);
+        }
     }
 
     /**

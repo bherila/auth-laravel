@@ -1,0 +1,26 @@
+<?php
+
+namespace BWH\Auth\OAuth\DelegatedAccess;
+
+/**
+ * Whether a person may use one of this application's provider-issued APIs, decided by the application.
+ *
+ * The provider asks through the delegated access endpoint before it issues or refreshes a token, and
+ * `provider_api.check_eligibility` asks the same handler locally when a token is used. Binding an
+ * implementation is separate from {@see ApplicationAccessAdapter}: either works without the other.
+ *
+ * Asking is a read. It must never create, bind or update an account: a subject with none is
+ * `not_provisioned`. Answer from current local state, and quickly: token refreshes wait for it. Refuse
+ * an API or resource this application does not serve.
+ */
+interface ApiEligibility
+{
+    /**
+     * @param  string  $subject  the person's provider subject, resolved as sign-in resolves it
+     *                           ({@see DelegatedAccessSettings::bindingIssuer()}), never by address
+     * @param  string  $api  the API's key in the provider's catalog
+     * @param  string  $resource  the protected resource's identifier
+     * @param  non-empty-list<string>  $scopes  the scopes asked about
+     */
+    public function answer(string $subject, string $api, string $resource, array $scopes): ApiEligibilityAnswer;
+}
