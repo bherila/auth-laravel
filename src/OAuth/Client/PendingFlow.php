@@ -11,7 +11,7 @@ use Illuminate\Support\Carbon;
  * An authorization request that has not yet been answered.
  *
  * It records the server and exact issuer, callback, resource, PKCE verifier, required `iss`,
- * signed-in person (and, for a guest sign-in or a re-authentication, the starting browser),
+ * the OpenID Connect `nonce` (for a server whose identity is an `id_token`), signed-in person (and, for a guest sign-in or a re-authentication, the starting browser),
  * start time and requested scope. Named-server flows live in the configured
  * cache independently of session saves, and are consumed under a cache lock before any check
  * or token exchange. Sign-in flows retain their legacy session keys and behavior.
@@ -43,6 +43,10 @@ final readonly class PendingFlow
         public ?string $guest = null,
         /** A signed-in person signing in again through the server: browser-bound and person-bound. */
         public bool $reauthentication = false,
+        /** The `nonce` sent, which the `id_token` must carry; null for a server without one. */
+        public ?string $nonce = null,
+        /** A forced sign-in at a server that may not report `auth_time` ({@see ForcedSignIn}). */
+        public bool $authTimeOptional = false,
     ) {}
 
     public function store(Session $session, string $state): void
@@ -119,6 +123,9 @@ final readonly class PendingFlow
             'started_at' => $this->startedAt,
             'scope' => $this->scope,
             'requirement' => $this->requirement?->toArray(),
+            // Only OpenID Connect flows carry these keys, so every other entry is unchanged.
+            ...($this->nonce === null ? [] : ['nonce' => $this->nonce]),
+            ...($this->authTimeOptional ? ['auth_time_optional' => true] : []),
         ];
     }
 
@@ -150,6 +157,12 @@ final readonly class PendingFlow
             return null;
         }
 
+        $nonce = $binding['nonce'] ?? null;
+        $authTimeOptional = $binding['auth_time_optional'] ?? false;
+        if (($nonce !== null && (! is_string($nonce) || $nonce === '')) || ! is_bool($authTimeOptional)) {
+            return null;
+        }
+
         // A requirement that can't be read must not turn into no requirement.
         $requirement = AuthenticationRequirement::fromArray($binding['requirement'] ?? null);
         if (($binding['requirement'] ?? null) !== null && $requirement === null) {
@@ -171,6 +184,8 @@ final readonly class PendingFlow
             identityNamespace: $binding['identity_namespace'] ?? IdentityNamespace::LEGACY,
             guest: $guest,
             reauthentication: $reauthentication,
+            nonce: $nonce,
+            authTimeOptional: $authTimeOptional,
         );
     }
 

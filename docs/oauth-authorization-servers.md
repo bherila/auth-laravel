@@ -40,9 +40,10 @@ it was sent to, and RFC 9207 `iss` is checked before any code is exchanged.
 | `resource` | none | Sent as `resource` on the authorization request, the code exchange and every refresh. Any absolute URI without a fragment (RFC 8707), for example `https://svc.example.com/api/v1` or `urn:example:payments`. |
 | `authorization_response_iss` | `advertised` | `required`: refuse a response without `iss`. `advertised`: require it when the metadata at the issuer advertises `authorization_response_iss_parameter_supported`. `when_present`: only check it when sent. A present `iss` is always checked. |
 | `base_url` | `issuer` | Where the paths below are appended. |
-| `authorize_path`, `token_path` | `/oauth/authorize`, `/oauth/token` | |
+| `authorize_path`, `token_path` | `/oauth/authorize`, `/oauth/token` | A path on `base_url`, or an absolute `https` URL of its own (no credentials, query or fragment). |
 | `identity_path` | none | Only for `identityFromCallback()` on this server. |
 | `provider` | the key | The provider name an `OAuthIdentity` from this server carries. |
+| `claims_source`, `jwks_path`, `merge_userinfo`, `id_token_signing_alg_values`, `id_token_leeway`, `forced_sign_in` | | OpenID Connect providers only: see [OpenID Connect providers](#openid-connect-providers). |
 
 `default` is the sign-in provider's name and cannot be used as a server key. Names are
 letters, digits, `_` and `-`, up to 64 characters; an all-digit name such as `1` works too.
@@ -311,7 +312,9 @@ application unless every check passes:
 
 The code is then exchanged at the configured token endpoint with the flow's verifier, callback
 and resource. A refusal, or a response without a bearer `access_token`, is an
-`OAuthTokenRequestFailed` (a 502).
+`OAuthTokenRequestFailed` (a 502). For an [OpenID Connect provider](#openid-connect-providers),
+the token response's `id_token` is then validated, and a missing or refused one is
+`id_token_invalid` (a 403), before any identity is read.
 
 Several named flows (to different servers, or in several tabs) can be pending independently
 until their cache TTL expires; session saves do not overwrite them.
@@ -465,6 +468,152 @@ limit. The callback is not throttled here: keep a route throttle on it.
 
 OIDC ID tokens are not validated here. The identity comes from the server's identity endpoint
 over the configured HTTPS base URL, as for the sign-in provider.
+
+## OpenID Connect providers
+
+A named server can be a standard OpenID Connect provider rather than an Auth Manager: its
+endpoints live on several hosts, and the identity is the signed `id_token` from its token
+response. Everything here is opt-in per server. A server without `claims_source: id_token`
+behaves exactly as before: no `nonce`, no key set, identity from `identity_path`.
+
+### Save the provider: discovery, once
+
+```php
+use BWH\Auth\OAuth\OpenIdDiscovery;
+use BWH\Auth\OAuth\OpenIdDiscoveryFailed;
+
+try {
+    $pinned = OpenIdDiscovery::discover($issuer, $transport); // optional OAuthHttpTransport
+} catch (OpenIdDiscoveryFailed $failed) {
+    return back()->withErrors(['issuer' => $failed->getMessage()]); // fixed, safe to show
+}
+
+$provider->settings = $pinned + [
+    'client_id' => $clientId,
+    'client_secret' => $clientSecret,           // store encrypted
+    'redirect_uri' => route('sign-in.callback', $provider),
+    'scope' => 'openid email profile',
+];
+```
+
+`discover()` reads `{issuer}/.well-known/openid-configuration` and refuses a document that
+does not name exactly that issuer, lacks the `code` response type, lists PKCE methods without
+`S256`, signs `id_token`s with no algorithm this client verifies, or has an endpoint that is
+not an absolute `https` URL. It returns the settings to store with the provider:
+
+```php
+[
+    'issuer' => 'https://idp.example.com',
+    'authorize_path' => 'https://login.idp.example.com/authorize',
+    'token_path' => 'https://token.idp.example.com/token',
+    'jwks_path' => 'https://keys.idp.example.com/jwks',
+    'claims_source' => 'id_token',
+    'id_token_signing_alg_values' => ['RS256'],
+    'authorization_response_iss' => 'required',   // or 'when_present' when not advertised
+    'identity_path' => 'https://idp.example.com/userinfo',     // when published
+    'end_session_path' => 'https://idp.example.com/logout',    // when published
+]
+```
+
+The answer is pinned: a flow never reads discovery again, so a provider that later stops
+answering, or answers differently, cannot remove a check. Discover again only when an
+administrator saves the provider again. Use the stored settings with
+`forServerSettings($name, $settings)`, or put them under `oauth_client.servers.<name>`.
+
+### Settings
+
+| Key | Default | Meaning |
+|---|---|---|
+| `claims_source` | `identity_path` | `identity_path`: today's identity endpoint. `id_token`: the validated `id_token`. Requires `openid` in `scope`. |
+| `jwks_path` | required for `id_token` | The provider's JWK Set: an absolute URL, or a path on `base_url`. |
+| `id_token_signing_alg_values` | `['RS256']` | Allowed `alg` values: `RS256`, `RS384`, `RS512`, `ES256`, `ES384`. `none` and HMAC are a 503. |
+| `id_token_leeway` | `60` | Seconds of clock difference allowed for `exp`, `iat` and `nbf`, 0 to 300. |
+| `merge_userinfo` | `false` | Also read `identity_path` (userinfo) with the access token, to fill claims the `id_token` left out. |
+| `forced_sign_in` | `prompt=login`, `auth_time` required | How a forced sign-in is asked for; see below. Any server may set it. |
+
+`oauth_client.jwks_cache_seconds` (3600) is how long a fetched key set is kept.
+
+### What is checked
+
+The authorization request carries a random `nonce`, recorded with the pending flow next to
+`state` and the PKCE verifier. Every check in [What is checked, in order](#what-is-checked-in-order)
+still runs first, RFC 9207 `iss` included, before the code is exchanged. A flow started while
+the server was an OpenID Connect provider completes only while it still is one, and the other
+way round (`server_mismatch`).
+
+After the exchange, the token response's `id_token` must (OpenID Connect Core §3.1.3.7):
+
+- be signed under an allowed algorithm by a key from the provider's key set, matched by `kid`
+  (a token without `kid` only when exactly one key fits). Keys the token names (`jku`, `jwk`,
+  `x5u`, `x5c`) are never used, and a `crit` header is refused;
+- name the pinned issuer in `iss`, exactly;
+- have `aud` equal to this client's `client_id` (alone, as a string or a one-entry list), and
+  `azp`, when present, equal to it too;
+- have `exp` after, and `iat` (and `nbf`, when present) not after, now within the leeway;
+- carry the flow's `nonce`.
+
+Anything else is `OAuthCallbackRejected` with `id_token_invalid`. The key set is cached; a
+`kid` it does not hold gets one refetch, at most once a minute per key set however many
+callbacks ask, and the replacement set is used alone. A key set that cannot be read (with
+none cached, or on that refetch) is a 503, not a refusal.
+
+### The identity
+
+`sub`, `email` (required, valid), `name`, `email_verified`, `auth_time`, `amr` and `acr` are read
+from the claims. The identity endpoint's Auth Manager extensions (`apps`, `credential_version`,
+`recovery_epoch`, profile refresh) are not read from a token. With `merge_userinfo`, the userinfo
+answer only fills claims the token left out, its `sub` must equal the token's (a 502 otherwise),
+and its `email_verified` is used only together with the email it describes.
+
+`name` is optional for every server, an Auth Manager included: without one, or with a blank
+one, the email's local part stands in. It is never an empty string.
+
+### Forced sign-in
+
+`AuthenticationRequirement(forceLogin: true)` is sent as `prompt=login` and needs a fresh
+`auth_time` back. A provider that spells it differently, or never reports `auth_time`, declares
+that per server:
+
+```php
+'forced_sign_in' => [
+    'prompt' => 'login',          // or 'select_account', 'consent', a space-separated mix, or null to send none
+    'max_age_zero' => true,       // also send max_age=0, after which OpenID Connect requires auth_time
+    'require_auth_time' => true,  // false: accept a forced sign-in without auth_time
+],
+```
+
+With `require_auth_time` false, only a bare forced sign-in may come back without `auth_time`:
+a returned `auth_time` is still checked, and a requirement with `max_age` or `acr_values` still
+needs one. The choice is recorded with the pending flow, so changing it later does not relax a
+flow already started.
+
+### Testing without the network
+
+`BWH\Auth\Testing\OpenIdTestIssuer` is a local provider that signs `id_token`s. It answers its
+discovery document, key set, token and userinfo endpoints through `Http::fake()`, each on a
+host of its own, and refuses to run outside the `testing` and `local` environments.
+
+```php
+$issuer = OpenIdTestIssuer::fake();          // https://openid.example.test
+config(['bherila-auth.oauth_client.servers.idp' => $issuer->serverSettings([
+    'redirect_uri' => 'https://app.example.test/sign-in/idp/callback',
+])]);
+
+$location = $this->get('/sign-in/idp')->headers->get('Location');
+$callback = $issuer->authorize($location, ['email' => 'person@example.test']);
+$this->get('/sign-in/idp/callback?'.http_build_query($callback))->assertRedirect('/home');
+```
+
+`authorize()` takes claim and header overrides (a null value removes one), userinfo overrides,
+and a `tamper` callback that replaces the signed token, for testing refusals. `rotateKey()`
+publishes a new key under a new `kid`, and `keySetRequests()` counts key set fetches.
+
+### Not covered
+
+Client authentication is `client_secret` in the token request body; `private_key_jwt` is not
+supported yet. Provider-specific rules (for example a multi-tenant issuer template) belong in
+the application, which supplies the exact issuer to pin. An `id_token` in a refresh response is
+not read.
 
 ## Refresh
 

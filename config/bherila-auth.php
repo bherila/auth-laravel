@@ -118,14 +118,19 @@ return [
         'identity_namespace' => 'legacy',
         // How long an issuer's metadata answer is remembered ('advertised' only).
         'metadata_cache_seconds' => 3600,
+        // How long an OpenID Connect server's JWK Set is kept (claims_source 'id_token').
+        'jwks_cache_seconds' => 3600,
         // Further authorization servers this application calls APIs on for a person, by
         // name (not 'default', which is the sign-in provider above). Use
         // OAuthClient::forServer($name). Each needs its own redirect_uri, mounted at a
         // route that calls that server's client. Keys: issuer (required, exact), client_id,
         // client_secret, redirect_uri, scope, resource (RFC 8707, optional),
         // authorization_response_iss (default 'advertised'), provider (default: the name),
-        // base_url (default: issuer), authorize_path, token_path, identity_path (only for
-        // identityFromCallback()). See README "Several authorization servers".
+        // base_url (default: issuer), authorize_path, token_path (paths on base_url, or
+        // absolute URLs), identity_path (only for identityFromCallback()). OpenID Connect
+        // providers (opt-in): claims_source 'id_token', jwks_path, merge_userinfo,
+        // id_token_signing_alg_values, id_token_leeway, forced_sign_in; OpenIdDiscovery
+        // writes them. See docs/oauth-authorization-servers.md.
         'servers' => [],
     ],
 

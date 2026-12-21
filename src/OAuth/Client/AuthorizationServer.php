@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\OAuth\Client;
 
+use BWH\Auth\OAuth\OpenIdDiscovery;
 use Illuminate\Support\Str;
 use SensitiveParameter;
 
@@ -15,7 +16,13 @@ use SensitiveParameter;
  * half-configured deploy is an outage, not something to guess around.
  *
  * Every endpoint is built from these settings. Nothing an authorization response or a
- * metadata document says changes where a code, token or person is sent.
+ * metadata document says changes where a code, token or person is sent. An endpoint is a
+ * path on `base_url` (an Auth Manager upstream) or an absolute URL of its own, so an OpenID
+ * Connect provider whose endpoints live on several hosts can be described too
+ * ({@see OpenIdDiscovery} writes such settings once, when a provider is saved).
+ *
+ * Every OpenID Connect behaviour is opt-in per server (`claims_source` `id_token`); a server
+ * without it behaves exactly as before.
  *
  * @internal
  */
@@ -28,6 +35,24 @@ final class AuthorizationServer
     public const string ISS_ADVERTISED = 'advertised';
 
     public const string ISS_WHEN_PRESENT = 'when_present';
+
+    /** The identity is read from the identity endpoint with the access token (Auth Manager). */
+    public const string CLAIMS_IDENTITY_PATH = 'identity_path';
+
+    /** The identity is the validated OpenID Connect `id_token` from the token response. */
+    public const string CLAIMS_ID_TOKEN = 'id_token';
+
+    /**
+     * Asymmetric `id_token` signature algorithms this client can verify. `none` and the
+     * HMAC algorithms are never accepted: a shared client secret is not a signing key.
+     */
+    public const array SUPPORTED_ID_TOKEN_ALGORITHMS = ['RS256', 'RS384', 'RS512', 'ES256', 'ES384'];
+
+    /** Default allowed clock difference, in seconds, for `exp`, `iat` and `nbf`. */
+    private const int DEFAULT_ID_TOKEN_LEEWAY = 60;
+
+    /** The most leeway a server may be given. */
+    private const int MAX_ID_TOKEN_LEEWAY = 300;
 
     private const array NAMED_DEFAULTS = [
         'authorize_path' => '/oauth/authorize',
@@ -131,9 +156,98 @@ final class AuthorizationServer
         return $value;
     }
 
+    /**
+     * An endpoint: the setting's absolute URL, or its path on `base_url`.
+     *
+     * An absolute URL must be `https` (or loopback `http` in the local and testing
+     * environments), without credentials, query or fragment: the same rules as an issuer.
+     */
     public function endpoint(string $pathKey): string
     {
-        return $this->value('base_url').'/'.ltrim($this->value($pathKey), '/');
+        $value = $this->value($pathKey);
+        if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]*://#', $value) === 1) {
+            abort_unless(self::validIssuer($value), 503, 'OAuth is not configured.');
+
+            return $value;
+        }
+
+        return $this->value('base_url').'/'.ltrim($value, '/');
+    }
+
+    /** Where the identity comes from: one of the CLAIMS_* constants. `identity_path` unless set. */
+    public function claimsSource(): string
+    {
+        $source = $this->settings['claims_source'] ?? self::CLAIMS_IDENTITY_PATH;
+        abort_unless(in_array($source, [self::CLAIMS_IDENTITY_PATH, self::CLAIMS_ID_TOKEN], true), 503, 'OAuth is not configured.');
+
+        if ($source === self::CLAIMS_ID_TOKEN) {
+            // An OpenID Connect request without `openid` gets no id_token back.
+            abort_unless(in_array('openid', explode(' ', $this->value('scope')), true), 503, 'OAuth is not configured.');
+        }
+
+        return $source;
+    }
+
+    /** Whether this server's identity is a validated `id_token`, and its requests carry a `nonce`. */
+    public function usesIdToken(): bool
+    {
+        return $this->claimsSource() === self::CLAIMS_ID_TOKEN;
+    }
+
+    /**
+     * Whether an `id_token` identity is completed from the identity endpoint (OpenID Connect
+     * userinfo). Its claims only fill what the `id_token` left out, and its `sub` must be
+     * the `id_token`'s.
+     */
+    public function mergesUserinfo(): bool
+    {
+        $merge = $this->settings['merge_userinfo'] ?? false;
+        abort_unless(is_bool($merge), 503, 'OAuth is not configured.');
+
+        return $merge && $this->usesIdToken();
+    }
+
+    /** The JSON Web Key Set the `id_token` signatures are checked against. */
+    public function jwksUri(): string
+    {
+        return $this->endpoint('jwks_path');
+    }
+
+    /**
+     * The `alg` values an `id_token` may use: `id_token_signing_alg_values`, default RS256.
+     *
+     * @return non-empty-list<string>
+     */
+    public function idTokenAlgorithms(): array
+    {
+        $algorithms = $this->settings['id_token_signing_alg_values'] ?? ['RS256'];
+        abort_unless(
+            is_array($algorithms) && $algorithms !== [] && array_is_list($algorithms)
+            && array_diff($algorithms, self::SUPPORTED_ID_TOKEN_ALGORITHMS) === []
+            && array_filter($algorithms, 'is_string') === $algorithms,
+            503,
+            'OAuth is not configured.',
+        );
+
+        return array_values(array_unique($algorithms));
+    }
+
+    /** Allowed clock difference for an `id_token`'s times: `id_token_leeway`, 0 to 300 seconds. */
+    public function idTokenLeeway(): int
+    {
+        $leeway = $this->settings['id_token_leeway'] ?? self::DEFAULT_ID_TOKEN_LEEWAY;
+        abort_unless(is_int($leeway) && $leeway >= 0 && $leeway <= self::MAX_ID_TOKEN_LEEWAY, 503, 'OAuth is not configured.');
+
+        return $leeway;
+    }
+
+    /** How this server is asked for a forced sign-in, and what it must return: `forced_sign_in`. */
+    public function forcedSignIn(): ForcedSignIn
+    {
+        $forced = ForcedSignIn::fromSettings($this->settings['forced_sign_in'] ?? null);
+        abort_unless($forced !== null, 503, 'OAuth is not configured.');
+
+        return $forced;
     }
 
     /**
