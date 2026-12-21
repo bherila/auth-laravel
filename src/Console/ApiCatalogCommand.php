@@ -3,6 +3,7 @@
 namespace BWH\Auth\Console;
 
 use BWH\Auth\OAuth\Api\ApiCatalogFragment;
+use BWH\Auth\OAuth\Api\ProviderApi;
 use Illuminate\Console\Command;
 use RuntimeException;
 
@@ -18,6 +19,10 @@ final class ApiCatalogCommand extends Command
 
     public function handle(): int
     {
+        // First, so it is seen whatever the comparison finds. It never changes the exit code.
+        if ($this->option('check') && ($warning = ProviderApi::eligibilityWarning()) !== null) {
+            $this->warn($warning);
+        }
         try {
             $fragment = ApiCatalogFragment::generate($this->option('generated-from') ?: null);
         } catch (RuntimeException $error) {

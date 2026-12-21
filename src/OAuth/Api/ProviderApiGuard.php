@@ -47,26 +47,42 @@ final class ProviderApiGuard implements Guard
     /** The fallback guard, when it resolved its user for this request on our behalf. */
     private ?Guard $asked = null;
 
+    /** Why the token could not be checked: a later read must not turn that into "no user". */
+    private ProviderApiUnavailable|ProviderApiRateLimited|null $unchecked = null;
+
     /** @param  Closure(): ?Guard  $fallback */
     public function __construct(private Request $request, private Closure $fallback) {}
 
+    /** @throws ProviderApiUnavailable|ProviderApiRateLimited when the token could not be checked */
     public function user(): ?Authenticatable
     {
+        if ($this->user === null && $this->unchecked !== null) {
+            throw $this->unchecked;
+        }
         if ($this->user !== null || $this->resolved) {
             return $this->user;
         }
         $this->resolved = true;
         $this->explicit = false;
 
+        try {
+            return $this->user = $this->resolveUser();
+        } catch (ProviderApiUnavailable|ProviderApiRateLimited $unchecked) {
+            throw $this->unchecked = $unchecked;
+        }
+    }
+
+    private function resolveUser(): ?Authenticatable
+    {
         $token = $this->request->bearerToken();
         if (is_string($token) && self::isPersonalToken($token)) {
-            return $this->user = $this->personalUser($token);
+            return $this->personalUser($token);
         }
         if (! is_string($token) || ! self::isProviderToken($token)) {
-            return $this->user = $this->fallbackUser();
+            return $this->fallbackUser();
         }
 
-        return $this->user = $this->providerUser($token);
+        return $this->providerUser($token);
     }
 
     /** Stateless: there are no credentials to validate apart from the request's token. */
@@ -99,6 +115,7 @@ final class ProviderApiGuard implements Guard
             $this->asked->forgetUser();
         }
         $this->asked = null;
+        $this->unchecked = null;
 
         return $this;
     }

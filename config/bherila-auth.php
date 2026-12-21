@@ -528,7 +528,8 @@ return [
         'sensitive_scopes' => env('BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES', ''),
         // Also ask the application's own ApiEligibility handler on those operations and on every
         // personal-token call. Needs the handler bound and `catalog.api` set; without them, or when the
-        // handler fails, such calls are refused with 503.
+        // handler fails, such calls are refused with 503. Off, someone suspended only in this application
+        // keeps using a personal token until it expires, even with the handler bound.
         'check_eligibility' => (bool) env('BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY', false),
         // Scopes only a connection may carry: a personal token naming one, or presented to a
         // resource whose ceiling holds one, is refused.
@@ -544,8 +545,8 @@ return [
             'path' => 'provider-api-catalog.json',
         ],
         // Opaque `amp_` personal tokens, validated by introspection (60 seconds active, 10 inactive).
-        // Unknown or inactive tokens are limited per client address before they reach the provider.
-        // Over the limit a token not already checked gets a retryable 429.
+        // Unknown or inactive tokens are limited per client address before they reach the provider;
+        // past the limit, a token without a cached answer is refused with 429 and `Retry-After`.
         'personal_tokens' => [
             'enabled' => (bool) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS', false),
             'unknown_per_minute' => (int) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE', 20),

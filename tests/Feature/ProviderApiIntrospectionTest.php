@@ -10,6 +10,7 @@ use BWH\Auth\OAuth\Credentials\ScopePresentation;
 use BWH\Auth\Testing\ProviderApiTestIssuer;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Closure;
 use Illuminate\Cache\NullStore;
 use Illuminate\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
@@ -17,12 +18,15 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
 use Mockery;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 
 final class ProviderApiIntrospectionTest extends TestCase
 {
@@ -38,7 +42,7 @@ final class ProviderApiIntrospectionTest extends TestCase
 
     private User $user;
 
-    /** @var array<string, mixed>|\Closure */
+    /** @var array<string, mixed>|Closure */
     private mixed $answer = ['active' => false];
 
     protected function defineEnvironment($app): void
@@ -230,6 +234,14 @@ final class ProviderApiIntrospectionTest extends TestCase
                 ->assertExactJson(['error' => 'rate_limited'])->assertHeader('Retry-After', '45')
                 ->assertHeaderContains('Cache-Control', 'no-store')->assertHeaderMissing('WWW-Authenticate');
         }
+        // Past the limit nobody has checked the token, so a valid one is not called invalid, and
+        // a valid and an unknown one get the same answer.
+        $this->answer = $this->personal();
+        Exceptions::fake();
+        foreach ([self::PERSONAL, 'amp_'.str_repeat('z', 48)] as $token) {
+            $this->assertRateLimited($this->withToken($token)->getJson('/rest/read'));
+        }
+        Exceptions::assertNothingReported();
         Http::assertSentCount(20);
 
         $this->travel(61)->seconds();
@@ -324,5 +336,50 @@ final class ProviderApiIntrospectionTest extends TestCase
     private function limit(): string
     {
         return 'provider-api-personal:'.hash('sha256', ProviderApiTestIssuer::DEFAULT_ISSUER).':127.0.0.1';
+    }
+
+    public function test_the_rate_limit_answer_survives_optional_authentication(): void
+    {
+        config(['auth.defaults.guard' => 'agent', 'bherila-auth.provider_api.personal_tokens.unknown_per_minute' => 1]);
+        $resource = ExpectOAuthResource::class.':rest';
+        Route::get('/rest/optional', fn (Request $request) => ['user' => $request->user()?->email])->middleware($resource);
+        Route::get('/rest/scopes-only', fn () => ['ok' => true])->middleware([$resource, RequireScopes::class.':records:read']);
+        // Something ahead of the scope check reads the user and ignores the failure.
+        Route::get('/rest/swallowed', fn () => ['ok' => true])->middleware([$resource, ReadsUserAndIgnoresFailure::class, RequireScopes::class.':records:read']);
+
+        $this->getJson('/rest/optional')->assertOk()->assertJson(['user' => null]);
+        $this->withToken('amp_'.str_repeat('y', 48))->getJson('/rest/optional')->assertOk()->assertJson(['user' => null]);
+        $this->answer = $this->personal();
+        foreach (['/rest/optional', '/rest/scopes-only', '/rest/swallowed'] as $path) {
+            $this->assertRateLimited($this->withToken(self::PERSONAL)->getJson($path));
+        }
+        Http::assertSentCount(1);
+
+        // A token already answered for is not limited, and an outage is repeated the same way.
+        $this->travel(61)->seconds();
+        $this->withToken(self::PERSONAL)->getJson('/rest/swallowed')->assertOk();
+        $this->answer = ['active' => false];
+        $this->withToken('amp_'.str_repeat('w', 48))->getJson('/rest/swallowed')->assertUnauthorized();
+        $this->withToken(self::PERSONAL)->getJson('/rest/swallowed')->assertOk();
+        config(['bherila-auth.provider_api.introspection.client_secret' => null]);
+        $this->withToken(self::PERSONAL)->getJson('/rest/swallowed')->assertStatus(503);
+    }
+
+    private function assertRateLimited(TestResponse $response): void
+    {
+        $response->assertStatus(429)->assertExactJson(['error' => 'rate_limited'])
+            ->assertHeaderContains('Cache-Control', 'no-store')->assertHeaderMissing('WWW-Authenticate');
+        $retryAfter = (int) $response->headers->get('Retry-After');
+        $this->assertTrue($retryAfter >= 1 && $retryAfter <= 60, 'Retry-After: '.$retryAfter);
+    }
+}
+
+final class ReadsUserAndIgnoresFailure
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        rescue(fn () => $request->user(), report: false);
+
+        return $next($request);
     }
 }

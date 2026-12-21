@@ -7,12 +7,14 @@ use Illuminate\Http\JsonResponse;
 use RuntimeException;
 
 /**
- * This address has presented too many unknown personal tokens this minute, so the provider was not
- * asked about this one. A 429, not a 401: the token may be valid, and a client that sees 401
- * discards it.
+ * The client address presented too many unknown personal tokens, so this one was not checked. A
+ * 429, not a 401: the token may be valid, and a client that sees 401 discards it. The answer
+ * depends on the address alone and says nothing about the token. Not reported, or whoever sends
+ * the unknown tokens would fill the application's error log.
  */
 final class ProviderApiRateLimited extends RuntimeException implements ShouldntReport
 {
+    /** @param  int  $retryAfter  seconds until the address may present another unknown token */
     public function __construct(public readonly int $retryAfter)
     {
         parent::__construct('Too many unknown API tokens from this address.');

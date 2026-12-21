@@ -6,14 +6,16 @@ the first entry here is in the git history.
 
 ## Unreleased
 
-- **Before upgrading**, if the application accepts provider tokens
-  (`provider_api.enabled`) and its bound `ScopePresentation` has a group marked
-  `sensitive`: configure `provider_api.introspection` first
-  (`BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID` and `_CLIENT_SECRET`, from
-  the provider's `auth-manager:apis:introspection-credential`). Every scope in
-  such a group now counts as sensitive, with no other setting, so without the
-  credential the `RequireScopes` routes that require one answer provider tokens
-  with 503.
+- **Before upgrading:** an application that has `provider_api.enabled` on, uses
+  `RequireScopes`, and binds a `ScopePresentation` with a sensitive group must first
+  set up its introspection credential. Get it from the provider
+  (`auth-manager:apis:introspection-credential`) and set
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID` and
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_SECRET`. Without it, routes that
+  require a scope of a sensitive group start answering 503 to provider tokens after
+  the upgrade. `ScopeGroup`'s `sensitive` flag was presentation only until now.
+  Sessions and Passport tokens are not affected, nor are applications with
+  `provider_api.enabled` off.
 - Operations that require a sensitive scope (`provider_api.sensitive_scopes`,
   or a sensitive group of the bound `ScopePresentation`) check a provider
   token's current status: `RequireScopes` introspects it with the API's
@@ -26,8 +28,10 @@ the first entry here is in the git history.
   the `provider-api` guard introspects them (60 seconds cached when active, 10
   when not), refuses connection scopes and resources that admit one, compares
   `aud` and `resource` with the route's resource, and limits unknown tokens per
-  client address before they reach the provider. Over the limit the answer is a
-  429 `rate_limited` with `Retry-After`, never a 401.
+  client address before they reach the provider. An address past that limit gets
+  429 `rate_limited` with `Retry-After`, not a 401: the token has not been checked.
+- The `provider-api` guard repeats a 503 or 429 when its user is read again in the
+  same request. The second read used to answer "no user", which became a 401.
 - The `provider-api` guard keeps a user set with `setUser()` across requests, so
   `actingAs()` and `Passport::actingAs()` work in tests. A user resolved from a
   token is still dropped when the request changes, now in the fallback guard too.
@@ -57,7 +61,10 @@ the first entry here is in the git history.
   off) asks the same handler on every personal-token call and on operations
   requiring a sensitive scope, in `ProviderTokenStatus::allows()` and so in
   `RequireScopes`. A withheld scope is a 403 `account_not_eligible`, or
-  `account_not_provisioned`; a check that cannot be made is a 503.
+  `account_not_provisioned`; a check that cannot be made is a 503. While it is off,
+  someone suspended only in the application keeps using a personal token until it
+  expires, even with a handler bound. `bherila-auth:api-catalog --check` and
+  `bherila-auth:api-catalog:verify` warn about that combination without failing.
 - `BWH\Auth\Testing\AssertsApiEligibility` checks an application's handler through
   the real endpoint.
 - Applications that publish `config/bherila-auth.php` add
