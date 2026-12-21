@@ -6,6 +6,14 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- **Fix:** a blank or `0` `BHERILA_AUTH_AUDIT_RETENTION_DAYS` deleted every auth audit row on the
+  next prune. Only a whole number of days, 1 or more, now turns retention on.
+- `audit.anonymize_after_days` (`BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS`, off by default) clears the
+  email, network address, browser and session from older auth audit rows and keeps the rows.
+  `bherila-auth:prune-audit-log` applies it. An application with a published config adds the line.
+- `Contracts\AuthAuditRetention` is what that command uses, and an application can bind its own.
+  Its `erasePerson()` clears a deleted person's details from the log; call it where accounts are
+  deleted. See [Retention](README.md#retention).
 - Named authorization servers can be OpenID Connect providers, opt-in per server
   (`claims_source: id_token`). Their requests carry a `nonce` bound to the pending
   flow, and the token response's `id_token` is validated before the identity is

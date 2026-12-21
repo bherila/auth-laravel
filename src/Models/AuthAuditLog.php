@@ -4,6 +4,7 @@ namespace BWH\Auth\Models;
 
 use BWH\Auth\Casts\BinaryIpAddressCast;
 use BWH\Auth\Services\DatabaseAuthAuditLogger;
+use BWH\Auth\Support\RetentionDays;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -152,17 +153,17 @@ class AuthAuditLog extends Model
      * Rows eligible for pruning by `model:prune`.
      *
      * Returns a query matching nothing unless `bherila-auth.audit.retention_days`
-     * is configured, so retention is OFF by default and never deletes audit data
+     * is a whole number of days, 1 or more, so retention is OFF by default and never deletes audit data
      * for apps that rely on indefinite retention.
      */
     public function prunable(): Builder
     {
-        $days = config('bherila-auth.audit.retention_days');
+        $days = RetentionDays::config('bherila-auth.audit.retention_days');
 
         if ($days === null) {
             return static::query()->whereRaw('1 = 0');
         }
 
-        return static::query()->where('created_at', '<', now()->subDays((int) $days));
+        return static::query()->where('created_at', '<', now()->subDays($days));
     }
 }
