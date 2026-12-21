@@ -4,6 +4,12 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- Audit log anonymization, off by default. `BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS` and the
+  daily `bherila-auth:anonymize-audit-log` command strip email, IP address, browser and session
+  ID from older rows and keep the events. See [Anonymization](README.md#anonymization).
+
 ## v0.34.11 - 2026-12-21
 
 - Named authorization servers can be OpenID Connect providers, opt-in per server

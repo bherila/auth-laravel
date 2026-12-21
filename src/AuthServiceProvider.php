@@ -2,6 +2,7 @@
 
 namespace BWH\Auth;
 
+use BWH\Auth\Console\AnonymizeAuthAuditLogCommand;
 use BWH\Auth\Console\BindOAuthSubjectCommand;
 use BWH\Auth\Console\CheckCloudflareRangesCommand;
 use BWH\Auth\Console\ConsumeIdentityTombstonesCommand;
@@ -273,7 +274,7 @@ class AuthServiceProvider extends ServiceProvider
         }
 
         if ($this->app->runningInConsole()) {
-            $this->commands([PruneAuthAuditLogCommand::class, PruneDelegatedAccessNoncesCommand::class, CheckCloudflareRangesCommand::class, PruneDynamicClientsCommand::class, PruneRefreshTokenFamiliesCommand::class, ForgetClientMetadataDocumentCommand::class]);
+            $this->commands([AnonymizeAuthAuditLogCommand::class, PruneAuthAuditLogCommand::class, PruneDelegatedAccessNoncesCommand::class, CheckCloudflareRangesCommand::class, PruneDynamicClientsCommand::class, PruneRefreshTokenFamiliesCommand::class, ForgetClientMetadataDocumentCommand::class]);
         }
 
         // Registered whether or not a handler is bound, so a scheduled run without one

@@ -6,9 +6,11 @@ use BWH\Auth\Casts\BinaryIpAddressCast;
 use BWH\Auth\Services\DatabaseAuthAuditLogger;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Arr;
 
 /**
  * Append-only audit record for authentication events.
@@ -78,6 +80,9 @@ class AuthAuditLog extends Model
     public const EVENT_OAUTH_CLIENT_METADATA_REJECTED = 'oauth_client_metadata_rejected';
 
     public const EVENT_OAUTH_CLIENT_METADATA_AUTHORIZED = 'oauth_client_metadata_authorized';
+
+    /** What {@see self::anonymizeAll()} clears. */
+    public const PERSONAL_COLUMNS = ['email', 'ip_address', 'user_agent', 'session_id'];
 
     /**
      * @var list<string>
@@ -176,7 +181,91 @@ class AuthAuditLog extends Model
      */
     public static function retentionDays(): ?int
     {
-        $days = config('bherila-auth.audit.retention_days');
+        return self::wholeDays(config('bherila-auth.audit.retention_days'));
+    }
+
+    /**
+     * How many days a row keeps its personal details, or null to keep them as long as the row.
+     * Read as strictly as {@see self::retentionDays()}: anything but a whole number of days from
+     * 1 through 36500 turns anonymization off.
+     */
+    public static function anonymizeAfterDays(): ?int
+    {
+        return self::wholeDays(config('bherila-auth.audit.anonymize_after_days'));
+    }
+
+    /**
+     * Rows past the anonymization age that still hold a personal detail. Matches nothing unless
+     * {@see self::anonymizeAfterDays()} is set.
+     *
+     * @return Builder<static>
+     */
+    public function anonymizable(): Builder
+    {
+        $days = self::anonymizeAfterDays();
+
+        if ($days === null) {
+            return static::query()->whereRaw('1 = 0');
+        }
+
+        return static::query()
+            ->where('created_at', '<', now()->subDays($days))
+            ->where(static function (Builder $query): void {
+                foreach (self::PERSONAL_COLUMNS as $column) {
+                    $query->orWhereNotNull($column);
+                }
+                foreach (self::personalMetadataKeys() as $key) {
+                    $query->orWhereNotNull('metadata->'.str_replace('.', '->', $key));
+                }
+            });
+    }
+
+    /**
+     * Strip the personal details from every {@see self::anonymizable()} row and keep the row: its
+     * id, event, time, outcome, reason, account ids and remaining metadata do not change.
+     *
+     * @param  int|null  $beforeId  leave rows with this id or a later one alone, for an application
+     *                              that must copy a row elsewhere first
+     * @return int rows changed
+     */
+    public function anonymizeAll(?int $beforeId = null): int
+    {
+        $keys = self::personalMetadataKeys();
+        $changed = 0;
+
+        $this->anonymizable()
+            ->when($beforeId !== null, static fn (Builder $query): Builder => $query->where('id', '<', $beforeId))
+            ->select(['id', 'metadata'])
+            ->chunkById(500, function (Collection $rows) use ($keys, &$changed): void {
+                // The base query leaves updated_at alone: the event itself did not change.
+                $changed += static::query()->whereKey($rows->modelKeys())->toBase()
+                    ->update(array_fill_keys(self::PERSONAL_COLUMNS, null));
+
+                foreach ($rows as $row) {
+                    $metadata = $row->metadata;
+                    if (! is_array($metadata) || ! Arr::hasAny($metadata, $keys)) {
+                        continue;
+                    }
+                    Arr::forget($metadata, $keys);
+                    static::query()->whereKey($row->getKey())->toBase()
+                        ->update(['metadata' => $metadata === [] ? null : json_encode($metadata, JSON_THROW_ON_ERROR)]);
+                }
+            });
+
+        return $changed;
+    }
+
+    /** @return list<string> */
+    private static function personalMetadataKeys(): array
+    {
+        return array_values(array_filter(
+            (array) config('bherila-auth.audit.anonymize_metadata_keys', []),
+            static fn (mixed $key): bool => is_string($key) && $key !== '',
+        ));
+    }
+
+    private static function wholeDays(mixed $days): ?int
+    {
         if (! is_int($days) && ! is_string($days)) {
             return null;
         }

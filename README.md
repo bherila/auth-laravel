@@ -1632,6 +1632,18 @@ You can also continue to use Laravel's built-in prune infrastructure if you pref
 Schedule::command('model:prune', ['--model' => [\BWH\Auth\Models\AuthAuditLog::class]])->daily();
 ```
 
+### Anonymization
+
+Set `BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS` to strip personal details from older rows and keep the events. It is **off by default** and independent of retention:
+
+```php
+$schedule->command('bherila-auth:anonymize-audit-log')->daily();
+```
+
+The command clears `email`, `ip_address`, `user_agent` and `session_id`, and removes the metadata keys listed in `bherila-auth.audit.anonymize_metadata_keys` (dot notation; `impersonation.actor_name` by default). The row, its event, time, outcome, `user_id`, `acting_user_id`, `acting_subject`, `reason` and other metadata stay, so while the account exists the row still points to it. List any metadata keys of your own that hold personal details, and keep them out of `reason`.
+
+Only a whole number of days from 1 through 36500 turns it on; anything else strips nothing, and the command prints a warning. Stripping cannot be undone. The login throttle counts recent rows by email and IP address, so keep the setting longer than `bherila-auth.throttle.decay_minutes`. An application that copies rows elsewhere first can call `(new AuthAuditLog)->anonymizeAll(beforeId: $id)` to leave the uncopied rows alone.
+
 > **Since 0.4.2.** The `bherila-auth:prune-audit-log` artisan command was added in 0.4.2.
 
 > **Since 0.2.0.** The audit-log table, default database logger, `BinaryIpAddressCast`, `ClientIp`, the `LogsAuthEvents` trait, read endpoints, retention, and the `loginSucceeded`/`loginFailed`/`loggedOut` contract methods were added in 0.2.0. The contract gained methods; implementations should extend `BWH\Auth\Services\AbstractAuthAuditLogger` (which provides no-op defaults) rather than implementing the interface directly.
