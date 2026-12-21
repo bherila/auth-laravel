@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\OAuth\Api;
 
+use BWH\Auth\OAuth\Credentials\ScopePresentation;
 use RuntimeException;
 
 /** Configuration of provider-issued API access tokens (`bherila-auth.provider_api`). */
@@ -50,6 +51,57 @@ final class ProviderApi
             config('bherila-auth.provider_api.pinned_jwks_file') ?: null,
             array_values(array_filter(array_map(trim(...), $revoked), static fn (string $kid): bool => $kid !== '')),
         );
+    }
+
+    /** This API's introspection client, or null when no credential is configured. */
+    public static function introspection(): ?ProviderTokenIntrospection
+    {
+        $id = config('bherila-auth.provider_api.introspection.client_id');
+        $secret = config('bherila-auth.provider_api.introspection.client_secret');
+        if (! is_string($id) || $id === '' || ! is_string($secret) || $secret === '') {
+            return null;
+        }
+        $issuer = self::issuer();
+        $endpoint = config('bherila-auth.provider_api.introspection.endpoint');
+
+        return new ProviderTokenIntrospection(
+            $issuer,
+            is_string($endpoint) && $endpoint !== '' ? $endpoint : rtrim($issuer, '/').'/oauth/agents/introspect',
+            $id,
+            $secret,
+        );
+    }
+
+    /**
+     * Scopes whose operations check the token's current status: `provider_api.sensitive_scopes`
+     * and every scope in a sensitive group of the application's ScopePresentation.
+     *
+     * @return list<string>
+     */
+    public static function sensitiveScopes(): array
+    {
+        $configured = config('bherila-auth.provider_api.sensitive_scopes', []);
+        $scopes = is_string($configured) ? explode(',', $configured) : (array) $configured;
+        foreach (app(ScopePresentation::class)->groups() as $group) {
+            if ($group->sensitive) {
+                $scopes = [...$scopes, ...$group->scopes];
+            }
+        }
+
+        return array_values(array_unique(array_filter(array_map(trim(...), $scopes), static fn (string $scope): bool => $scope !== '')));
+    }
+
+    /**
+     * Scopes that only a connection may carry, never a personal token.
+     *
+     * @return list<string>
+     */
+    public static function connectionScopes(): array
+    {
+        $configured = config('bherila-auth.provider_api.connection_scopes', ['mcp:use']);
+        $scopes = is_string($configured) ? explode(',', $configured) : (array) $configured;
+
+        return array_values(array_filter(array_map(trim(...), $scopes), static fn (string $scope): bool => $scope !== ''));
     }
 
     public static function verifier(): ApiTokenVerifier

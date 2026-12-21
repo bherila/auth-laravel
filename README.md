@@ -900,6 +900,31 @@ already declares.
   A bearer request with no provider token and no session, such as a local
   Passport token, carries no authentication context. It gets the same challenge
   and never satisfies a step-up route.
+- **Current status for sensitive scopes.** A provider token is valid for its
+  five minutes without asking the provider, unless the operation requires a
+  sensitive scope. Name those in `BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES`
+  (comma-separated), or mark their group `sensitive` in the bound
+  `ScopePresentation`; both count. `RequireScopes` then introspects the token
+  with this API's credential (`BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID`
+  and `_CLIENT_SECRET`, from the provider's `auth-manager:apis:introspection-credential`)
+  and refuses it with 401 `invalid_token` unless the provider answers active for
+  the same token, subject, client and route resource. Answers are cached for
+  30 seconds by `jti`. An operation registry outside the routes calls
+  `ProviderTokenStatus::allows($request, $token, $scopes)` itself. A provider
+  that cannot answer (timeout, error, 429), or a missing credential, is a 503:
+  the check fails closed.
+- **Personal tokens.** With `BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS=true`, an
+  `amp_` bearer token is introspected rather than handed to the fallback. It is
+  accepted only for the route's resource (`aud` and `resource`), within its
+  ceiling, and never with a connection scope (`provider_api.connection_scopes`,
+  `mcp:use` by default) or on a resource whose ceiling holds one. Answers are
+  cached by the token's SHA-256: 60 seconds when active, 10 when not. Each client
+  address may present 20 unknown or inactive personal tokens a minute
+  (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`); beyond that they
+  are refused without asking the provider. The token on the request has
+  `personal` set and no `clientId()`. Personal tokens cannot step up: they carry
+  no authentication context. Check the account's own eligibility in the
+  application, since the provider never asks it during introspection.
 - **Outages.** Keys that cannot be read, with none cached, answer 503 with
   `Retry-After`, so clients keep their tokens.
 - **Challenges.** Render `OAuthProtectedResource::unauthenticated()` for

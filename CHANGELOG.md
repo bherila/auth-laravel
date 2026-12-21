@@ -6,6 +6,25 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- Operations that require a sensitive scope (`provider_api.sensitive_scopes`,
+  or a sensitive group of the bound `ScopePresentation`) check a provider
+  token's current status: `RequireScopes` introspects it with the API's
+  `provider_api.introspection` credential, caches the answer for 30 seconds by
+  `jti`, and refuses it with 401 `invalid_token` unless the provider answers
+  active for the same token, subject, client and resource. A provider that
+  cannot answer, or a missing credential, is a 503. Registries call
+  `ProviderTokenStatus::allows()`.
+- Provider personal tokens (`amp_`), behind `provider_api.personal_tokens.enabled`:
+  the `provider-api` guard introspects them (60 seconds cached when active, 10
+  when not), refuses connection scopes and resources that admit one, compares
+  `aud` and `resource` with the route's resource, and limits unknown tokens per
+  client address before they reach the provider.
+- `ProviderAccessToken::clientId()` returns null for a personal token, which
+  has `personal` set.
+- Applications that publish `config/bherila-auth.php` add
+  `provider_api.introspection`, `sensitive_scopes`, `connection_scopes` and
+  `personal_tokens`.
+
 - `RequireRecentAuthentication` accepts provider API tokens: it checks the
   token's own `auth_time`, `acr` and `amr` claims and answers an unsatisfied
   one with the RFC 9470 401 `insufficient_user_authentication`, carrying

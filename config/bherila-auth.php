@@ -506,6 +506,26 @@ return [
         // Discovery: protected-resource metadata names the provider as the authorization server.
         // Leave off during dual-accept; turn on when new connections should go to the provider.
         'advertise' => (bool) env('BHERILA_AUTH_PROVIDER_API_ADVERTISE', false),
+        // This API's introspection credential at the provider (auth-manager:apis:introspection-credential).
+        // Used for current-status checks and personal tokens; without it both are refused with 503.
+        // The endpoint defaults to the issuer's /oauth/agents/introspect.
+        'introspection' => [
+            'client_id' => env('BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID'),
+            'client_secret' => env('BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_SECRET'),
+            'endpoint' => env('BHERILA_AUTH_PROVIDER_API_INTROSPECTION_ENDPOINT'),
+        ],
+        // Scopes whose operations check the token's current status first (30-second cache, fail
+        // closed), beside every scope in a sensitive group of the bound ScopePresentation.
+        'sensitive_scopes' => env('BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES', ''),
+        // Scopes only a connection may carry: a personal token naming one, or presented to a
+        // resource whose ceiling holds one, is refused.
+        'connection_scopes' => ['mcp:use'],
+        // Opaque `amp_` personal tokens, validated by introspection (60 seconds active, 10 inactive).
+        // Unknown or inactive tokens are limited per client address before they reach the provider.
+        'personal_tokens' => [
+            'enabled' => (bool) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS', false),
+            'unknown_per_minute' => (int) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE', 20),
+        ],
     ],
 
     'identity_tombstones' => [

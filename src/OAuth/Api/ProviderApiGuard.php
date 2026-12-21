@@ -11,7 +11,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Lcobucci\JWT\Encoding\JoseEncoder;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -35,6 +37,8 @@ final class ProviderApiGuard implements Guard
 {
     use GuardHelpers;
 
+    public const PERSONAL_PREFIX = 'amp_';
+
     private bool $resolved = false;
 
     /** @param  Closure(): ?Guard  $fallback */
@@ -48,6 +52,9 @@ final class ProviderApiGuard implements Guard
         $this->resolved = true;
 
         $token = $this->request->bearerToken();
+        if (is_string($token) && self::isPersonalToken($token)) {
+            return $this->user = $this->personalUser($token);
+        }
         if (! is_string($token) || ! self::isProviderToken($token)) {
             return $this->user = ($this->fallback)()?->user();
         }
@@ -87,6 +94,60 @@ final class ProviderApiGuard implements Guard
             && in_array(strtolower($headers['typ']), ['at+jwt', 'application/at+jwt'], true);
     }
 
+    /** Whether a bearer token is a provider personal token this application accepts. */
+    public static function isPersonalToken(string $token): bool
+    {
+        return ProviderApi::enabled() && (bool) config('bherila-auth.provider_api.personal_tokens.enabled', false)
+            && str_starts_with($token, self::PERSONAL_PREFIX);
+    }
+
+    /**
+     * A personal token, checked by introspection: never a connection scope, never on a
+     * resource that admits one, only for the route's resource and within its ceiling.
+     */
+    private function personalUser(#[SensitiveParameter] string $token): ?Authenticatable
+    {
+        $expected = OAuthResourceIndicator::expectedFor($this->request);
+        if ($expected === null || strlen($token) > 128 || preg_match('/\A'.self::PERSONAL_PREFIX.'[A-Za-z0-9]{16,124}\z/', $token) !== 1) {
+            return null;
+        }
+        $ceiling = OAuthResourceIndicator::resources()[OAuthResourceIndicator::nameFor($expected)]['scopes'] ?? [];
+        $connection = ProviderApi::connectionScopes();
+        if ($ceiling === [] || array_intersect($ceiling, $connection)) {
+            return null;
+        }
+        $introspection = ProviderApi::introspection() ?? throw new ProviderApiUnavailable;
+
+        // Unknown or dead tokens are limited per address before they can reach the provider.
+        $limit = 'provider-api-personal:'.hash('sha256', $introspection->issuer).':'.$this->request->ip();
+        $budget = max(1, (int) config('bherila-auth.provider_api.personal_tokens.unknown_per_minute', 20));
+        $known = $introspection->knows($token);
+        if (! $known && RateLimiter::tooManyAttempts($limit, $budget)) {
+            return null;
+        }
+        $answer = $introspection->personal($token);
+        if ($answer === null) {
+            if (! $known) {
+                RateLimiter::hit($limit, 60);
+            }
+
+            return null;
+        }
+
+        $scope = $answer['scope'] ?? null;
+        $scopes = is_string($scope) && trim($scope) !== '' ? explode(' ', $scope) : null;
+        $now = now()->timestamp;
+        if ($scopes === null || array_diff($scopes, $ceiling) || array_intersect($scopes, [...$connection, 'identity:read', 'invitations:admit'])
+            || ($answer['iss'] ?? null) !== ProviderApi::issuer()
+            || ($answer['aud'] ?? null) !== $expected || ($answer['resource'] ?? null) !== $expected
+            || ! is_string($answer['sub'] ?? null) || $answer['sub'] === '' || ! is_string($answer['jti'] ?? null)
+            || ! is_int($answer['exp'] ?? null) || $answer['exp'] <= $now || ! is_int($answer['credential_version'] ?? null)) {
+            return null;
+        }
+
+        return $this->accountFor(array_intersect_key($answer, array_flip(['iss', 'sub', 'aud', 'scope', 'jti', 'iat', 'exp', 'credential_version'])), true);
+    }
+
     private function providerUser(string $token): ?Authenticatable
     {
         $expected = OAuthResourceIndicator::expectedFor($this->request);
@@ -105,6 +166,12 @@ final class ProviderApiGuard implements Guard
             return null;
         }
 
+        return $this->accountFor($claims, false);
+    }
+
+    /** @param  array<string, mixed>  $claims */
+    private function accountFor(array $claims, bool $personal): ?Authenticatable
+    {
         $accounts = RelyingPartyAccounts::configured();
         $account = $accounts->query()
             ->where($accounts->providerColumn(), ProviderApi::provider())
@@ -117,7 +184,7 @@ final class ProviderApiGuard implements Guard
             return null;
         }
 
-        $accessToken = ProviderAccessToken::fromClaims($claims);
+        $accessToken = ProviderAccessToken::fromClaims($claims, $personal);
         $accessToken->attachTo($this->request);
         if ($account instanceof Model && method_exists($account, 'withAccessToken')) {
             $account->withAccessToken($accessToken);
