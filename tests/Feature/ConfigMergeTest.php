@@ -83,6 +83,7 @@ class ConfigMergeTest extends TestCase
         $this->assertTrue(config('bherila-auth.passkeys.require_password_confirmation'));
         $this->assertTrue(config('bherila-auth.rate_limits.enabled'));
         $this->assertSame([60, 1], config('bherila-auth.rate_limits.two_factor_verify.ip'));
+        $this->assertSame([120, 1], config('bherila-auth.rate_limits.passkey_sign_in.ip'));
         $this->assertTrue(config('bherila-auth.sessions.end_other_sessions_on_password_change'));
         $this->assertTrue(config('bherila-auth.oauth_login.refuse_unverified_email'));
         $this->assertTrue(config('bherila-auth.routes.confirm_password'));

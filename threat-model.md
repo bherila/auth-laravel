@@ -1,6 +1,6 @@
 # Threat Model: bherila/auth-laravel
 
-_Last reviewed: 2026-09-04 for the v0.11.0 OAuth/MCP server foundation; Client ID Metadata Document rows revised 2026-12-10; OAuth client rows revised 2026-10-19 for several authorization servers and 2026-12-13 for guest sign-in and re-authentication through a named server; rate-limit, 2FA, password-confirmation, session and provider-email rows revised 2026-11-15 for v0.30.0, and the 2FA link-secret, password-reset ordering and passkey-confirmation rows later that day; break-glass sign-in link rows added 2026-12-04. Re-review after route, controller, OAuth client/server, or `web-auth/webauthn-lib` changes._
+_Last reviewed: 2026-09-04 for the v0.11.0 OAuth/MCP server foundation; Client ID Metadata Document rows revised 2026-12-10; OAuth client rows revised 2026-10-19 for several authorization servers and 2026-12-13 for guest sign-in and re-authentication through a named server; rate-limit, 2FA, password-confirmation, session and provider-email rows revised 2026-11-15 for v0.30.0, and the 2FA link-secret, password-reset ordering and passkey-confirmation rows later that day; break-glass sign-in link rows added 2026-12-04; passkey sign-in and client registration limits revised 2026-12-21. Re-review after route, controller, OAuth client/server, or `web-auth/webauthn-lib` changes._
 
 ## Scope
 
@@ -101,7 +101,7 @@ that returns an `OAuthProtectedResource` bearer challenge.
 - CSRF protection remains enabled for browser-originated state-changing requests.
 - Laravel sessions are protected with secure cookies, `SameSite` policy, and app-controlled session lifetime.
 - The consuming app has a correct `APP_URL` and passkey relying-party configuration for each deployed host.
-- The package rate-limits its own mail-sending and credential-checking routes with named limiters (`rate_limits`); the consuming app rate-limits its own auth endpoints (password login, registration, the OAuth callback) and the package's passkey assertion endpoints.
+- The package rate-limits its own mail-sending and credential-checking routes with named limiters (`rate_limits`); the consuming app rate-limits its own auth endpoints (password login, registration, the OAuth callback). The package's passkey sign-in endpoints are limited per IP by default; the app raises that limit if many people sign in from one address.
 - Laravel's limiter cache store is shared by every web worker, so a limit or a wrong-code count is not per process.
 - Apps whose session driver is not `database` enable Laravel's `authenticateSessions()` so a password change ends other sessions.
 - Users can access their configured email address for password reset and 2FA flows.
@@ -111,6 +111,7 @@ that returns an `OAuthProtectedResource` bearer challenge.
 | Threat | Risk | Package controls | Consumer requirements |
 | --- | --- | --- | --- |
 | Passkey phishing or credential replay | Attacker replays a captured assertion or tricks a user into authenticating to the wrong origin. | WebAuthn challenge verification, relying-party ID, allowed origins, credential ID lookup, signature validation, counter update. | Use HTTPS, configure `APP_URL`, configure allowed origins for all production hostnames, avoid wildcard origin assumptions. |
+| Passkey sign-in endpoint flooding | Anyone can call the options and assertion endpoints, each of which costs work or an audit row. | Both share a limiter, 120/min per IP (`rate_limits.passkey_sign_in`), and refuse in JSON with `Retry-After`. The database audit logger keeps at most 1364 characters of the presented credential id, the longest WebAuthn allows; the id used for the lookup is not cut. | Keep `rate_limits` on and the limiter cache store shared; configure trusted proxies so the address is the client's; bound the credential id in a custom `AuthAuditLogger` or `PasskeyLoginFailed` listener that stores it. |
 | Reuse of WebAuthn challenges | Stolen or repeated challenge could be reused. | Registration and login challenges are stored in session and pulled during verification. | Use secure session storage and avoid sharing sessions across untrusted domains. |
 | Cloned authenticator (counter rollback) | Attacker uses a cloned credential whose counter has not advanced past the stored value. | Counter validation is delegated to `web-auth/webauthn-lib`'s assertion checker; on success the new counter is stored. The package does not itself add a separate counter-regression check or alert on suspicious counter behavior. | Track which authenticators report counter `0` (always) vs. monotonic counters; for high-risk apps, surface counter-regression failures from the underlying library as audit events for review. |
 | Passkey registration CSRF | Attacker attempts to add their passkey to a victim account. | Registration routes are registered with `web` + `auth` middleware groups by the package's route file. | Keep CSRF middleware enabled and same-site cookies on; do not strip the package middleware groups when re-publishing routes. |
@@ -170,7 +171,7 @@ that returns an `OAuthProtectedResource` bearer challenge.
 These are gaps in package behavior that the threat table flags above. They are listed here so they remain visible until fixed in the package itself.
 
 - **Other sessions on non-`database` drivers end only with `authenticateSessions()`.** The package rotates the remember token and deletes database sessions on password change and reset, but cannot enumerate file, cookie, Redis or other sessions. An app on those drivers that has not enabled Laravel's session authentication keeps a hijacked session alive until it expires.
-- **Passkey sign-in and 2FA confirm/report endpoints carry no package limiter.** Their inputs are WebAuthn assertions or 64-character random tokens and link secrets, so they are not guessable, but the options endpoint can be called freely. Apps that see abuse limit them per IP.
+- **2FA confirm/report endpoints carry no package limiter.** Their inputs are 64-character random tokens and link secrets, so they are not guessable. Apps that see abuse limit them per IP.
 - **The wrong-code count and the limiters live in the cache.** A cache flush resets them, and an unshared (per-process) limiter store divides them by the number of workers.
 - **Client ID Metadata Documents are opt-in.** DCR remains the default compatibility mechanism. With the feature on, anonymous callers can make the server fetch public HTTPS URLs at a rate bounded by the caches and fetch budgets, DNS lookup time is bounded by the system resolver rather than the fetch deadline, and a compromised client host can change its own document (redirect URIs included) once the cached copy expires. `private_key_jwt` is not supported. See [docs/client-id-metadata-documents.md](docs/client-id-metadata-documents.md#threat-model).
 - **MCP protocol policy remains application-owned.** This package does not implement MCP transport, tool authorization, endpoint routing, or application-specific scope policy. Consumers must install the resource-aware Passport bindings and return the protected-resource challenge from their own endpoint.
@@ -200,7 +201,7 @@ These are gaps in package behavior that the threat table flags above. They are l
 - Ensure all auth routes are HTTPS-only in production.
 - Ensure cookies are secure and same-site.
 - Keep CSRF middleware enabled for browser auth routes.
-- Keep `rate_limits` on (the package limits password reset, password change, password confirmation, 2FA verify/resend and credential issuance) and use a limiter cache store shared by every worker; add rate limiting to the app's own login and registration routes and, if needed, passkey options/auth.
+- Keep `rate_limits` on (the package limits password reset, password change, password confirmation, passkey sign-in, 2FA verify/resend and credential issuance) and use a limiter cache store shared by every worker; add rate limiting to the app's own login and registration routes.
 - Enable Laravel's `authenticateSessions()`, so a password change ends every other session whatever the session driver.
 - Keep `passkeys.require_password_confirmation` on and handle its 423 in the enrollment UI.
 - Override `AuthUserPolicy` for disabled users, email verification, tenant membership, and app-specific login rules.

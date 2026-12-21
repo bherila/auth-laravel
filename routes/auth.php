@@ -10,8 +10,9 @@ use BWH\Auth\Support\RateLimits;
 use BWH\Auth\Support\TwoFactorRoutes;
 use Illuminate\Support\Facades\Route;
 
-// Every route that sends mail or checks a credential carries its own named limiter
-// (BWH\Auth\Support\RateLimits, tuned by `bherila-auth.rate_limits`).
+// Every route that sends mail or checks a password, code or reset token carries its own named
+// limiter (BWH\Auth\Support\RateLimits, tuned by `bherila-auth.rate_limits`). The emailed
+// two-factor confirm and report links carry none: their secrets are 64 random characters.
 if (config('bherila-auth.routes.password_resets', true)) {
     Route::post('/auth/forgot-password', [PasswordResetController::class, 'sendResetLink'])
         ->middleware(RateLimits::middleware(RateLimits::FORGOT_PASSWORD));

@@ -25,5 +25,8 @@ Route::middleware(['auth', RequireActiveUser::class, NotImpersonating::class])->
     });
 });
 
-Route::post('/passkeys/auth/options', [PasskeyController::class, 'authOptions']);
-Route::post('/passkeys/auth', [PasskeyController::class, 'authenticate']);
+// Signing in: reachable by anyone, so limited per IP. Both requests count in one bucket.
+Route::middleware(RateLimits::middleware(RateLimits::PASSKEY_SIGN_IN))->group(function () {
+    Route::post('/passkeys/auth/options', [PasskeyController::class, 'authOptions']);
+    Route::post('/passkeys/auth', [PasskeyController::class, 'authenticate']);
+});

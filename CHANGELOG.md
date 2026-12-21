@@ -6,6 +6,14 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- Passkey sign-in (`POST /api/passkeys/auth/options` and `POST /api/passkeys/auth`) has its
+  own named limiter, `bherila-auth.passkey-sign-in`: 120 requests a minute per IP for the two
+  routes together, which is 60 sign-ins. The 429 is JSON whether or not the request asks for
+  JSON.
+  - It is on by default and reaches an application that published its config earlier. Tune it
+    under `rate_limits.passkey_sign_in.ip`; raise it where more people sign in from one
+    address, and `null` removes it. An application that already throttles these routes itself
+    can drop its own.
 - The database audit logger keeps at most 1364 characters of the credential id presented in a
   failed passkey sign-in, the longest a WebAuthn credential id can be in base64url. The id
   used to find the passkey is not cut.
