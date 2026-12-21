@@ -61,7 +61,7 @@ cannot select or broaden that resource:
 use BWH\Auth\Http\Controllers\OAuthTokenIntrospectionController;
 
 Route::post('/oauth/introspect', OAuthTokenIntrospectionController::class)
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,oauth-introspect');
 
 'oauth_server' => [
     // existing server configuration...
@@ -954,14 +954,14 @@ use BWH\Auth\OAuth\Server\AgentOAuthServer;
 'middleware' => AgentOAuthServer::passportMiddleware(),
 
 // routes/web.php (outside the web group: machine endpoints)
-AgentOAuthServer::routes([], 'throttle:10,60,agent-register');
+AgentOAuthServer::routes();
 ```
 
 | Setting | Value |
 |---|---|
 | Resource | `APP_URL/api/v1` (RFC 8707). An omitted `resource` is taken as this one; a different explicit resource is refused. |
 | PKCE | S256 required for every client |
-| Self-registration | `POST /oauth/register`, public clients only, ten registrations per hour in this example. The third throttle argument gives registration its own bucket. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
+| Self-registration | `POST /oauth/register`, public clients only, ten registrations per hour per caller by default (`throttle:10,60,agent-register`). Pass another throttle as the second argument of `routes()` to change it, and keep the third part, which gives registration its own bucket. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
 | Token endpoint auth methods advertised | `none`, `client_secret_basic`, `client_secret_post`. Confidential clients are only ones a person registers. |
 | Discovery routes | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/api/v1`. That's the only path whose `resource` matches, per RFC 9728. Point your MCP endpoint's `WWW-Authenticate resource_metadata` at it. A deployment mounted under a path must route the host-root well-known URL to the app. |
 | Kill switch | `OAUTH_SERVER_ENABLED` |

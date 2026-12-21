@@ -117,6 +117,29 @@ final class AgentOAuthServerPresetTest extends TestCase
             ->assertJsonPath('prompt_values_supported', ['login']);
     }
 
+    /** An unprefixed throttle shares one counter per caller with every other unprefixed one. */
+    public function test_client_registration_is_limited_in_its_own_bucket(): void
+    {
+        Route::get('/elsewhere', fn () => response()->json(['ok' => true]))->middleware('throttle:20,60');
+        foreach (range(1, 11) as $ignored) {
+            $this->getJson('/elsewhere')->assertOk();
+        }
+
+        $client = [
+            'client_name' => 'Generic connector',
+            'redirect_uris' => [self::REDIRECT],
+            'grant_types' => ['authorization_code', 'refresh_token'],
+            'response_types' => ['code'],
+            'token_endpoint_auth_method' => 'none',
+            'scope' => 'mcp:use',
+        ];
+        foreach (range(1, 10) as $ignored) {
+            $this->postJson('/oauth/register', $client)->assertCreated();
+        }
+        $this->postJson('/oauth/register', $client)->assertStatus(429);
+        $this->getJson('/elsewhere')->assertOk();
+    }
+
     /** RFC 9728: the document is served only where its `resource` matches the discovery URL. */
     public function test_protected_resource_metadata_is_served_only_at_the_matching_path(): void
     {

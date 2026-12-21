@@ -32,8 +32,8 @@ for an application that relies on the identity provider. It replaces the per-app
        }
    }
 
-   Route::get('/oauth/redirect', [OAuthLoginController::class, 'redirect'])->middleware('throttle:20,1');
-   Route::get('/oauth/callback', [OAuthLoginController::class, 'callback'])->middleware('throttle:20,1');
+   Route::get('/oauth/redirect', [OAuthLoginController::class, 'redirect'])->middleware('throttle:20,1,oauth-redirect');
+   Route::get('/oauth/callback', [OAuthLoginController::class, 'callback'])->middleware('throttle:20,1,oauth-callback');
    // Outside `auth`: a page left open past its session must still be able to sign out.
    Route::post('/logout', [OAuthLoginController::class, 'logout'])->name('logout');
    ```

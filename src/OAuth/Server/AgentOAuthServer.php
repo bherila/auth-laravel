@@ -179,8 +179,11 @@ final class AgentOAuthServer
      * group (no session or CSRF: these are called by machines).
      *
      * @param  list<class-string|string>  $protectedResourceMiddleware  e.g. a CORS policy for browser MCP clients
+     * @param  string  $registrationThrottle  Keep the third argument (a prefix) in a custom one: without
+     *                                        it, registration shares one counter per caller with every
+     *                                        other unprefixed throttle in the application
      */
-    public static function routes(array $protectedResourceMiddleware = [], string $registrationThrottle = 'throttle:10,60'): void
+    public static function routes(array $protectedResourceMiddleware = [], string $registrationThrottle = 'throttle:10,60,agent-register'): void
     {
         Route::withoutMiddleware(['web'])->middleware([EnsureOAuthServerEnabled::class, OAuthEndpointCors::class])->group(static function () use ($protectedResourceMiddleware, $registrationThrottle): void {
             // RFC 8414: an issuer with a path is discovered under that path too.

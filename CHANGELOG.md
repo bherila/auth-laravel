@@ -9,6 +9,12 @@ the first entry here is in the git history.
 - The database audit logger keeps at most 1364 characters of the credential id presented in a
   failed passkey sign-in, the longest a WebAuthn credential id can be in base64url. The id
   used to find the passkey is not cut.
+- `AgentOAuthServer::routes()` limits client registration in a bucket of its own by default
+  (`throttle:10,60,agent-register`). The limit is still ten an hour per caller, but other
+  unprefixed throttles in the application no longer count toward it, or it toward them. An
+  application that passes its own throttle is unaffected; give that one a prefix too.
+- The documented relying-party sign-in and token introspection routes name a throttle prefix.
+  Copy it into routes made from the earlier examples.
 
 ## v0.34.11 - 2026-12-21
 
