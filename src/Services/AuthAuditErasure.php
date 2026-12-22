@@ -43,28 +43,32 @@ class AuthAuditErasure
                     static fn (Builder $rows) => $rows->whereNull('user_id')->whereRaw('LOWER(email) = ?', [$email]),
                 ));
 
+            // Who was viewing as someone. Rows written before the column existed, and subjects too
+            // long for it, name them only in the metadata.
+            $actor = [...($hasSubject ? ['acting_subject'] : []), 'metadata->impersonation->actor_subject'];
+
             // Rows from the person's own browser. When someone else acted on the account, the
             // network details are that other person's and stay.
             $from = static fn (Builder $rows): Builder => $rows
-                ->where(static fn (Builder $rows) => $rows->where($about)->whereNull('acting_user_id')
-                    ->when($hasSubject, static fn (Builder $rows) => $rows->whereNull('acting_subject')))
+                ->where(static fn (Builder $rows) => $rows->where($about)->whereNull('acting_user_id')->whereNull($actor))
                 ->orWhere('acting_user_id', $userId)
-                ->when($hasSubject && (string) $subject !== '', static fn (Builder $rows) => $rows->orWhere('acting_subject', $subject));
+                ->when((string) $subject !== '', static fn (Builder $rows) => $rows->orWhereAny($actor, $subject));
 
-            $changed = [
-                ...AuthAuditLog::query()->where($from)->where(static function (Builder $rows): void {
-                    foreach (array_keys(self::NETWORK) as $column) {
-                        $rows->orWhereNotNull($column);
-                    }
-                })->pluck('id'),
-                ...AuthAuditLog::query()->where($about)->whereNotNull('email')->pluck('id'),
-            ];
+            // Choose the rows once, so one logged meanwhile is left whole and a second call finds it.
+            $emails = AuthAuditLog::query()->where($about)->whereNotNull('email')->pluck('id');
+            $networks = AuthAuditLog::query()->where($from)->where(static function (Builder $rows): void {
+                foreach (array_keys(self::NETWORK) as $column) {
+                    $rows->orWhereNotNull($column);
+                }
+            })->pluck('id');
 
-            // The network details first: $from finds unlinked rows by the address.
-            AuthAuditLog::query()->where($from)->toBase()->update(self::NETWORK);
-            AuthAuditLog::query()->where($about)->toBase()->update(['email' => null]);
+            foreach ([[$emails, ['email' => null]], [$networks, self::NETWORK]] as [$ids, $cleared]) {
+                foreach ($ids->chunk(500) as $some) {
+                    AuthAuditLog::query()->whereKey($some->all())->toBase()->update($cleared);
+                }
+            }
 
-            return count(array_unique($changed));
+            return $emails->merge($networks)->unique()->count();
         });
     }
 }

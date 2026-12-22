@@ -6,7 +6,11 @@ use BWH\Auth\Models\AuthAuditLog;
 use BWH\Auth\Services\AuthAuditErasure;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class AuthAuditErasureTest extends TestCase
 {
@@ -78,6 +82,48 @@ class AuthAuditErasureTest extends TestCase
         $this->assertCleared(self::NETWORK, $samViewingAs);
         $this->assertCleared([], $reusedAddress);
         $this->assertCleared([], $stranger);
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_an_actor_named_only_in_metadata_is_recognised(bool $hasColumn): void
+    {
+        if (! $hasColumn) {
+            Schema::table('auth_audit_log', static function (Blueprint $table): void {
+                $table->dropIndex(['acting_subject', 'created_at']);
+                $table->dropColumn('acting_subject');
+            });
+        }
+        $sam = $this->user('sam@example.com');
+        $admin = $this->user('admin@example.com');
+        $viewedBy = static fn (string $subject): array => ['metadata' => ['kept' => true, 'impersonation' => ['actor_subject' => $subject]]];
+
+        $byAdmin = $this->row(['user_id' => $sam->id, ...$viewedBy('admin-subject')]);
+        $samViewingAs = $this->row(['user_id' => $admin->id, 'email' => 'admin@example.com', ...$viewedBy('sam-subject')]);
+
+        $this->assertSame(2, app(AuthAuditErasure::class)->erase($sam->id, 'sam@example.com', 'sam-subject'));
+
+        $this->assertCleared(['email'], $byAdmin);
+        $this->assertCleared(self::NETWORK, $samViewingAs);
+    }
+
+    public function test_a_row_logged_while_erasing_is_left_whole(): void
+    {
+        $sam = $this->user('sam@example.com');
+        $own = $this->row(['user_id' => $sam->id]);
+        $late = null;
+        DB::listen(function (QueryExecuted $query) use (&$late): void {
+            if ($late === null && str_starts_with($query->sql, 'update "auth_audit_log"')) {
+                $late = false;
+                $late = $this->row(['event' => 'login_failed']);
+            }
+        });
+
+        $this->assertSame(1, app(AuthAuditErasure::class)->erase($sam->id, 'sam@example.com'));
+
+        $this->assertCleared(['email', ...self::NETWORK], $own);
+        $this->assertInstanceOf(AuthAuditLog::class, $late);
+        $this->assertCleared([], $late);
     }
 
     public function test_erasing_without_an_address_or_subject_leaves_unlinked_rows(): void

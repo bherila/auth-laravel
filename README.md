@@ -1758,7 +1758,9 @@ app(\BWH\Auth\Services\AuthAuditErasure::class)
     ->erase($user->id, $user->email, $user->oauth_subject);
 ```
 
-It clears the email from rows about the person and from unlinked rows naming the same address, and the network details from rows made in the person's own browser. When an administrator acted on the account, the administrator's network details stay. `reason` and `metadata` stay too, so keep personal details out of them. Do not use it on rows sealed in a tamper-evident chain: changing one breaks the chain.
+The last argument is the account's provider subject; read it from your own column if `provider_identity.binding.subject_column` names another one.
+
+It clears the email, IP address, browser and session ID from rows about the person and from unlinked rows naming the same address, such as failed sign-ins. When an administrator acted on the account, only the email goes: the network details are the administrator's. Rows where the person acted on someone else's account lose the person's network details. `reason` and `metadata` stay, so keep personal details out of them. The login throttle no longer counts attempts cleared this way. Do not use it on rows sealed in a tamper-evident chain: changing one breaks the chain.
 
 > **Since 0.4.2.** The `bherila-auth:prune-audit-log` artisan command was added in 0.4.2.
 
