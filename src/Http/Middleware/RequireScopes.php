@@ -3,6 +3,7 @@
 namespace BWH\Auth\Http\Middleware;
 
 use BWH\Auth\OAuth\Api\ProviderAccessToken;
+use BWH\Auth\OAuth\Api\ProviderTokenStatus;
 use BWH\Auth\OAuth\Server\OAuthProtectedResource;
 use Closure;
 use Illuminate\Http\Request;
@@ -15,7 +16,9 @@ use Symfony\Component\HttpFoundation\Response;
  * access token (Passport's, during dual-accept). No token is a 401 naming the route's
  * resource metadata; a missing scope is a 403 `insufficient_scope` naming the scopes the
  * route requires. Applications on Passport may keep its `CheckToken`: it reads the same
- * provider token through `withAccessToken()`.
+ * provider token through `withAccessToken()`, but only this middleware checks the current
+ * status of a provider token required to carry a sensitive scope, and the account's own
+ * eligibility ({@see ProviderTokenStatus}).
  */
 final class RequireScopes
 {
@@ -33,6 +36,9 @@ final class RequireScopes
             if (! $token->can($scope)) {
                 return OAuthProtectedResource::insufficientScopeResponse(array_values($scopes));
             }
+        }
+        if ($token instanceof ProviderAccessToken && ! ProviderTokenStatus::allows($request, $token, $scopes)) {
+            return OAuthProtectedResource::unauthorizedResponse('invalid_token', 'The access token is no longer active.');
         }
 
         return $next($request);

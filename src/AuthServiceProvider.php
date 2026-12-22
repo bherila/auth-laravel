@@ -2,6 +2,7 @@
 
 namespace BWH\Auth;
 
+use BWH\Auth\Console\ApiCatalogCommand;
 use BWH\Auth\Console\BindOAuthSubjectCommand;
 use BWH\Auth\Console\CheckCloudflareRangesCommand;
 use BWH\Auth\Console\ConsumeIdentityTombstonesCommand;
@@ -14,6 +15,7 @@ use BWH\Auth\Console\PruneDynamicClientsCommand;
 use BWH\Auth\Console\PruneRefreshTokenFamiliesCommand;
 use BWH\Auth\Console\PublishIconCommand;
 use BWH\Auth\Console\SignInLinkCommand;
+use BWH\Auth\Console\VerifyApiCatalogCommand;
 use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
@@ -40,6 +42,7 @@ use BWH\Auth\OAuth\Credentials\GrantableScopes;
 use BWH\Auth\OAuth\Credentials\ScopePresentation;
 use BWH\Auth\OAuth\Credentials\UngroupedScopePresentation;
 use BWH\Auth\OAuth\Credentials\UserIsCredentialOwner;
+use BWH\Auth\OAuth\DelegatedAccess\ApiEligibility;
 use BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter;
 use BWH\Auth\OAuth\DelegatedAccess\DatabaseNonceStore;
 use BWH\Auth\OAuth\DelegatedAccess\DatabaseReceiptStore;
@@ -267,8 +270,8 @@ class AuthServiceProvider extends ServiceProvider
                 ->group(__DIR__.'/../routes/credentials.php');
         }
 
-        // Binding an adapter is the opt-in: an application without one has nothing to answer with.
-        if ($this->app->bound(ApplicationAccessAdapter::class)) {
+        // Binding either handler is the opt-in: an application with neither has nothing to answer with.
+        if ($this->app->bound(ApplicationAccessAdapter::class) || $this->app->bound(ApiEligibility::class)) {
             Route::group([], __DIR__.'/../routes/delegated-access.php');
         }
 
@@ -279,7 +282,7 @@ class AuthServiceProvider extends ServiceProvider
         // Registered whether or not a handler is bound, so a scheduled run without one
         // reports the missing handler rather than an unknown command.
         if ($this->app->runningInConsole()) {
-            $this->commands([ConsumeIdentityTombstonesCommand::class, BindOAuthSubjectCommand::class, ProviderIdentityCutoverCommand::class, SignInLinkCommand::class, ProviderStatusCheckCommand::class, PublishIconCommand::class]);
+            $this->commands([ConsumeIdentityTombstonesCommand::class, BindOAuthSubjectCommand::class, ProviderIdentityCutoverCommand::class, SignInLinkCommand::class, ProviderStatusCheckCommand::class, PublishIconCommand::class, ApiCatalogCommand::class, VerifyApiCatalogCommand::class]);
         }
 
         // Opt-in: an application that manages trusted proxies itself, or has no

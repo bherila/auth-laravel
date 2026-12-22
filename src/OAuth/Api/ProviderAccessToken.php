@@ -17,15 +17,18 @@ readonly class ProviderAccessToken
 {
     private const ATTRIBUTE = 'bherila_auth.provider_api_token';
 
-    /** @param  array<string, mixed>  $claims  the verified claims ({@see ApiTokenVerifier}) */
-    final protected function __construct(public array $claims) {}
+    /**
+     * @param  array<string, mixed>  $claims  the verified claims ({@see ApiTokenVerifier}), or a personal
+     *                                        token's introspection answer
+     */
+    final protected function __construct(public array $claims, public bool $personal = false) {}
 
     /** @param  array<string, mixed>  $claims */
-    public static function fromClaims(array $claims): self
+    public static function fromClaims(array $claims, bool $personal = false): self
     {
         return interface_exists(ScopeAuthorizable::class)
-            ? new PassportProviderAccessToken($claims)
-            : new self($claims);
+            ? new PassportProviderAccessToken($claims, $personal)
+            : new self($claims, $personal);
     }
 
     /** The token the guard accepted for this request, if it accepted one. */
@@ -67,9 +70,10 @@ readonly class ProviderAccessToken
         return $this->claims['sub'];
     }
 
-    public function clientId(): string
+    /** The connected client; null for a personal token, which has none. */
+    public function clientId(): ?string
     {
-        return $this->claims['client_id'];
+        return is_string($this->claims['client_id'] ?? null) ? $this->claims['client_id'] : null;
     }
 
     public function audience(): string
