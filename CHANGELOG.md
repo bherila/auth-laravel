@@ -4,6 +4,12 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- `Services\AuthAuditErasure` clears a deleted person's email, IP address, browser and session ID
+  from the auth audit log and keeps the rows. Applications call it where they permanently delete
+  an account. See [Deleting an account](README.md#deleting-an-account).
+
 ## v0.35.0 - 2026-12-22
 
 Provider personal tokens, live status checks for sensitive scopes, and eligibility

@@ -1749,6 +1749,19 @@ You can also continue to use Laravel's built-in prune infrastructure if you pref
 Schedule::command('model:prune', ['--model' => [\BWH\Auth\Models\AuthAuditLog::class]])->daily();
 ```
 
+### Deleting an account
+
+The table's foreign keys only unlink an account's rows: the email, IP address, browser and session ID stay in them. Clear those where the account is permanently deleted, in the same transaction and before the account row goes:
+
+```php
+app(\BWH\Auth\Services\AuthAuditErasure::class)
+    ->erase($user->id, $user->email, $user->oauth_subject);
+```
+
+The last argument is the account's provider subject; read it from your own column if `provider_identity.binding.subject_column` names another one.
+
+It clears the email, IP address, browser and session ID from rows about the person and from unlinked rows naming the same address, such as failed sign-ins. When an administrator acted on the account, only the email goes: the network details are the administrator's. Rows where the person acted on someone else's account lose the person's network details. `reason` and `metadata` stay, so keep personal details out of them. The login throttle no longer counts attempts cleared this way. Do not use it on rows sealed in a tamper-evident chain: changing one breaks the chain.
+
 > **Since 0.4.2.** The `bherila-auth:prune-audit-log` artisan command was added in 0.4.2.
 
 > **Since 0.2.0.** The audit-log table, default database logger, `BinaryIpAddressCast`, `ClientIp`, the `LogsAuthEvents` trait, read endpoints, retention, and the `loginSucceeded`/`loginFailed`/`loggedOut` contract methods were added in 0.2.0. The contract gained methods; implementations should extend `BWH\Auth\Services\AbstractAuthAuditLogger` (which provides no-op defaults) rather than implementing the interface directly.
