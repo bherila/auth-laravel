@@ -77,6 +77,18 @@ final class DelegatedContract
     /** A removal effect's `kind`: a stable identifier the application chooses. */
     public const REMOVAL_EFFECT_KIND_PATTERN = '/^[a-z][a-z0-9_]{0,63}$/D';
 
+    /**
+     * Whether a person may use one of this application's APIs, asked by the provider itself rather than
+     * by a person: the assertion's subject is the issuer, and the person is the `subject` parameter.
+     * An addition to version 3 that an application opts into, at the provider and by answering it.
+     */
+    public const ELIGIBILITY = 'eligibility';
+
+    /** Why an application withholds a scope. Each selects the provider's own copy; no text is sent. */
+    public const ELIGIBILITY_REASONS = ['not_provisioned', 'not_permitted', 'suspended'];
+
+    public const MAX_ELIGIBILITY_SCOPES = 512;
+
     /** The operations that change something, each carrying an `operation_id`. */
     public const WRITE_OPERATIONS = ['update', 'remove'];
 
@@ -117,6 +129,7 @@ final class DelegatedContract
             'update' => ['operation', 'subject', 'expected_revision', 'access', 'display_name', 'operation_id'],
             'remove' => ['operation', 'subject', 'expected_revision', 'operation_id'],
             'receipt' => ['operation', 'operation_id'],
+            self::ELIGIBILITY => ['operation', 'subject', 'api', 'resource', 'scopes'],
             default => [],
         };
         if ($fields === [] || array_diff(array_keys($input), $fields) !== []) {
@@ -143,6 +156,12 @@ final class DelegatedContract
             throw new DelegatedAccessException('invalid_request', 422);
         }
 
+        if ($operation === self::ELIGIBILITY && (! $this->boundedString($input['subject'] ?? null, 191)
+            || ! $this->apiKey($input['api'] ?? null) || ! $this->boundedString($input['resource'] ?? null, 2048)
+            || ! $this->scopeList($input['scopes'] ?? null) || $input['scopes'] === [])) {
+            throw new DelegatedAccessException('invalid_request', 422);
+        }
+
         return ['contract_version' => $version, 'application' => $application, ...$input];
     }
 
@@ -151,8 +170,8 @@ final class DelegatedContract
      * operation's own fields. Pass the target subject for `read`, `update` and `remove`, whose answer
      * must echo it exactly.
      *
-     * A `receipt` answer is checked for its shape here; {@see receipt()} also checks that it
-     * is about the write it was asked for.
+     * A `receipt` or `eligibility` answer is checked for its shape here; {@see receipt()} and
+     * {@see eligibility()} also check that it is about the request it answers.
      *
      * @return array<string, mixed>
      *
@@ -172,6 +191,7 @@ final class DelegatedContract
                 'remove' => $subject !== null && ($response['subject'] ?? null) === $subject
                     && $this->state($response) && $this->removed($response),
                 'receipt' => $this->receiptShape($response, $application),
+                self::ELIGIBILITY => $this->eligibilityShape($response),
                 default => false,
             };
         }
@@ -210,6 +230,32 @@ final class DelegatedContract
         }
 
         return $receipt;
+    }
+
+    /**
+     * Validate an `eligibility` answer for the question it answers.
+     *
+     * Responses are not signed, so an answer counts only when it repeats the subject, the API and the
+     * request's nonce (the assertion's `jti`). It may allow any of the scopes asked about and no
+     * other, and gives a reason exactly when it withholds one. Anything else is no answer, never a
+     * refusal: only a valid answer may deny.
+     *
+     * @param  array<string, mixed>  $question  the request as {@see request()} built it
+     * @return array{allowed_scopes: list<string>, reason: string|null}
+     *
+     * @throws DelegatedAccessException `invalid_response`
+     */
+    public function eligibility(mixed $response, string $application, array $question, string $nonce): array
+    {
+        $answer = $this->response($response, $application, self::ELIGIBILITY, null, self::VERSION_3);
+        $asked = $question['scopes'] ?? null;
+        if (! is_array($asked) || $answer['subject'] !== ($question['subject'] ?? null) || $answer['api'] !== ($question['api'] ?? null)
+            || ! hash_equals($nonce, $answer['nonce']) || array_diff($answer['allowed_scopes'], $asked) !== []
+            || ($answer['reason'] === null) !== (array_diff($asked, $answer['allowed_scopes']) === [])) {
+            throw new DelegatedAccessException('invalid_response');
+        }
+
+        return ['allowed_scopes' => $answer['allowed_scopes'], 'reason' => $answer['reason']];
     }
 
     /**
@@ -652,6 +698,31 @@ final class DelegatedContract
             // Something visible: not only spaces, format characters, default-ignorables (a variation
             // selector, a grapheme joiner, a Hangul filler) or combining marks with nothing to mark.
             && preg_match('/[^\p{Z}\s\p{Cf}\p{M}'.self::DEFAULT_IGNORABLE.']/u', $value) === 1;
+    }
+
+    /** @param  array<string, mixed>  $response */
+    private function eligibilityShape(array $response): bool
+    {
+        $fields = array_diff_key($response, array_flip(['contract_version', 'application', 'operation']));
+
+        return $this->hasExactKeys($fields, ['subject', 'api', 'nonce', 'allowed_scopes', 'reason'])
+            && $this->boundedString($fields['subject'], 191) && $this->apiKey($fields['api'])
+            && is_string($fields['nonce']) && preg_match('/^[a-f0-9]{64}$/D', $fields['nonce']) === 1
+            && $this->scopeList($fields['allowed_scopes'])
+            && ($fields['reason'] === null || in_array($fields['reason'], self::ELIGIBILITY_REASONS, true));
+    }
+
+    private function apiKey(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/^[a-z][a-z0-9-]{0,63}$/D', $value) === 1;
+    }
+
+    /** Distinct scope names in the provider catalog's spelling; empty only in an answer. */
+    private function scopeList(mixed $value): bool
+    {
+        return is_array($value) && array_is_list($value) && count($value) <= self::MAX_ELIGIBILITY_SCOPES
+            && array_all($value, static fn (mixed $scope): bool => is_string($scope) && preg_match('/^[a-z][a-z0-9:._-]{0,127}$/D', $scope) === 1)
+            && count(array_unique($value)) === count($value);
     }
 
     /**

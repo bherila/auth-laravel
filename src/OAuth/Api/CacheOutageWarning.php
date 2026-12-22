@@ -27,7 +27,7 @@ final class CacheOutageWarning
             $due = true;
         }
         if ($due) {
-            Log::warning('Provider API cache store unavailable; the key set is fetched without caching.');
+            Log::warning('Provider API cache store unavailable; key sets and token checks reach the provider without caching.');
         }
     }
 

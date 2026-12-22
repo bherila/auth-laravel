@@ -4,6 +4,74 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- **Before upgrading:** an application that has `provider_api.enabled` on, uses
+  `RequireScopes`, and binds a `ScopePresentation` with a sensitive group must first
+  set up its introspection credential. Get it from the provider
+  (`auth-manager:apis:introspection-credential`) and set
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID` and
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_SECRET`. Without it, routes that
+  require a scope of a sensitive group start answering 503 to provider tokens after
+  the upgrade. `ScopeGroup`'s `sensitive` flag was presentation only until now.
+  Sessions and Passport tokens are not affected, nor are applications with
+  `provider_api.enabled` off.
+- Operations that require a sensitive scope (`provider_api.sensitive_scopes`,
+  or a sensitive group of the bound `ScopePresentation`) check a provider
+  token's current status: `RequireScopes` introspects it with the API's
+  `provider_api.introspection` credential, caches the answer for 30 seconds by
+  `jti`, and refuses it with 401 `invalid_token` unless the provider answers
+  active for the same token, subject, client and resource. A provider that
+  cannot answer, or a missing credential, is a 503. Registries call
+  `ProviderTokenStatus::allows()`.
+- Provider personal tokens (`amp_`), behind `provider_api.personal_tokens.enabled`:
+  the `provider-api` guard introspects them (60 seconds cached when active, 10
+  when not), refuses connection scopes and resources that admit one, compares
+  `aud` and `resource` with the route's resource, and limits unknown tokens per
+  client address before they reach the provider. An address past that limit gets
+  429 `rate_limited` with `Retry-After`, not a 401: the token has not been checked.
+- The `provider-api` guard repeats a 503 or 429 when its user is read again in the
+  same request. The second read used to answer "no user", which became a 401.
+- The `provider-api` guard keeps a user set with `setUser()` across requests, so
+  `actingAs()` and `Passport::actingAs()` work in tests. A user resolved from a
+  token is still dropped when the request changes, now in the fallback guard too.
+- Protected-resource metadata no longer needs the local authorization server: it
+  answers when `oauth_server.enabled` or `provider_api.enabled` is on.
+  `AgentOAuthServer::protectedResourceRoutes()` registers only those documents, for
+  an application that takes only provider tokens. The authorization-server
+  metadata, registration and token routes still need `oauth_server.enabled`.
+- `ProviderAccessToken::clientId()` returns null for a personal token, which
+  has `personal` set.
+- `bherila-auth:api-catalog` writes the application's provider API catalog
+  fragment from `oauth_server.resources` and `oauth_server.scopes`, with a
+  documented canonical digest; `--check` fails CI on a stale fragment, and
+  `bherila-auth:api-catalog:verify` compares it with the provider's published
+  catalog.
+- The delegated access endpoint answers the provider's `eligibility` question
+  ("may this person use this API with these scopes?") through a new interface the
+  application binds, `ApiEligibility`, with `ApiEligibilityAnswer::all()`,
+  `some()` or `none()`. Only the provider itself, as the assertion's subject, may
+  ask it, and it may ask nothing else (`not_authorized`, 403). The endpoint's
+  route now exists when either this or `ApplicationAccessAdapter` is bound; an
+  operation without its handler is `invalid_request` (422). So is a question about
+  an API other than `provider_api.catalog.api` or a resource not in
+  `oauth_server.resources`, where those are set. Questions have their own rate
+  limit, `delegated_access.eligibility_per_minute` (600).
+- `provider_api.check_eligibility` (`BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY`,
+  off) asks the same handler on every personal-token call and on operations
+  requiring a sensitive scope, in `ProviderTokenStatus::allows()` and so in
+  `RequireScopes`. A withheld scope is a 403 `account_not_eligible`, or
+  `account_not_provisioned`; a check that cannot be made is a 503. While it is off,
+  someone suspended only in the application keeps using a personal token until it
+  expires, even with a handler bound. `bherila-auth:api-catalog --check` and
+  `bherila-auth:api-catalog:verify` warn about that combination without failing.
+- `BWH\Auth\Testing\AssertsApiEligibility` checks an application's handler through
+  the real endpoint.
+- Applications that publish `config/bherila-auth.php` add
+  `provider_api.introspection`, `sensitive_scopes`, `connection_scopes`,
+  `personal_tokens`, `catalog` and `check_eligibility`, and
+  `delegated_access.eligibility_per_minute`.
+
 ## v0.34.11 - 2026-12-21
 
 - Named authorization servers can be OpenID Connect providers, opt-in per server

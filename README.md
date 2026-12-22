@@ -900,6 +900,58 @@ already declares.
   A bearer request with no provider token and no session, such as a local
   Passport token, carries no authentication context. It gets the same challenge
   and never satisfies a step-up route.
+- **Current status for sensitive scopes.** A provider token is valid for its
+  five minutes without asking the provider, unless the operation requires a
+  sensitive scope. Name those in `BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES`
+  (comma-separated), or mark their group `sensitive` in the bound
+  `ScopePresentation`; both count. `RequireScopes` then introspects the token
+  with this API's credential (`BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID`
+  and `_CLIENT_SECRET`, from the provider's `auth-manager:apis:introspection-credential`)
+  and refuses it with 401 `invalid_token` unless the provider answers active for
+  the same token, subject, client and route resource. Answers are cached for
+  30 seconds by `jti`. An operation registry outside the routes calls
+  `ProviderTokenStatus::allows($request, $token, $scopes)` itself. A provider
+  that cannot answer (timeout, error, 429, or an active answer missing `iss`,
+  `sub`, `aud`, `resource`, `jti`, `scope`, `client_id` or an integer `exp`), or
+  a missing credential, is a 503 and is not cached: the check fails closed.
+
+  **Before upgrading** from a release without this check: an application with
+  `BHERILA_AUTH_PROVIDER_API_ENABLED=true` and a group already marked `sensitive`
+  must configure the introspection credential first. Until it does, `RequireScopes`
+  routes that require a scope of that group answer provider tokens with 503.
+- **Personal tokens.** With `BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS=true`, an
+  `amp_` bearer token is introspected rather than handed to the fallback. It is
+  accepted only for the route's resource (`aud` and `resource`), within its
+  ceiling, and never with a connection scope (`provider_api.connection_scopes`,
+  `mcp:use` by default) or on a resource whose ceiling holds one. Answers are
+  cached by the token's SHA-256: 60 seconds when active, 10 when not. An active
+  answer missing a field, or an integer `credential_version`, is a 503, uncached. Each client
+  address may present 20 unknown personal tokens a minute
+  (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`). Each is counted before
+  the provider is asked, so failed and parallel requests count, and given back when
+  the answer is active. Beyond that, a token without a cached answer gets 429
+  `rate_limited` with `Retry-After` and the provider is not asked: the token may be
+  valid, so it is not a 401. The token on the request has
+  `personal` set and no `clientId()`. Personal tokens cannot step up: they carry
+  no authentication context. Introspection does not say whether the application
+  still allows the person: the provider asks that when it creates the token, not
+  when the token is used. Turn on the next check wherever personal tokens are on.
+- **The application's own eligibility.** With
+  `BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY=true`, `ProviderTokenStatus::allows()`
+  (so `RequireScopes` too) also asks the application's
+  [`ApiEligibility` handler](#answering-api-eligibility) about the scopes the
+  operation requires, on every personal-token call and on operations requiring a
+  sensitive scope. A withheld scope is a 403 `account_not_eligible` with `reason`
+  (`not_permitted` or `suspended`), or `account_not_provisioned`. The check fails
+  closed: a handler that throws, no bound handler, or no `provider_api.catalog.api`
+  is reported and answered 503. A route using neither `RequireScopes` nor
+  `allows()` is not checked.
+
+  This check is off by default, and binding the handler does not turn it on.
+  Without it, someone suspended only in the application (not at the provider, and
+  not refused by the `CredentialOwnerPolicy`) keeps using a personal token until
+  it expires. `bherila-auth:api-catalog --check` and `:verify` warn when personal
+  tokens are on and a handler is bound but this check is off.
 - **Outages.** Keys that cannot be read, with none cached, answer 503 with
   `Retry-After`, so clients keep their tokens.
 - **Challenges.** Render `OAuthProtectedResource::unauthenticated()` for
@@ -908,6 +960,60 @@ already declares.
   protected-resource metadata name the provider as the authorization server.
   Leave it off during dual-accept, and turn it on when new connections should go
   to the provider. Existing local tokens keep working through the fallback.
+
+  An application that takes only provider tokens, with `oauth_server.enabled` off,
+  still serves those documents. Turn `provider_api.advertise` on and register them
+  alone:
+
+  ```php
+  // routes/web.php
+  AgentOAuthServer::protectedResourceRoutes();
+  ```
+
+  That adds one document per `oauth_server.resources` entry and nothing else: no
+  authorization-server metadata, registration, token or consent route. An
+  application that already calls `AgentOAuthServer::routes()` needs no change; its
+  other routes keep answering 404 while the server is off. With the server off and
+  `advertise` off, the documents name no authorization server.
+
+#### The catalog fragment
+
+The provider's API catalog takes each application's resources and scopes from a
+fragment the application generates, so consent copy and the scope ceilings the
+guard enforces come from one declaration. Name the API in
+`provider_api.catalog` (`api`, `name`, and optionally `resources` and
+`default_resource`), give every scope a description in `oauth_server.scopes`,
+then:
+
+```bash
+php artisan bherila-auth:api-catalog --generated-from="records@$(git rev-parse --short HEAD)"
+php artisan bherila-auth:api-catalog --check     # in CI: fails when the committed file is stale (digest, api or fragment_version)
+php artisan bherila-auth:api-catalog:verify      # after each deploy and daily
+```
+
+The fragment (`provider-api-catalog.json` by default) lists every resource with a
+scope ceiling, its identifier, its scopes, and `requires` for the connection
+scopes it carries. Each scope has its description, plus `sensitive` and
+`connection` where they apply. Its `sha256` is the digest of the canonical JSON
+of `name`, `default_resource`, `resources` and `scopes`. In that canonical form:
+
+- object keys and scope lists are sorted;
+- `requires` appears only when non-empty, and `sensitive` and `connection` only
+  when true;
+- slashes and Unicode are left unescaped.
+
+The instance catalog pins that digest. `verify` fetches the provider's
+`/.well-known/api-catalog/{api}` and fails on any of these:
+
+- a different digest, name, default resource, identifier, `requires`,
+  description or flag;
+- a scope the application requires but the provider lacks, on a resource or in
+  its scope definitions.
+
+It warns about a scope or resource the provider offers but this application
+does not, and ignores the provider's alias resources. `verify` and `--check` also
+warn, without failing, when personal tokens are accepted and the bound
+`ApiEligibility` handler is not asked about them.
 
 #### Testing with provider tokens
 
@@ -1079,7 +1185,9 @@ Validation (first use; `LogicException` naming the id or scope): every scope is 
 
 Per surface, groups keep only offered scopes in declared order, drop empty groups, and add a final `other` group (`consent.ungrouped_label`) for offered scopes in no group. A preset appears only where every one of its scopes is offered. The index adds `scope_groups` and `scope_presets`, plus `token_scope_groups` and `token_scope_presets` beside `token_scopes`, only when groups or presets are bound; `token_connection_scopes` stays ungrouped. A group is `{id, label, description, sensitive, scopes}`, a preset `{id, label, description, scopes}`; `scopes` are ids from the sibling list.
 
-Presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent.
+Grouping is presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent.
+
+`sensitive` does more than mark the group where the application accepts provider tokens (`provider_api.enabled`): `RequireScopes` then checks a provider token's current status before any operation that requires one of the group's scopes. Set up the introspection credential first, or those operations answer 503 to provider tokens; see [the `provider-api` guard](#the-provider-api-guard).
 
 ##### Scope implications
 
@@ -1876,6 +1984,7 @@ applications applies to every operation.
 | `update` | `subject`, `expected_revision`, `access`, `display_name` (provisioning only), `operation_id` | a state |
 | `remove` | `subject`, `expected_revision`, `operation_id` | a state |
 | `receipt` | `operation_id` | `operation_id`, `status`, and when known `response_status`, `response` |
+| `eligibility` | `subject`, `api`, `resource`, `scopes` | `subject`, `api`, `nonce`, `allowed_scopes`, `reason` ([below](#answering-api-eligibility)) |
 
 A state is `subject`, `provisioned`, `revision`, `access`, `allowed_edits`, optionally with the
 metadata below. `allowed_edits.remove` is a required boolean: whether a
@@ -2073,7 +2182,8 @@ The package serves `POST /application-access` for contract version 3. The applic
 only what is its own: an adapter deciding who may manage access and what they may see and change.
 
 1. Implement `BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter` and bind it in a service
-   provider's `register()`. Binding it is the opt-in: without a binding there is no route.
+   provider's `register()`. Binding it is the opt-in: without a binding (of it or of
+   [`ApiEligibility`](#answering-api-eligibility)) there is no route.
 
    ```php
    $this->app->bind(ApplicationAccessAdapter::class, MyApplicationAccessAdapter::class);
@@ -2099,7 +2209,8 @@ only what is its own: an adapter deciding who may manage access and what they ma
    | `DELEGATED_ACCESS_RECEIPT_CONNECTION` | optional; the receipts table's connection, the nonce connection otherwise. Durable and shared by every worker |
 
    `bherila-auth.delegated_access.path` (default `/application-access`) and `per_minute` (default
-   120 per client IP) are config-only. The limit is applied inside the controller after the enabled
+   120 per client IP; `eligibility_per_minute`, default 600, counts `eligibility` questions
+   separately) are config-only. The limit is applied inside the controller after the enabled
    check, so a disabled endpoint answers 404 and never 429. If any listed key
    file is unreadable, `OAUTH_PROVIDER` is unset or disagrees with `oauth_client.provider`, or
    `DELEGATED_ACCESS_ISSUER` is not the sign-in provider's `oauth_client.base_url` (a trailing
@@ -2279,6 +2390,65 @@ $this->assertDelegatedReceiptsReplayThroughTheEndpoint($administrator, $target);
 ```
 
 The workspaces search check only confirms an empty page for it.
+
+#### Answering API eligibility
+
+Before the provider issues, refreshes or creates a token for one of this application's APIs, it can
+ask whether the person may still use it: the `eligibility` operation on the same endpoint. The
+application answers through its own small interface, separate from the adapter:
+
+```php
+final class RecordsApiEligibility implements ApiEligibility
+{
+    public function answer(string $subject, string $api, string $resource, array $scopes): ApiEligibilityAnswer
+    {
+        $account = $this->accountFor($subject); // by provider and subject; never create one here
+
+        return match (true) {
+            $account === null => ApiEligibilityAnswer::none('not_provisioned'),
+            $account->is_suspended => ApiEligibilityAnswer::none('suspended'),
+            default => ApiEligibilityAnswer::some($account->apiScopes()), // the rest are `not_permitted`
+        };
+    }
+}
+
+$this->app->bind(ApiEligibility::class, RecordsApiEligibility::class); // in register()
+```
+
+- `all()`, `some($scopes, $reason)` and `none($reason)` are read against the scopes asked about, so
+  `some()` may name everything a role permits: nothing wider is sent, and a reason goes with an
+  answer only when a scope is withheld. Reasons are `not_provisioned`, `not_permitted` and `suspended`.
+- **Only the provider asks.** The assertion's subject is the issuer itself and the person is the
+  `subject` parameter. Anyone else asking, and the issuer attempting any other operation, is
+  refused with `not_authorized` (403) before application code runs.
+- **Asking changes nothing.** It never provisions an account, needs no `writes_enabled`, and keeps
+  no receipt.
+- The package adds `subject`, `api` and `nonce` (the assertion's `jti`), which tie the unsigned
+  answer to its question. A handler that throws is reported and answered `internal_error` (500),
+  which the provider treats as no answer, never as a refusal.
+- **Only about this application's API.** A `resource` that is not the identifier of one of the
+  `oauth_server.resources`, or an `api` that differs from `provider_api.catalog.api`, is
+  `invalid_request` (422) before the handler runs. The provider treats that as no answer, so it
+  denies nobody. Each check needs its setting. An application without them, because it verifies
+  provider tokens itself, is asked about any; its handler should throw for one it does not serve.
+- An operation whose handler is not bound is `invalid_request` (422): `eligibility` without an
+  `ApiEligibility`, every other operation without an adapter. An application may bind either alone;
+  it still needs the endpoint configuration and the nonce table above.
+
+Binding the handler does not check tokens in use. That takes `provider_api.check_eligibility`, off by
+default; turn it on if the application accepts personal tokens. See
+[the `provider-api` guard](#the-provider-api-guard).
+
+`BWH\Auth\Testing\AssertsApiEligibility` asks the application's handler through the real endpoint.
+Implement `apiEligibilityRecord()` to read every account and identity binding from the
+application's tables; each question is checked to leave it unchanged.
+
+```php
+$this->assertApiEligibilityAllows($editor, 'records', $resource, ['records:read', 'records:write']);
+$this->assertApiEligibilityWithholds($viewer, 'records', $resource, ['records:read', 'records:write'], ['records:read'], 'not_permitted');
+$this->assertApiEligibilityNeverProvisions('records', $resource, ['records:read']);
+$this->assertApiEligibilityRefusesPeople($editor, 'records', $resource, ['records:read']);
+```
 
 ## Workspace role synchronization
 
