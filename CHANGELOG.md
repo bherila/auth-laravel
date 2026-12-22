@@ -4,12 +4,16 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.35.0 - 2026-12-22
+
+Provider personal tokens, live status checks for sensitive scopes, and eligibility
+questions. No migration.
 
 - **Before upgrading:** an application that has `provider_api.enabled` on, uses
   `RequireScopes`, and binds a `ScopePresentation` with a sensitive group must first
   set up its introspection credential. Get it from the provider
-  (`auth-manager:apis:introspection-credential`) and set
+  (`auth-manager:apis:introspection-credential`; the provider must already run a
+  release that has this command, so upgrade it first) and set
   `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID` and
   `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_SECRET`. Without it, routes that
   require a scope of a sensitive group start answering 503 to provider tokens after
