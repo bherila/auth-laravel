@@ -153,6 +153,49 @@ final class ProviderApiGuardTest extends TestCase
         $this->withToken($this->token(['iss' => 'https://other.example.test/']))->getJson('/mcp')->assertUnauthorized();
     }
 
+    public function test_a_user_set_explicitly_survives_the_requests_that_follow(): void
+    {
+        $this->actingAs($this->person, 'agent');
+        $this->getJson('/mcp')->assertOk()->assertJsonPath('user', 'person@example.test');
+        $this->getJson('/mcp')->assertOk()->assertJsonPath('user', 'person@example.test');
+
+        // Also after a token was resolved, for the same person or another.
+        $this->app['auth']->forgetGuards();
+        $local = User::query()->where('email', 'local@example.test')->firstOrFail();
+        foreach ([$this->person, $local] as $user) {
+            $this->getJson('/mcp', ['Authorization' => 'Bearer '.$this->token()])->assertOk();
+            $this->actingAs($user, 'agent')->getJson('/mcp')->assertOk()->assertJsonPath('user', $user->email);
+            $this->app['auth']->forgetGuards();
+        }
+
+        // One set on the fallback guard is the fallback's to keep.
+        $this->actingAs($local, 'local');
+        for ($i = 0; $i < 2; $i++) {
+            $this->getJson('/mcp')->assertOk()->assertJsonPath('user', 'local@example.test');
+        }
+    }
+
+    public function test_a_user_resolved_from_a_token_never_reaches_the_next_request(): void
+    {
+        // One guard instance throughout, as in a worker that keeps its guards between requests.
+        $guard = Auth::guard('agent');
+        foreach ([$this->token(), 'local-token'] as $token) {
+            $this->getJson('/mcp', ['Authorization' => 'Bearer '.$token])->assertOk();
+            $this->assertTrue($guard->hasUser());
+            // Setting the resolved instance again does not make it explicit.
+            $guard->setUser($guard->user());
+            $this->getJson('/mcp')->assertUnauthorized();
+            $this->assertFalse($guard->hasUser());
+        }
+
+        // The explicit mark does not outlive its user.
+        $guard->setUser($this->person);
+        $guard->forgetUser();
+        $this->getJson('/mcp', ['Authorization' => 'Bearer '.$this->token()])->assertOk();
+        $this->getJson('/mcp')->assertUnauthorized();
+        $this->assertSame($guard, Auth::guard('agent'));
+    }
+
     public function test_switched_off_the_guard_refuses_provider_tokens_and_keeps_the_fallback(): void
     {
         config(['bherila-auth.provider_api.enabled' => false]);
