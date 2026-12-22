@@ -36,6 +36,11 @@ return [
         // Both check the account's current password.
         'change_password' => ['ip' => [30, 1], 'account' => [6, 1]],
         'confirm_password' => ['ip' => [30, 1], 'account' => [6, 1]],
+        // Passkey sign-in: the options request and the assertion count in one bucket, so this is
+        // 60 sign-ins a minute from one address, as two_factor_verify allows. An office behind
+        // one address shares it, and a sign-in page offering passkey autofill asks for options
+        // each time it opens, so raise it for a larger one.
+        'passkey_sign_in' => ['ip' => [120, 1]],
         // Issuing personal API tokens and OAuth apps (oauth_server.credentials).
         'credentials' => ['account' => [10, 1]],
         // Break-glass sign-in links (sign_in_links), the page and the form alike. Per link, with

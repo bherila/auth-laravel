@@ -71,6 +71,23 @@ the first entry here is in the git history.
   `provider_api.introspection`, `sensitive_scopes`, `connection_scopes`,
   `personal_tokens`, `catalog` and `check_eligibility`, and
   `delegated_access.eligibility_per_minute`.
+- Passkey sign-in (`POST /api/passkeys/auth/options` and `POST /api/passkeys/auth`) has its
+  own named limiter, `bherila-auth.passkey-sign-in`: 120 requests a minute per IP for the two
+  routes together, which is 60 sign-ins. The 429 is JSON whether or not the request asks for
+  JSON.
+  - It is on by default and reaches an application that published its config earlier. Tune it
+    under `rate_limits.passkey_sign_in.ip`; raise it where more people sign in from one
+    address, and `null` removes it. An application that already throttles these routes itself
+    can drop its own.
+- The database audit logger keeps at most 1364 characters of the credential id presented in a
+  failed passkey sign-in, the longest a WebAuthn credential id can be in base64url. The id
+  used to find the passkey is not cut.
+- `AgentOAuthServer::routes()` limits client registration in a bucket of its own by default
+  (`throttle:10,60,agent-register`). The limit is still ten an hour per caller, but other
+  unprefixed throttles in the application no longer count toward it, or it toward them. An
+  application that passes its own throttle is unaffected; give that one a prefix too.
+- The documented relying-party sign-in and token introspection routes name a throttle prefix.
+  Copy it into routes made from the earlier examples.
 
 ## v0.34.11 - 2026-12-21
 

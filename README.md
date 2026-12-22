@@ -61,7 +61,7 @@ cannot select or broaden that resource:
 use BWH\Auth\Http\Controllers\OAuthTokenIntrospectionController;
 
 Route::post('/oauth/introspect', OAuthTokenIntrospectionController::class)
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,oauth-introspect');
 
 'oauth_server' => [
     // existing server configuration...
@@ -359,8 +359,10 @@ When `audit.routes_enabled` is true (off by default), it also registers `GET /ap
 
 ## Route rate limits
 
-Every package route that sends mail or checks a credential carries its own named limiter
-(`BWH\Auth\Support\RateLimits`), registered with `RateLimiter::for()` when the package boots.
+Every package route that sends mail or checks a password, code, reset token or passkey carries a
+named limiter (`BWH\Auth\Support\RateLimits`), registered with `RateLimiter::for()` when the
+package boots. The emailed two-factor confirm and report links carry none: their secrets are 64
+random characters.
 Each limiter keys its own buckets, so these routes never share the one unprefixed
 `throttle:N,M` counter the rest of an application uses. Within a limiter every dimension is a
 separate bucket, and a request is refused with 429 when any one is exhausted:
@@ -373,6 +375,7 @@ separate bucket, and a request is refused with 429 when any one is exhausted:
 | `bherila-auth.reset-password` | `POST /api/auth/reset-password` | 10/min per IP; 10 per 15 min per address |
 | `bherila-auth.change-password` | `POST /api/change-password` | 30/min per IP; 6/min per account |
 | `bherila-auth.confirm-password` | `POST /api/auth/confirm-password`, `POST /api/passkeys/confirm/options` and `POST /api/passkeys/confirm` | 30/min per IP; 6/min per account |
+| `bherila-auth.passkey-sign-in` | `POST /api/passkeys/auth/options` and `POST /api/passkeys/auth` | 120/min per IP, both routes together |
 | `bherila-auth.credentials` | issuing API tokens and OAuth apps (`oauth_server.credentials`) | 10/min per account |
 | `bherila-auth.sign-in-link` | `GET` and `POST /api/auth/sign-in-link/{token}` (`sign_in_links`) | 10/min per IP; 5/min per link |
 
@@ -384,6 +387,12 @@ package keeps it whether it is defined before or after the package boots. Addres
 lower-cased and trimmed, and both addresses and challenge tokens are hashed before they become
 cache keys. Counters use Laravel's limiter cache store (`cache.limiter`, else the default),
 which must be shared by every web worker.
+
+A passkey sign-in is two requests, so its default is 60 sign-ins a minute from one address, the
+same as `two-factor-verify`. Everyone behind one office address shares it, and a sign-in page that
+offers passkey autofill asks for options each time it opens: raise `rate_limits.passkey_sign_in.ip`
+for a larger office. These two routes answer the 429 as JSON (`{"message": "Too Many Attempts."}`
+with `Retry-After`) even to a request that does not ask for JSON.
 
 The limiters bound request rates. Guessing a sign-in code is bounded separately, per
 challenge (`two_factor.max_wrong_codes`, below), and the password broker keeps its own
@@ -1060,14 +1069,14 @@ use BWH\Auth\OAuth\Server\AgentOAuthServer;
 'middleware' => AgentOAuthServer::passportMiddleware(),
 
 // routes/web.php (outside the web group: machine endpoints)
-AgentOAuthServer::routes([], 'throttle:10,60,agent-register');
+AgentOAuthServer::routes();
 ```
 
 | Setting | Value |
 |---|---|
 | Resource | `APP_URL/api/v1` (RFC 8707). An omitted `resource` is taken as this one; a different explicit resource is refused. |
 | PKCE | S256 required for every client |
-| Self-registration | `POST /oauth/register`, public clients only, ten registrations per hour in this example. The third throttle argument gives registration its own bucket. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
+| Self-registration | `POST /oauth/register`, public clients only, ten registrations per hour per caller by default (`throttle:10,60,agent-register`). Pass another throttle as the second argument of `routes()` to change it, and keep the third part, which gives registration its own bucket. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
 | Token endpoint auth methods advertised | `none`, `client_secret_basic`, `client_secret_post`. Confidential clients are only ones a person registers. |
 | Discovery routes | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/api/v1`. That's the only path whose `resource` matches, per RFC 9728. Point your MCP endpoint's `WWW-Authenticate resource_metadata` at it. A deployment mounted under a path must route the host-root well-known URL to the app. |
 | Kill switch | `OAUTH_SERVER_ENABLED` |

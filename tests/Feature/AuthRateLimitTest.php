@@ -216,6 +216,47 @@ class AuthRateLimitTest extends TestCase
         ])->assertStatus(429);
     }
 
+    public function test_passkey_sign_in_is_limited_per_ip_across_both_of_its_requests(): void
+    {
+        foreach (range(1, 60) as $ignored) {
+            $this->postJson('/api/passkeys/auth/options')->assertOk();
+            $this->postJson('/api/passkeys/auth', ['credential' => ['id' => 'synthetic']])->assertStatus(422);
+        }
+
+        $this->postJson('/api/passkeys/auth/options')->assertStatus(429)->assertJsonPath('message', 'Too Many Attempts.');
+        $this->postJson('/api/passkeys/auth', ['credential' => ['id' => 'synthetic']])->assertStatus(429);
+        $this->postFrom('203.0.113.7', '/api/passkeys/auth/options', [])->assertOk();
+    }
+
+    public function test_a_passkey_sign_in_that_does_not_ask_for_json_is_still_refused_in_json(): void
+    {
+        config(['bherila-auth.rate_limits.passkey_sign_in.ip' => [1, 1]]);
+        $this->postJson('/api/passkeys/auth/options')->assertOk();
+
+        // What a browser's fetch() sends with no Accept header of its own.
+        $response = $this->call('POST', '/api/passkeys/auth', server: [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => '*/*',
+        ], content: '{"credential":{"id":"synthetic"}}');
+
+        $response->assertStatus(429)->assertExactJson(['message' => 'Too Many Attempts.']);
+        $this->assertGreaterThan(0, (int) $response->headers->get('Retry-After'));
+    }
+
+    public function test_the_passkey_sign_in_limit_can_be_removed_or_turned_off_with_the_rest(): void
+    {
+        foreach ([
+            ['bherila-auth.rate_limits.passkey_sign_in.ip' => null],
+            ['bherila-auth.rate_limits.passkey_sign_in.ip' => [1, 1], 'bherila-auth.rate_limits.enabled' => false],
+        ] as $settings) {
+            config($settings);
+            foreach (range(1, 3) as $ignored) {
+                $this->postJson('/api/passkeys/auth/options')->assertOk();
+                $this->post('/api/passkeys/auth/options')->assertOk();
+            }
+        }
+    }
+
     public function test_every_mail_or_credential_route_names_its_own_limiter(): void
     {
         $expected = [
@@ -225,6 +266,10 @@ class AuthRateLimitTest extends TestCase
             'api/auth/reset-password' => RateLimits::RESET_PASSWORD,
             'api/change-password' => RateLimits::CHANGE_PASSWORD,
             'api/auth/confirm-password' => RateLimits::CONFIRM_PASSWORD,
+            'api/passkeys/confirm/options' => RateLimits::CONFIRM_PASSWORD,
+            'api/passkeys/confirm' => RateLimits::CONFIRM_PASSWORD,
+            'api/passkeys/auth/options' => RateLimits::PASSKEY_SIGN_IN,
+            'api/passkeys/auth' => RateLimits::PASSKEY_SIGN_IN,
         ];
 
         foreach ($expected as $uri => $limiter) {
