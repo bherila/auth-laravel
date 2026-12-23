@@ -95,6 +95,9 @@ class AuthAuditAnonymizationTest extends TestCase
             'a position in a top-level list' => [['0.email'], '[{"email":"a","id":1}]', '[{"id":1}]'],
             'a top-level key after a nested one' => [['person.name', 'email'], '{"person":{"name":"a","email":"kept"},"email":"b"}', '{"person":{"email":"kept"}}'],
             'empty objects and lists elsewhere' => [['email'], '{"email":"a","context":{},"list":[],"ratio":1.0}', '{"context":{},"list":[],"ratio":1.0}'],
+            'numbers of both kinds' => [['a.0.1.b'], '{"a":[{"1":{"b":"a","n":1}}]}', '{"a":[{"1":{"n":1}}]}'],
+            'an empty value under a key with dots beside the nested one' => [['person.contact.email'], '{"person":{"contact.email":null,"contact":{"email":"a","n":1}}}', '{"person":{"contact.email":null,"contact":{"n":1}}}'],
+            'a top-level key with dots beside the nested one' => [['person.email'], '{"person.email":"a","person":{"email":"b","n":1}}', '{"person":{"n":1}}'],
             'the last key' => [['email'], '{"email":"a"}', null],
         ];
     }

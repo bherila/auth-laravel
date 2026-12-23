@@ -239,7 +239,7 @@ class AuthAuditLog extends Model
             ->select('id')
             ->chunkById(500, function (Collection $rows) use ($keys, &$changed): void {
                 $changed += static::query()->getConnection()
-                    ->transaction(static fn (): int => self::anonymizeRows($rows->modelKeys(), $keys));
+                    ->transaction(static fn (): int => self::anonymizeRows($rows->modelKeys(), $keys), attempts: 3);
             });
 
         return $changed;
@@ -271,7 +271,9 @@ class AuthAuditLog extends Model
             $metadata = is_string($row->metadata) ? json_decode($row->metadata) : null;
             $removed = false;
             foreach ($keys as $key) {
-                $removed = self::forgetMetadata($metadata, $key) || $removed;
+                $removed = self::forgetMetadata($metadata, explode('.', $key)) || $removed;
+                // A top-level key can itself contain dots.
+                $removed = (str_contains($key, '.') && self::forgetMetadata($metadata, [$key])) || $removed;
             }
             if ($removed) {
                 static::query()->whereKey($row->id)->toBase()->update([
@@ -284,51 +286,59 @@ class AuthAuditLog extends Model
         return count(array_unique([...$identified, ...$stripped]));
     }
 
-    /** Remove one key, in dot notation, from decoded JSON. Returns whether there was a value. */
-    private static function forgetMetadata(mixed &$node, string $key): bool
+    /**
+     * Remove one value from decoded JSON. Returns whether there was one.
+     *
+     * @param  non-empty-list<string>  $path
+     */
+    private static function forgetMetadata(mixed &$node, array $path): bool
     {
-        [$name, $rest] = [...explode('.', $key, 2), null];
-        if ($node instanceof \stdClass) {
-            if (property_exists($node, $key)) {
-                [$name, $rest] = [$key, null];
-            }
-            if (! property_exists($node, $name)) {
-                return false;
-            }
-            if ($rest !== null) {
-                return self::forgetMetadata($node->{$name}, $rest);
+        $name = array_shift($path);
+        if ($node instanceof \stdClass && property_exists($node, $name)) {
+            if ($path !== []) {
+                return self::forgetMetadata($node->{$name}, $path);
             }
             $found = $node->{$name} !== null;
             unset($node->{$name});
 
             return $found;
         }
-        if (! is_array($node) || ! array_key_exists($name, $node)) {
-            return false;
-        }
-        if ($rest !== null) {
-            return self::forgetMetadata($node[$name], $rest);
-        }
-        // Removing a list item would move the next one into its place, for the next run to remove.
-        $found = $node[$name] !== null;
-        $node[$name] = null;
+        if (is_array($node) && array_key_exists($name, $node)) {
+            if ($path !== []) {
+                return self::forgetMetadata($node[$name], $path);
+            }
+            // Removing a list item would move the next one into its place, for the next run to remove.
+            $found = $node[$name] !== null;
+            $node[$name] = null;
 
-        return $found;
+            return $found;
+        }
+
+        return false;
     }
 
     /**
-     * Where a metadata key can be in the JSON. A number is a list position or an object's key.
+     * Where a metadata key can be in the JSON. Each number is a list position or an object's key.
      *
      * @return list<string>
      */
     private static function metadataPaths(string $key): array
     {
-        $member = 'metadata->'.str_replace('.', '->', $key);
-        $position = (string) preg_replace('/->(\d+)(?=->|$)/', '[$1]', $member);
-        // Laravel reads the column name up to the first arrow.
-        $position = (string) preg_replace('/^metadata\[/', 'metadata->[', $position);
+        $paths = ['metadata'];
+        foreach (explode('.', $key) as $depth => $name) {
+            $next = [];
+            foreach ($paths as $path) {
+                $next[] = $path.'->'.$name;
+                // Laravel cannot write a position in a list that is itself under the key "0".
+                if (ctype_digit($name) && ! str_ends_with($path, '->0')) {
+                    // It reads the column name up to the first arrow.
+                    $next[] = $path.($depth === 0 ? '->' : '')."[{$name}]";
+                }
+            }
+            $paths = $next;
+        }
 
-        return array_values(array_unique([$member, $position]));
+        return $paths;
     }
 
     /** @return list<string> */
