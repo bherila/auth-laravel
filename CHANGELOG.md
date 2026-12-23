@@ -6,6 +6,9 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- Audit log anonymization, off by default. `BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS` and the
+  daily `bherila-auth:anonymize-audit-log` command strip email, IP address, browser and session
+  ID from older rows and keep the events. See [Anonymization](README.md#anonymization).
 - `Services\AuthAuditErasure` clears a deleted person's email, IP address, browser and session ID
   from the auth audit log and keeps the rows. Applications call it where they permanently delete
   an account. See [Deleting an account](README.md#deleting-an-account).

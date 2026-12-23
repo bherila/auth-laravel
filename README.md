@@ -1749,6 +1749,18 @@ You can also continue to use Laravel's built-in prune infrastructure if you pref
 Schedule::command('model:prune', ['--model' => [\BWH\Auth\Models\AuthAuditLog::class]])->daily();
 ```
 
+### Anonymization
+
+Set `BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS` to strip personal details from older rows and keep the events. It is **off by default** and independent of retention:
+
+```php
+$schedule->command('bherila-auth:anonymize-audit-log')->daily();
+```
+
+The command clears `email`, `ip_address`, `user_agent` and `session_id`, and removes the metadata keys listed in `bherila-auth.audit.anonymize_metadata_keys` (dot notation; `impersonation.actor_name` by default). The row, its event, time, outcome, `user_id`, `acting_user_id`, `acting_subject`, `reason` and other metadata stay, so while the account exists the row still points to it. List any metadata keys of your own that hold personal details, and keep them out of `reason`.
+
+Only a whole number of days from 1 through 36500 turns it on; anything else strips nothing, and the command prints a warning. Stripping cannot be undone. The login throttle counts recent rows by email and IP address, so keep the setting longer than `bherila-auth.throttle.decay_minutes`. An application that copies rows elsewhere first can call `(new AuthAuditLog)->anonymizeAll(beforeId: $id)` to leave the uncopied rows alone.
+
 ### Deleting an account
 
 The table's foreign keys only unlink an account's rows: the email, IP address, browser and session ID stay in them. Clear those where the account is permanently deleted, in the same transaction and before the account row goes:

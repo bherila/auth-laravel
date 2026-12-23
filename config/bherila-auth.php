@@ -595,6 +595,12 @@ return [
         // null = retain forever (no pruning). A whole number of days from 1 through 36500 enables
         // `model:prune`; anything else, including a blank value or 0, also retains forever.
         'retention_days' => env('BHERILA_AUTH_AUDIT_RETENTION_DAYS'),
+        // Strip email, IP address, browser and session ID from rows older than this and keep the
+        // event (`bherila-auth:anonymize-audit-log`). null = off. Read as strictly as
+        // retention_days. Set it below retention_days, or rows are deleted first.
+        'anonymize_after_days' => env('BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS'),
+        // Metadata removed with them, in dot notation. Add the application's own.
+        'anonymize_metadata_keys' => ['impersonation.actor_name'],
         // Gate ability required for the cross-user admin endpoint; null disables that route.
         // IMPORTANT: the ability must verify that the user is active/approved AND is an admin.
         // The package enforces its own RequireActiveUser check on top of this gate, but the
