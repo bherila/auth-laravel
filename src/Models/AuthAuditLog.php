@@ -10,7 +10,6 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Prunable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Arr;
 
 /**
  * Append-only audit record for authentication events.
@@ -215,7 +214,9 @@ class AuthAuditLog extends Model
                     $query->orWhereNotNull($column);
                 }
                 foreach (self::personalMetadataKeys() as $key) {
-                    $query->orWhereNotNull('metadata->'.str_replace('.', '->', $key));
+                    foreach (self::metadataPaths($key) as $path) {
+                        $query->orWhereNotNull($path);
+                    }
                 }
             });
     }
@@ -235,24 +236,111 @@ class AuthAuditLog extends Model
 
         $this->anonymizable()
             ->when($beforeId !== null, static fn (Builder $query): Builder => $query->where('id', '<', $beforeId))
-            ->select(['id', 'metadata'])
+            ->select('id')
             ->chunkById(500, function (Collection $rows) use ($keys, &$changed): void {
-                // The base query leaves updated_at alone: the event itself did not change.
-                $changed += static::query()->whereKey($rows->modelKeys())->toBase()
-                    ->update(array_fill_keys(self::PERSONAL_COLUMNS, null));
-
-                foreach ($rows as $row) {
-                    $metadata = $row->metadata;
-                    if (! is_array($metadata) || ! Arr::hasAny($metadata, $keys)) {
-                        continue;
-                    }
-                    Arr::forget($metadata, $keys);
-                    static::query()->whereKey($row->getKey())->toBase()
-                        ->update(['metadata' => $metadata === [] ? null : json_encode($metadata, JSON_THROW_ON_ERROR)]);
-                }
+                $changed += static::query()->getConnection()
+                    ->transaction(static fn (): int => self::anonymizeRows($rows->modelKeys(), $keys), attempts: 3);
             });
 
         return $changed;
+    }
+
+    /**
+     * @param  array<int, int|string>  $ids
+     * @param  list<string>  $keys
+     */
+    private static function anonymizeRows(array $ids, array $keys): int
+    {
+        // Locked and read again, so that an overlapping run with other keys cannot write back
+        // what this one removes.
+        $rows = static::query()->whereKey($ids)->toBase()->lockForUpdate()
+            ->get(['id', ...self::PERSONAL_COLUMNS, 'metadata']);
+        $identified = $rows->filter(static fn (object $row): bool => array_filter(
+            self::PERSONAL_COLUMNS,
+            static fn (string $column): bool => $row->{$column} !== null,
+        ) !== [])->pluck('id')->all();
+
+        // The base query leaves updated_at alone: the event itself did not change.
+        if ($identified !== []) {
+            static::query()->whereKey($identified)->toBase()->update(array_fill_keys(self::PERSONAL_COLUMNS, null));
+        }
+
+        $stripped = [];
+        foreach ($rows as $row) {
+            // Decoded as objects: an array would turn an empty object elsewhere into a list. PHP
+            // refuses that for a name starting with a null byte, so those rows use the array.
+            $json = (string) $row->metadata;
+            $metadata = json_decode($json) ?? json_decode($json, true);
+            $removed = false;
+            foreach ($keys as $key) {
+                $removed = self::forgetMetadata($metadata, explode('.', $key)) || $removed;
+                // A top-level key can itself contain dots.
+                $removed = (str_contains($key, '.') && self::forgetMetadata($metadata, [$key])) || $removed;
+            }
+            if ($removed) {
+                static::query()->whereKey($row->id)->toBase()->update([
+                    'metadata' => (array) $metadata === [] ? null : json_encode($metadata, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
+                ]);
+                $stripped[] = $row->id;
+            }
+        }
+
+        return count(array_unique([...$identified, ...$stripped]));
+    }
+
+    /**
+     * Remove one value from decoded JSON. Returns whether there was one.
+     *
+     * @param  non-empty-list<string>  $path
+     */
+    private static function forgetMetadata(mixed &$node, array $path): bool
+    {
+        $name = array_shift($path);
+        if ($node instanceof \stdClass && property_exists($node, $name)) {
+            if ($path !== []) {
+                return self::forgetMetadata($node->{$name}, $path);
+            }
+            $found = $node->{$name} !== null;
+            unset($node->{$name});
+
+            return $found;
+        }
+        if (is_array($node) && array_key_exists($name, $node)) {
+            if ($path !== []) {
+                return self::forgetMetadata($node[$name], $path);
+            }
+            // Removing a list item would move the next one into its place, for the next run to remove.
+            $found = $node[$name] !== null;
+            $node[$name] = null;
+
+            return $found;
+        }
+
+        return false;
+    }
+
+    /**
+     * Where a metadata key can be in the JSON. Each number is a list position or an object's key.
+     *
+     * @return list<string>
+     */
+    private static function metadataPaths(string $key): array
+    {
+        $paths = ['metadata'];
+        foreach (explode('.', $key) as $depth => $name) {
+            $next = [];
+            foreach ($paths as $path) {
+                $next[] = $path.'->'.$name;
+                // Laravel cannot write a position in a list that is itself under the key "0".
+                if (ctype_digit($name) && ! str_ends_with($path, '->0')) {
+                    // It reads the column name up to the first arrow.
+                    $next[] = $path.($depth === 0 ? '->' : '')."[{$name}]";
+                }
+            }
+            $paths = $next;
+        }
+
+        return $paths;
     }
 
     /** @return list<string> */

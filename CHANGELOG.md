@@ -4,6 +4,15 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- `bherila-auth:anonymize-audit-log` handles an application's own `anonymize_metadata_keys`
+  correctly. The default key was not affected. Keys with a number (`contacts.0.email`) now match
+  rows that have no other personal detail, a top-level key listed after a nested one is always
+  removed, empty JSON objects elsewhere in the metadata stay objects, overlapping runs with
+  different keys do not undo each other, and the printed count includes rows where only the
+  metadata changed.
+
 ## v0.35.1 - 2026-12-23
 
 Clear personal details from the auth audit log. Nothing to do before upgrading, and no
