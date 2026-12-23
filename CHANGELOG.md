@@ -4,7 +4,10 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.35.1 - 2026-12-23
+
+Clear personal details from the auth audit log. Nothing to do before upgrading, and no
+migration.
 
 - Audit log anonymization, off by default. `BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS` and the
   daily `bherila-auth:anonymize-audit-log` command strip email, IP address, browser and session
