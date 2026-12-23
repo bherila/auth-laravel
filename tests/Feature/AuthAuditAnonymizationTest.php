@@ -84,6 +84,53 @@ class AuthAuditAnonymizationTest extends TestCase
         $this->assertSame('person@example.test', $waiting->refresh()->email);
     }
 
+    /** @return array<string, array{list<string>, string, string|null}> */
+    public static function metadataKeys(): array
+    {
+        return [
+            // Clearing a list item in place keeps the later ones from moving up, to be cleared by the next run.
+            'a list position' => [['contacts.0'], '{"contacts":["a","b"]}', '{"contacts":[null,"b"]}'],
+            'a field of a list item' => [['contacts.0.email'], '{"contacts":[{"email":"a","id":1},{"email":"b"}]}', '{"contacts":[{"id":1},{"email":"b"}]}'],
+            'a number as an object key' => [['attempts.5.ip'], '{"attempts":{"5":{"ip":"a","n":1}}}', '{"attempts":{"5":{"n":1}}}'],
+            'a position in a top-level list' => [['0.email'], '[{"email":"a","id":1}]', '[{"id":1}]'],
+            'a top-level key after a nested one' => [['person.name', 'email'], '{"person":{"name":"a","email":"kept"},"email":"b"}', '{"person":{"email":"kept"}}'],
+            'empty objects and lists elsewhere' => [['email'], '{"email":"a","context":{},"list":[],"ratio":1.0}', '{"context":{},"list":[],"ratio":1.0}'],
+            'the last key' => [['email'], '{"email":"a"}', null],
+        ];
+    }
+
+    /** @param list<string> $keys */
+    #[DataProvider('metadataKeys')]
+    public function test_only_the_listed_metadata_is_removed(array $keys, string $before, ?string $after): void
+    {
+        config(['bherila-auth.audit.anonymize_after_days' => 90, 'bherila-auth.audit.anonymize_metadata_keys' => $keys]);
+        // Nothing personal in the columns, so only the metadata can make the row eligible.
+        $id = $this->makeLog(91, ['email' => null, 'ip_address' => null, 'user_agent' => null, 'session_id' => null])->id;
+        DB::table('auth_audit_log')->where('id', $id)->update(['metadata' => $before]);
+
+        $this->assertSame(1, (new AuthAuditLog)->anonymizeAll());
+        $this->assertSame($after, DB::table('auth_audit_log')->where('id', $id)->value('metadata'));
+        $this->assertSame(0, (new AuthAuditLog)->anonymizeAll());
+    }
+
+    public function test_a_key_another_run_removed_meanwhile_is_not_written_back(): void
+    {
+        config(['bherila-auth.audit.anonymize_after_days' => 90, 'bherila-auth.audit.anonymize_metadata_keys' => ['email']]);
+        $id = $this->makeLog(91, ['metadata' => ['email' => 'a', 'phone' => 'b', 'n' => 1]])->id;
+        // Runs once the rows are chosen, before they are changed.
+        $done = false;
+        DB::connection()->beforeStartingTransaction(function () use ($id, &$done): void {
+            if (! $done) {
+                $done = true;
+                DB::table('auth_audit_log')->where('id', $id)->update(['metadata' => '{"email":"a","n":1}']);
+            }
+        });
+
+        $this->assertSame(1, (new AuthAuditLog)->anonymizeAll());
+        $this->assertTrue($done);
+        $this->assertSame('{"n":1}', DB::table('auth_audit_log')->where('id', $id)->value('metadata'));
+    }
+
     /** @return array<string, array{mixed}> */
     public static function valuesThatKeepEverything(): array
     {
