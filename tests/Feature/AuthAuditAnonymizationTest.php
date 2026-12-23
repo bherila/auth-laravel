@@ -98,6 +98,7 @@ class AuthAuditAnonymizationTest extends TestCase
             'numbers of both kinds' => [['a.0.1.b'], '{"a":[{"1":{"b":"a","n":1}}]}', '{"a":[{"1":{"n":1}}]}'],
             'an empty value under a key with dots beside the nested one' => [['person.contact.email'], '{"person":{"contact.email":null,"contact":{"email":"a","n":1}}}', '{"person":{"contact.email":null,"contact":{"n":1}}}'],
             'a top-level key with dots beside the nested one' => [['person.email'], '{"person.email":"a","person":{"email":"b","n":1}}', '{"person":{"n":1}}'],
+            'a name PHP objects cannot have' => [['email'], '{"email":"a","\u0000n":1}', '{"email":null,"\u0000n":1}'],
             'the last key' => [['email'], '{"email":"a"}', null],
         ];
     }

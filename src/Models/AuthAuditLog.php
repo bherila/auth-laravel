@@ -267,8 +267,10 @@ class AuthAuditLog extends Model
 
         $stripped = [];
         foreach ($rows as $row) {
-            // Decoded as objects: an array would turn an empty object elsewhere into a list.
-            $metadata = is_string($row->metadata) ? json_decode($row->metadata) : null;
+            // Decoded as objects: an array would turn an empty object elsewhere into a list. PHP
+            // refuses that for a name starting with a null byte, so those rows use the array.
+            $json = (string) $row->metadata;
+            $metadata = json_decode($json) ?? json_decode($json, true);
             $removed = false;
             foreach ($keys as $key) {
                 $removed = self::forgetMetadata($metadata, explode('.', $key)) || $removed;
