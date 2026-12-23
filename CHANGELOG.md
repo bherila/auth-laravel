@@ -9,6 +9,98 @@ the first entry here is in the git history.
 - Audit log anonymization, off by default. `BHERILA_AUTH_AUDIT_ANONYMIZE_AFTER_DAYS` and the
   daily `bherila-auth:anonymize-audit-log` command strip email, IP address, browser and session
   ID from older rows and keep the events. See [Anonymization](README.md#anonymization).
+- `Services\AuthAuditErasure` clears a deleted person's email, IP address, browser and session ID
+  from the auth audit log and keeps the rows. Applications call it where they permanently delete
+  an account. See [Deleting an account](README.md#deleting-an-account).
+
+## v0.35.0 - 2026-12-22
+
+Provider personal tokens, live status checks for sensitive scopes, and eligibility
+questions. No migration.
+
+- **Before upgrading:** an application that has `provider_api.enabled` on, uses
+  `RequireScopes`, and binds a `ScopePresentation` with a sensitive group must first
+  set up its introspection credential. Get it from the provider
+  (`auth-manager:apis:introspection-credential`; the provider must already run a
+  release that has this command, so upgrade it first) and set
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID` and
+  `BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_SECRET`. Without it, routes that
+  require a scope of a sensitive group start answering 503 to provider tokens after
+  the upgrade. `ScopeGroup`'s `sensitive` flag was presentation only until now.
+  Sessions and Passport tokens are not affected, nor are applications with
+  `provider_api.enabled` off.
+- Operations that require a sensitive scope (`provider_api.sensitive_scopes`,
+  or a sensitive group of the bound `ScopePresentation`) check a provider
+  token's current status: `RequireScopes` introspects it with the API's
+  `provider_api.introspection` credential, caches the answer for 30 seconds by
+  `jti`, and refuses it with 401 `invalid_token` unless the provider answers
+  active for the same token, subject, client and resource. A provider that
+  cannot answer, or a missing credential, is a 503. Registries call
+  `ProviderTokenStatus::allows()`.
+- Provider personal tokens (`amp_`), behind `provider_api.personal_tokens.enabled`:
+  the `provider-api` guard introspects them (60 seconds cached when active, 10
+  when not), refuses connection scopes and resources that admit one, compares
+  `aud` and `resource` with the route's resource, and limits unknown tokens per
+  client address before they reach the provider. An address past that limit gets
+  429 `rate_limited` with `Retry-After`, not a 401: the token has not been checked.
+- The `provider-api` guard repeats a 503 or 429 when its user is read again in the
+  same request. The second read used to answer "no user", which became a 401.
+- The `provider-api` guard keeps a user set with `setUser()` across requests, so
+  `actingAs()` and `Passport::actingAs()` work in tests. A user resolved from a
+  token is still dropped when the request changes, now in the fallback guard too.
+- Protected-resource metadata no longer needs the local authorization server: it
+  answers when `oauth_server.enabled` or `provider_api.enabled` is on.
+  `AgentOAuthServer::protectedResourceRoutes()` registers only those documents, for
+  an application that takes only provider tokens. The authorization-server
+  metadata, registration and token routes still need `oauth_server.enabled`.
+- `ProviderAccessToken::clientId()` returns null for a personal token, which
+  has `personal` set.
+- `bherila-auth:api-catalog` writes the application's provider API catalog
+  fragment from `oauth_server.resources` and `oauth_server.scopes`, with a
+  documented canonical digest; `--check` fails CI on a stale fragment, and
+  `bherila-auth:api-catalog:verify` compares it with the provider's published
+  catalog.
+- The delegated access endpoint answers the provider's `eligibility` question
+  ("may this person use this API with these scopes?") through a new interface the
+  application binds, `ApiEligibility`, with `ApiEligibilityAnswer::all()`,
+  `some()` or `none()`. Only the provider itself, as the assertion's subject, may
+  ask it, and it may ask nothing else (`not_authorized`, 403). The endpoint's
+  route now exists when either this or `ApplicationAccessAdapter` is bound; an
+  operation without its handler is `invalid_request` (422). So is a question about
+  an API other than `provider_api.catalog.api` or a resource not in
+  `oauth_server.resources`, where those are set. Questions have their own rate
+  limit, `delegated_access.eligibility_per_minute` (600).
+- `provider_api.check_eligibility` (`BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY`,
+  off) asks the same handler on every personal-token call and on operations
+  requiring a sensitive scope, in `ProviderTokenStatus::allows()` and so in
+  `RequireScopes`. A withheld scope is a 403 `account_not_eligible`, or
+  `account_not_provisioned`; a check that cannot be made is a 503. While it is off,
+  someone suspended only in the application keeps using a personal token until it
+  expires, even with a handler bound. `bherila-auth:api-catalog --check` and
+  `bherila-auth:api-catalog:verify` warn about that combination without failing.
+- `BWH\Auth\Testing\AssertsApiEligibility` checks an application's handler through
+  the real endpoint.
+- Applications that publish `config/bherila-auth.php` add
+  `provider_api.introspection`, `sensitive_scopes`, `connection_scopes`,
+  `personal_tokens`, `catalog` and `check_eligibility`, and
+  `delegated_access.eligibility_per_minute`.
+- Passkey sign-in (`POST /api/passkeys/auth/options` and `POST /api/passkeys/auth`) has its
+  own named limiter, `bherila-auth.passkey-sign-in`: 120 requests a minute per IP for the two
+  routes together, which is 60 sign-ins. The 429 is JSON whether or not the request asks for
+  JSON.
+  - It is on by default and reaches an application that published its config earlier. Tune it
+    under `rate_limits.passkey_sign_in.ip`; raise it where more people sign in from one
+    address, and `null` removes it. An application that already throttles these routes itself
+    can drop its own.
+- The database audit logger keeps at most 1364 characters of the credential id presented in a
+  failed passkey sign-in, the longest a WebAuthn credential id can be in base64url. The id
+  used to find the passkey is not cut.
+- `AgentOAuthServer::routes()` limits client registration in a bucket of its own by default
+  (`throttle:10,60,agent-register`). The limit is still ten an hour per caller, but other
+  unprefixed throttles in the application no longer count toward it, or it toward them. An
+  application that passes its own throttle is unaffected; give that one a prefix too.
+- The documented relying-party sign-in and token introspection routes name a throttle prefix.
+  Copy it into routes made from the earlier examples.
 
 ## v0.34.11 - 2026-12-21
 

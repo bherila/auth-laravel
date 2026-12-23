@@ -29,7 +29,7 @@ namespace BWH\Auth\OAuth\DelegatedAccess;
  *
  * `update` and `remove` carry `operation_id`. The endpoint has already answered a repeat of an
  * operation from its receipt, so an adapter never sees the same write twice; it may record the id
- * with its own audit. `receipt` never reaches the adapter.
+ * with its own audit. `receipt` never reaches the adapter, and `eligibility` goes to {@see ApiEligibility}.
  */
 interface ApplicationAccessAdapter
 {

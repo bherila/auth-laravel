@@ -61,7 +61,7 @@ cannot select or broaden that resource:
 use BWH\Auth\Http\Controllers\OAuthTokenIntrospectionController;
 
 Route::post('/oauth/introspect', OAuthTokenIntrospectionController::class)
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,oauth-introspect');
 
 'oauth_server' => [
     // existing server configuration...
@@ -359,8 +359,10 @@ When `audit.routes_enabled` is true (off by default), it also registers `GET /ap
 
 ## Route rate limits
 
-Every package route that sends mail or checks a credential carries its own named limiter
-(`BWH\Auth\Support\RateLimits`), registered with `RateLimiter::for()` when the package boots.
+Every package route that sends mail or checks a password, code, reset token or passkey carries a
+named limiter (`BWH\Auth\Support\RateLimits`), registered with `RateLimiter::for()` when the
+package boots. The emailed two-factor confirm and report links carry none: their secrets are 64
+random characters.
 Each limiter keys its own buckets, so these routes never share the one unprefixed
 `throttle:N,M` counter the rest of an application uses. Within a limiter every dimension is a
 separate bucket, and a request is refused with 429 when any one is exhausted:
@@ -373,6 +375,7 @@ separate bucket, and a request is refused with 429 when any one is exhausted:
 | `bherila-auth.reset-password` | `POST /api/auth/reset-password` | 10/min per IP; 10 per 15 min per address |
 | `bherila-auth.change-password` | `POST /api/change-password` | 30/min per IP; 6/min per account |
 | `bherila-auth.confirm-password` | `POST /api/auth/confirm-password`, `POST /api/passkeys/confirm/options` and `POST /api/passkeys/confirm` | 30/min per IP; 6/min per account |
+| `bherila-auth.passkey-sign-in` | `POST /api/passkeys/auth/options` and `POST /api/passkeys/auth` | 120/min per IP, both routes together |
 | `bherila-auth.credentials` | issuing API tokens and OAuth apps (`oauth_server.credentials`) | 10/min per account |
 | `bherila-auth.sign-in-link` | `GET` and `POST /api/auth/sign-in-link/{token}` (`sign_in_links`) | 10/min per IP; 5/min per link |
 
@@ -384,6 +387,12 @@ package keeps it whether it is defined before or after the package boots. Addres
 lower-cased and trimmed, and both addresses and challenge tokens are hashed before they become
 cache keys. Counters use Laravel's limiter cache store (`cache.limiter`, else the default),
 which must be shared by every web worker.
+
+A passkey sign-in is two requests, so its default is 60 sign-ins a minute from one address, the
+same as `two-factor-verify`. Everyone behind one office address shares it, and a sign-in page that
+offers passkey autofill asks for options each time it opens: raise `rate_limits.passkey_sign_in.ip`
+for a larger office. These two routes answer the 429 as JSON (`{"message": "Too Many Attempts."}`
+with `Retry-After`) even to a request that does not ask for JSON.
 
 The limiters bound request rates. Guessing a sign-in code is bounded separately, per
 challenge (`two_factor.max_wrong_codes`, below), and the password broker keeps its own
@@ -900,6 +909,58 @@ already declares.
   A bearer request with no provider token and no session, such as a local
   Passport token, carries no authentication context. It gets the same challenge
   and never satisfies a step-up route.
+- **Current status for sensitive scopes.** A provider token is valid for its
+  five minutes without asking the provider, unless the operation requires a
+  sensitive scope. Name those in `BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES`
+  (comma-separated), or mark their group `sensitive` in the bound
+  `ScopePresentation`; both count. `RequireScopes` then introspects the token
+  with this API's credential (`BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID`
+  and `_CLIENT_SECRET`, from the provider's `auth-manager:apis:introspection-credential`)
+  and refuses it with 401 `invalid_token` unless the provider answers active for
+  the same token, subject, client and route resource. Answers are cached for
+  30 seconds by `jti`. An operation registry outside the routes calls
+  `ProviderTokenStatus::allows($request, $token, $scopes)` itself. A provider
+  that cannot answer (timeout, error, 429, or an active answer missing `iss`,
+  `sub`, `aud`, `resource`, `jti`, `scope`, `client_id` or an integer `exp`), or
+  a missing credential, is a 503 and is not cached: the check fails closed.
+
+  **Before upgrading** from a release without this check: an application with
+  `BHERILA_AUTH_PROVIDER_API_ENABLED=true` and a group already marked `sensitive`
+  must configure the introspection credential first. Until it does, `RequireScopes`
+  routes that require a scope of that group answer provider tokens with 503.
+- **Personal tokens.** With `BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS=true`, an
+  `amp_` bearer token is introspected rather than handed to the fallback. It is
+  accepted only for the route's resource (`aud` and `resource`), within its
+  ceiling, and never with a connection scope (`provider_api.connection_scopes`,
+  `mcp:use` by default) or on a resource whose ceiling holds one. Answers are
+  cached by the token's SHA-256: 60 seconds when active, 10 when not. An active
+  answer missing a field, or an integer `credential_version`, is a 503, uncached. Each client
+  address may present 20 unknown personal tokens a minute
+  (`BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE`). Each is counted before
+  the provider is asked, so failed and parallel requests count, and given back when
+  the answer is active. Beyond that, a token without a cached answer gets 429
+  `rate_limited` with `Retry-After` and the provider is not asked: the token may be
+  valid, so it is not a 401. The token on the request has
+  `personal` set and no `clientId()`. Personal tokens cannot step up: they carry
+  no authentication context. Introspection does not say whether the application
+  still allows the person: the provider asks that when it creates the token, not
+  when the token is used. Turn on the next check wherever personal tokens are on.
+- **The application's own eligibility.** With
+  `BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY=true`, `ProviderTokenStatus::allows()`
+  (so `RequireScopes` too) also asks the application's
+  [`ApiEligibility` handler](#answering-api-eligibility) about the scopes the
+  operation requires, on every personal-token call and on operations requiring a
+  sensitive scope. A withheld scope is a 403 `account_not_eligible` with `reason`
+  (`not_permitted` or `suspended`), or `account_not_provisioned`. The check fails
+  closed: a handler that throws, no bound handler, or no `provider_api.catalog.api`
+  is reported and answered 503. A route using neither `RequireScopes` nor
+  `allows()` is not checked.
+
+  This check is off by default, and binding the handler does not turn it on.
+  Without it, someone suspended only in the application (not at the provider, and
+  not refused by the `CredentialOwnerPolicy`) keeps using a personal token until
+  it expires. `bherila-auth:api-catalog --check` and `:verify` warn when personal
+  tokens are on and a handler is bound but this check is off.
 - **Outages.** Keys that cannot be read, with none cached, answer 503 with
   `Retry-After`, so clients keep their tokens.
 - **Challenges.** Render `OAuthProtectedResource::unauthenticated()` for
@@ -908,6 +969,60 @@ already declares.
   protected-resource metadata name the provider as the authorization server.
   Leave it off during dual-accept, and turn it on when new connections should go
   to the provider. Existing local tokens keep working through the fallback.
+
+  An application that takes only provider tokens, with `oauth_server.enabled` off,
+  still serves those documents. Turn `provider_api.advertise` on and register them
+  alone:
+
+  ```php
+  // routes/web.php
+  AgentOAuthServer::protectedResourceRoutes();
+  ```
+
+  That adds one document per `oauth_server.resources` entry and nothing else: no
+  authorization-server metadata, registration, token or consent route. An
+  application that already calls `AgentOAuthServer::routes()` needs no change; its
+  other routes keep answering 404 while the server is off. With the server off and
+  `advertise` off, the documents name no authorization server.
+
+#### The catalog fragment
+
+The provider's API catalog takes each application's resources and scopes from a
+fragment the application generates, so consent copy and the scope ceilings the
+guard enforces come from one declaration. Name the API in
+`provider_api.catalog` (`api`, `name`, and optionally `resources` and
+`default_resource`), give every scope a description in `oauth_server.scopes`,
+then:
+
+```bash
+php artisan bherila-auth:api-catalog --generated-from="records@$(git rev-parse --short HEAD)"
+php artisan bherila-auth:api-catalog --check     # in CI: fails when the committed file is stale (digest, api or fragment_version)
+php artisan bherila-auth:api-catalog:verify      # after each deploy and daily
+```
+
+The fragment (`provider-api-catalog.json` by default) lists every resource with a
+scope ceiling, its identifier, its scopes, and `requires` for the connection
+scopes it carries. Each scope has its description, plus `sensitive` and
+`connection` where they apply. Its `sha256` is the digest of the canonical JSON
+of `name`, `default_resource`, `resources` and `scopes`. In that canonical form:
+
+- object keys and scope lists are sorted;
+- `requires` appears only when non-empty, and `sensitive` and `connection` only
+  when true;
+- slashes and Unicode are left unescaped.
+
+The instance catalog pins that digest. `verify` fetches the provider's
+`/.well-known/api-catalog/{api}` and fails on any of these:
+
+- a different digest, name, default resource, identifier, `requires`,
+  description or flag;
+- a scope the application requires but the provider lacks, on a resource or in
+  its scope definitions.
+
+It warns about a scope or resource the provider offers but this application
+does not, and ignores the provider's alias resources. `verify` and `--check` also
+warn, without failing, when personal tokens are accepted and the bound
+`ApiEligibility` handler is not asked about them.
 
 #### Testing with provider tokens
 
@@ -954,14 +1069,14 @@ use BWH\Auth\OAuth\Server\AgentOAuthServer;
 'middleware' => AgentOAuthServer::passportMiddleware(),
 
 // routes/web.php (outside the web group: machine endpoints)
-AgentOAuthServer::routes([], 'throttle:10,60,agent-register');
+AgentOAuthServer::routes();
 ```
 
 | Setting | Value |
 |---|---|
 | Resource | `APP_URL/api/v1` (RFC 8707). An omitted `resource` is taken as this one; a different explicit resource is refused. |
 | PKCE | S256 required for every client |
-| Self-registration | `POST /oauth/register`, public clients only, ten registrations per hour in this example. The third throttle argument gives registration its own bucket. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
+| Self-registration | `POST /oauth/register`, public clients only, ten registrations per hour per caller by default (`throttle:10,60,agent-register`). Pass another throttle as the second argument of `routes()` to change it, and keep the third part, which gives registration its own bucket. A request for `client_secret_post` or `client_secret_basic` is accepted and registered public; the response says `none`. A refusal's `error_description` names the fields at fault. |
 | Token endpoint auth methods advertised | `none`, `client_secret_basic`, `client_secret_post`. Confidential clients are only ones a person registers. |
 | Discovery routes | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/api/v1`. That's the only path whose `resource` matches, per RFC 9728. Point your MCP endpoint's `WWW-Authenticate resource_metadata` at it. A deployment mounted under a path must route the host-root well-known URL to the app. |
 | Kill switch | `OAUTH_SERVER_ENABLED` |
@@ -1079,7 +1194,9 @@ Validation (first use; `LogicException` naming the id or scope): every scope is 
 
 Per surface, groups keep only offered scopes in declared order, drop empty groups, and add a final `other` group (`consent.ungrouped_label`) for offered scopes in no group. A preset appears only where every one of its scopes is offered. The index adds `scope_groups` and `scope_presets`, plus `token_scope_groups` and `token_scope_presets` beside `token_scopes`, only when groups or presets are bound; `token_connection_scopes` stays ungrouped. A group is `{id, label, description, sensitive, scopes}`, a preset `{id, label, description, scopes}`; `scopes` are ids from the sibling list.
 
-Presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent.
+Grouping is presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent.
+
+`sensitive` does more than mark the group where the application accepts provider tokens (`provider_api.enabled`): `RequireScopes` then checks a provider token's current status before any operation that requires one of the group's scopes. Set up the introspection credential first, or those operations answer 503 to provider tokens; see [the `provider-api` guard](#the-provider-api-guard).
 
 ##### Scope implications
 
@@ -1644,6 +1761,19 @@ The command clears `email`, `ip_address`, `user_agent` and `session_id`, and rem
 
 Only a whole number of days from 1 through 36500 turns it on; anything else strips nothing, and the command prints a warning. Stripping cannot be undone. The login throttle counts recent rows by email and IP address, so keep the setting longer than `bherila-auth.throttle.decay_minutes`. An application that copies rows elsewhere first can call `(new AuthAuditLog)->anonymizeAll(beforeId: $id)` to leave the uncopied rows alone.
 
+### Deleting an account
+
+The table's foreign keys only unlink an account's rows: the email, IP address, browser and session ID stay in them. Clear those where the account is permanently deleted, in the same transaction and before the account row goes:
+
+```php
+app(\BWH\Auth\Services\AuthAuditErasure::class)
+    ->erase($user->id, $user->email, $user->oauth_subject);
+```
+
+The last argument is the account's provider subject; read it from your own column if `provider_identity.binding.subject_column` names another one.
+
+It clears the email, IP address, browser and session ID from rows about the person and from unlinked rows naming the same address, such as failed sign-ins. When an administrator acted on the account, only the email goes: the network details are the administrator's. Rows where the person acted on someone else's account lose the person's network details. `reason` and `metadata` stay, so keep personal details out of them. The login throttle no longer counts attempts cleared this way. Do not use it on rows sealed in a tamper-evident chain: changing one breaks the chain.
+
 > **Since 0.4.2.** The `bherila-auth:prune-audit-log` artisan command was added in 0.4.2.
 
 > **Since 0.2.0.** The audit-log table, default database logger, `BinaryIpAddressCast`, `ClientIp`, the `LogsAuthEvents` trait, read endpoints, retention, and the `loginSucceeded`/`loginFailed`/`loggedOut` contract methods were added in 0.2.0. The contract gained methods; implementations should extend `BWH\Auth\Services\AbstractAuthAuditLogger` (which provides no-op defaults) rather than implementing the interface directly.
@@ -1888,6 +2018,7 @@ applications applies to every operation.
 | `update` | `subject`, `expected_revision`, `access`, `display_name` (provisioning only), `operation_id` | a state |
 | `remove` | `subject`, `expected_revision`, `operation_id` | a state |
 | `receipt` | `operation_id` | `operation_id`, `status`, and when known `response_status`, `response` |
+| `eligibility` | `subject`, `api`, `resource`, `scopes` | `subject`, `api`, `nonce`, `allowed_scopes`, `reason` ([below](#answering-api-eligibility)) |
 
 A state is `subject`, `provisioned`, `revision`, `access`, `allowed_edits`, optionally with the
 metadata below. `allowed_edits.remove` is a required boolean: whether a
@@ -2085,7 +2216,8 @@ The package serves `POST /application-access` for contract version 3. The applic
 only what is its own: an adapter deciding who may manage access and what they may see and change.
 
 1. Implement `BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter` and bind it in a service
-   provider's `register()`. Binding it is the opt-in: without a binding there is no route.
+   provider's `register()`. Binding it is the opt-in: without a binding (of it or of
+   [`ApiEligibility`](#answering-api-eligibility)) there is no route.
 
    ```php
    $this->app->bind(ApplicationAccessAdapter::class, MyApplicationAccessAdapter::class);
@@ -2111,7 +2243,8 @@ only what is its own: an adapter deciding who may manage access and what they ma
    | `DELEGATED_ACCESS_RECEIPT_CONNECTION` | optional; the receipts table's connection, the nonce connection otherwise. Durable and shared by every worker |
 
    `bherila-auth.delegated_access.path` (default `/application-access`) and `per_minute` (default
-   120 per client IP) are config-only. The limit is applied inside the controller after the enabled
+   120 per client IP; `eligibility_per_minute`, default 600, counts `eligibility` questions
+   separately) are config-only. The limit is applied inside the controller after the enabled
    check, so a disabled endpoint answers 404 and never 429. If any listed key
    file is unreadable, `OAUTH_PROVIDER` is unset or disagrees with `oauth_client.provider`, or
    `DELEGATED_ACCESS_ISSUER` is not the sign-in provider's `oauth_client.base_url` (a trailing
@@ -2291,6 +2424,65 @@ $this->assertDelegatedReceiptsReplayThroughTheEndpoint($administrator, $target);
 ```
 
 The workspaces search check only confirms an empty page for it.
+
+#### Answering API eligibility
+
+Before the provider issues, refreshes or creates a token for one of this application's APIs, it can
+ask whether the person may still use it: the `eligibility` operation on the same endpoint. The
+application answers through its own small interface, separate from the adapter:
+
+```php
+final class RecordsApiEligibility implements ApiEligibility
+{
+    public function answer(string $subject, string $api, string $resource, array $scopes): ApiEligibilityAnswer
+    {
+        $account = $this->accountFor($subject); // by provider and subject; never create one here
+
+        return match (true) {
+            $account === null => ApiEligibilityAnswer::none('not_provisioned'),
+            $account->is_suspended => ApiEligibilityAnswer::none('suspended'),
+            default => ApiEligibilityAnswer::some($account->apiScopes()), // the rest are `not_permitted`
+        };
+    }
+}
+
+$this->app->bind(ApiEligibility::class, RecordsApiEligibility::class); // in register()
+```
+
+- `all()`, `some($scopes, $reason)` and `none($reason)` are read against the scopes asked about, so
+  `some()` may name everything a role permits: nothing wider is sent, and a reason goes with an
+  answer only when a scope is withheld. Reasons are `not_provisioned`, `not_permitted` and `suspended`.
+- **Only the provider asks.** The assertion's subject is the issuer itself and the person is the
+  `subject` parameter. Anyone else asking, and the issuer attempting any other operation, is
+  refused with `not_authorized` (403) before application code runs.
+- **Asking changes nothing.** It never provisions an account, needs no `writes_enabled`, and keeps
+  no receipt.
+- The package adds `subject`, `api` and `nonce` (the assertion's `jti`), which tie the unsigned
+  answer to its question. A handler that throws is reported and answered `internal_error` (500),
+  which the provider treats as no answer, never as a refusal.
+- **Only about this application's API.** A `resource` that is not the identifier of one of the
+  `oauth_server.resources`, or an `api` that differs from `provider_api.catalog.api`, is
+  `invalid_request` (422) before the handler runs. The provider treats that as no answer, so it
+  denies nobody. Each check needs its setting. An application without them, because it verifies
+  provider tokens itself, is asked about any; its handler should throw for one it does not serve.
+- An operation whose handler is not bound is `invalid_request` (422): `eligibility` without an
+  `ApiEligibility`, every other operation without an adapter. An application may bind either alone;
+  it still needs the endpoint configuration and the nonce table above.
+
+Binding the handler does not check tokens in use. That takes `provider_api.check_eligibility`, off by
+default; turn it on if the application accepts personal tokens. See
+[the `provider-api` guard](#the-provider-api-guard).
+
+`BWH\Auth\Testing\AssertsApiEligibility` asks the application's handler through the real endpoint.
+Implement `apiEligibilityRecord()` to read every account and identity binding from the
+application's tables; each question is checked to leave it unchanged.
+
+```php
+$this->assertApiEligibilityAllows($editor, 'records', $resource, ['records:read', 'records:write']);
+$this->assertApiEligibilityWithholds($viewer, 'records', $resource, ['records:read', 'records:write'], ['records:read'], 'not_permitted');
+$this->assertApiEligibilityNeverProvisions('records', $resource, ['records:read']);
+$this->assertApiEligibilityRefusesPeople($editor, 'records', $resource, ['records:read']);
+```
 
 ## Workspace role synchronization
 

@@ -135,6 +135,27 @@ class DatabaseAuthAuditLoggerTest extends TestCase
         $this->assertSame('cred-abc-123', $log->metadata['credential_id']);
     }
 
+    public function test_the_longest_webauthn_credential_id_is_logged_whole_and_a_longer_one_is_cut(): void
+    {
+        $longest = rtrim(strtr(base64_encode(str_repeat("\xff", 1023)), '+/', '-_'), '=');
+        $this->assertSame(1364, strlen($longest));
+
+        app(AuthAuditLogger::class)->passkeyLoginFailed($this->request(), null, $longest, 'bad signature');
+        app(AuthAuditLogger::class)->passkeyLoginFailed($this->request(), null, $longest.str_repeat('A', 100_000), 'bad signature');
+
+        $logged = AuthAuditLog::query()->orderBy('id')->get()->map(fn (AuthAuditLog $log): string => $log->metadata['credential_id'])->all();
+        $this->assertSame([$longest, $longest], $logged);
+    }
+
+    public function test_a_failed_passkey_sign_in_logs_a_bounded_credential_id(): void
+    {
+        $this->postJson('/api/passkeys/auth', ['credential' => ['id' => str_repeat('A', 5000)]])
+            ->assertStatus(422)->assertJsonPath('error', 'Authentication failed.');
+
+        $log = AuthAuditLog::query()->where('event', AuthAuditLog::EVENT_PASSKEY_LOGIN_FAILED)->firstOrFail();
+        $this->assertSame(str_repeat('A', 1364), $log->metadata['credential_id']);
+    }
+
     public function test_two_factor_reported_suspicious_marks_row_suspicious(): void
     {
         $user = $this->user();

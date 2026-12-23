@@ -5,6 +5,7 @@ namespace BWH\Auth\Support;
 use BWH\Auth\Models\TwoFactorAttempt;
 use Closure;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use InvalidArgumentException;
@@ -46,6 +47,12 @@ final class RateLimits
     /** `POST {prefix}/auth/confirm-password`: per IP and per account (checks the password). */
     public const string CONFIRM_PASSWORD = 'bherila-auth.confirm-password';
 
+    /**
+     * `POST {prefix}/passkeys/auth/options` and `POST {prefix}/passkeys/auth`: per IP, one bucket
+     * for both. Nobody is named before the assertion is verified, so there is no account to key on.
+     */
+    public const string PASSKEY_SIGN_IN = 'bherila-auth.passkey-sign-in';
+
     /** Issuing personal API tokens and OAuth apps (`oauth_server.credentials`): per account. */
     public const string CREDENTIALS = 'bherila-auth.credentials';
 
@@ -83,6 +90,10 @@ final class RateLimits
             'ip' => self::ip($request),
             'account' => self::account($request),
         ]));
+
+        self::define(self::PASSKEY_SIGN_IN, static fn (Request $request): Limit|array => self::refusingInJson($request, self::limits('passkey_sign_in', [
+            'ip' => self::ip($request),
+        ])));
 
         self::define(self::CREDENTIALS, static fn (Request $request): Limit|array => self::limits('credentials', [
             'account' => self::account($request),
@@ -143,6 +154,27 @@ final class RateLimits
         }
 
         return $limits === [] ? Limit::none() : $limits;
+    }
+
+    /**
+     * The JSON 429 the other limited routes give their callers, for a route whose browser code
+     * need not send `Accept: application/json` and would otherwise get an HTML error page it
+     * cannot parse. A request that asks for JSON keeps the application's own handling.
+     *
+     * @param  Limit|list<Limit>  $limits
+     * @return Limit|list<Limit>
+     */
+    private static function refusingInJson(Request $request, Limit|array $limits): Limit|array
+    {
+        if ($request->expectsJson()) {
+            return $limits;
+        }
+
+        foreach (is_array($limits) ? $limits : [$limits] as $limit) {
+            $limit->response(static fn (Request $request, array $headers): JsonResponse => new JsonResponse(['message' => 'Too Many Attempts.'], 429, $headers));
+        }
+
+        return $limits;
     }
 
     /** @return array{int, int} */

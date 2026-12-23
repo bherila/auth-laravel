@@ -41,8 +41,8 @@ use Symfony\Component\HttpFoundation\Response;
  *
  *     final class OAuthLoginController extends RelyingPartyLoginController {}
  *
- *     Route::get('/oauth/redirect', [OAuthLoginController::class, 'redirect'])->middleware('throttle:20,1');
- *     Route::get('/oauth/callback', [OAuthLoginController::class, 'callback'])->middleware('throttle:20,1');
+ *     Route::get('/oauth/redirect', [OAuthLoginController::class, 'redirect'])->middleware('throttle:20,1,oauth-redirect');
+ *     Route::get('/oauth/callback', [OAuthLoginController::class, 'callback'])->middleware('throttle:20,1,oauth-callback');
  *     Route::post('/logout', [OAuthLoginController::class, 'logout'])->name('logout');
  *
  * The callback, in order: exchange the code and fetch the identity; resolve the local account

@@ -36,6 +36,11 @@ return [
         // Both check the account's current password.
         'change_password' => ['ip' => [30, 1], 'account' => [6, 1]],
         'confirm_password' => ['ip' => [30, 1], 'account' => [6, 1]],
+        // Passkey sign-in: the options request and the assertion count in one bucket, so this is
+        // 60 sign-ins a minute from one address, as two_factor_verify allows. An office behind
+        // one address shares it, and a sign-in page offering passkey autofill asks for options
+        // each time it opens, so raise it for a larger one.
+        'passkey_sign_in' => ['ip' => [120, 1]],
         // Issuing personal API tokens and OAuth apps (oauth_server.credentials).
         'credentials' => ['account' => [10, 1]],
         // Break-glass sign-in links (sign_in_links), the page and the form alike. Per link, with
@@ -444,8 +449,9 @@ return [
 
     'delegated_access' => [
         // The endpoint an identity provider calls to manage people's access in this application
-        // (delegated access contract version 3). Its route exists only when the application binds
-        // BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter, and answers 404 until enabled.
+        // (delegated access contract version 3), and to ask who may use its APIs. Its route exists only
+        // when the application binds BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter or
+        // ApiEligibility, and answers 404 until enabled.
         'enabled' => env('DELEGATED_ACCESS_ENABLED', false),
         // Whether delegated changes (`update`, `remove`) are accepted. Off by default, independent of the
         // provider's own switch, so this application decides when it accepts writes.
@@ -467,7 +473,10 @@ return [
         // shared by every worker, like the nonces: a lost receipt lets a repeated write run again.
         'receipt_connection' => env('DELEGATED_ACCESS_RECEIPT_CONNECTION', env('DELEGATED_ACCESS_NONCE_CONNECTION')),
         'path' => '/application-access',
+        // Requests per client address. `eligibility` questions have their own limit: the provider asks
+        // at token refreshes, which must not use up what the administration screens need.
         'per_minute' => 120,
+        'eligibility_per_minute' => 600,
     ],
 
     'application_invitations' => [
@@ -511,6 +520,42 @@ return [
         // Discovery: protected-resource metadata names the provider as the authorization server.
         // Leave off during dual-accept; turn on when new connections should go to the provider.
         'advertise' => (bool) env('BHERILA_AUTH_PROVIDER_API_ADVERTISE', false),
+        // This API's introspection credential at the provider (auth-manager:apis:introspection-credential).
+        // Used for current-status checks and personal tokens; without it both are refused with 503.
+        // The endpoint defaults to the issuer's /oauth/agents/introspect.
+        'introspection' => [
+            'client_id' => env('BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_ID'),
+            'client_secret' => env('BHERILA_AUTH_PROVIDER_API_INTROSPECTION_CLIENT_SECRET'),
+            'endpoint' => env('BHERILA_AUTH_PROVIDER_API_INTROSPECTION_ENDPOINT'),
+        ],
+        // Scopes whose operations check the token's current status first (30-second cache, fail
+        // closed), beside every scope in a sensitive group of the bound ScopePresentation.
+        'sensitive_scopes' => env('BHERILA_AUTH_PROVIDER_API_SENSITIVE_SCOPES', ''),
+        // Also ask the application's own ApiEligibility handler on those operations and on every
+        // personal-token call. Needs the handler bound and `catalog.api` set; without them, or when the
+        // handler fails, such calls are refused with 503. Off, someone suspended only in this application
+        // keeps using a personal token until it expires, even with the handler bound.
+        'check_eligibility' => (bool) env('BHERILA_AUTH_PROVIDER_API_CHECK_ELIGIBILITY', false),
+        // Scopes only a connection may carry: a personal token naming one, or presented to a
+        // resource whose ceiling holds one, is refused.
+        'connection_scopes' => ['mcp:use'],
+        // This application's fragment of the provider's API catalog (`bherila-auth:api-catalog`,
+        // `--check` in CI, `:verify` after deploys). Resources default to every configured
+        // resource with a scope ceiling; descriptions come from oauth_server.scopes.
+        'catalog' => [
+            'api' => env('BHERILA_AUTH_PROVIDER_API_CATALOG_API'),
+            'name' => env('BHERILA_AUTH_PROVIDER_API_CATALOG_NAME', env('APP_NAME')),
+            'resources' => null,
+            'default_resource' => null,
+            'path' => 'provider-api-catalog.json',
+        ],
+        // Opaque `amp_` personal tokens, validated by introspection (60 seconds active, 10 inactive).
+        // Unknown or inactive tokens are limited per client address before they reach the provider;
+        // past the limit, a token without a cached answer is refused with 429 and `Retry-After`.
+        'personal_tokens' => [
+            'enabled' => (bool) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_TOKENS', false),
+            'unknown_per_minute' => (int) env('BHERILA_AUTH_PROVIDER_API_PERSONAL_UNKNOWN_PER_MINUTE', 20),
+        ],
     ],
 
     'identity_tombstones' => [

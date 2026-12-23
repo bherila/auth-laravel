@@ -179,28 +179,46 @@ final class AgentOAuthServer
      * group (no session or CSRF: these are called by machines).
      *
      * @param  list<class-string|string>  $protectedResourceMiddleware  e.g. a CORS policy for browser MCP clients
+     * @param  string  $registrationThrottle  Keep the third argument (a prefix) in a custom one: without
+     *                                        it, registration shares one counter per caller with every
+     *                                        other unprefixed throttle in the application
      */
-    public static function routes(array $protectedResourceMiddleware = [], string $registrationThrottle = 'throttle:10,60'): void
+    public static function routes(array $protectedResourceMiddleware = [], string $registrationThrottle = 'throttle:10,60,agent-register'): void
     {
-        Route::withoutMiddleware(['web'])->middleware([EnsureOAuthServerEnabled::class, OAuthEndpointCors::class])->group(static function () use ($protectedResourceMiddleware, $registrationThrottle): void {
+        Route::withoutMiddleware(['web'])->middleware([EnsureOAuthServerEnabled::class, OAuthEndpointCors::class])->group(static function () use ($registrationThrottle): void {
             // RFC 8414: an issuer with a path is discovered under that path too.
             $issuerPath = rtrim((string) (parse_url((string) config('bherila-auth.oauth_server.issuer', ''), PHP_URL_PATH) ?? ''), '/');
             foreach (array_unique(['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server'.$issuerPath]) as $path) {
                 Route::match(['GET', 'OPTIONS'], $path, [OAuthMetadataController::class, 'authorizationServer']);
-            }
-            // One document per protected resource, each only at the path derived from
-            // that resource: RFC 9728 requires a document's `resource` to be identical
-            // to the identifier it was discovered from, so no other path may serve it.
-            foreach (array_keys(OAuthResourceIndicator::resources()) as $resource) {
-                Route::match(['GET', 'OPTIONS'], self::protectedResourceMetadataPath($resource), [OAuthMetadataController::class, 'protectedResource'])
-                    ->defaults(self::RESOURCE_ROUTE_DEFAULT, $resource)
-                    ->middleware($protectedResourceMiddleware);
             }
             Route::post('/oauth/register', OAuthDynamicClientRegistrationController::class)->middleware($registrationThrottle);
             // Preflights for the machine endpoints a browser agent posts to; the middleware
             // answers them before any controller runs.
             Route::options('/oauth/register', static fn () => response('', 204));
             Route::options('/oauth/token', static fn () => response('', 204));
+        });
+        self::protectedResourceRoutes($protectedResourceMiddleware);
+    }
+
+    /**
+     * Only the protected-resource documents, for an application whose tokens all come from the
+     * provider and which runs no authorization server. `routes()` includes them. They answer
+     * while the local server or `provider_api` is enabled.
+     *
+     * @param  list<class-string|string>  $middleware  e.g. a CORS policy for browser MCP clients
+     */
+    public static function protectedResourceRoutes(array $middleware = []): void
+    {
+        Route::withoutMiddleware(['web'])->middleware([
+            EnsureOAuthServerEnabled::class.':'.EnsureOAuthServerEnabled::PROVIDER_API, OAuthEndpointCors::class, ...$middleware,
+        ])->group(static function (): void {
+            // One document per protected resource, each only at the path derived from
+            // that resource: RFC 9728 requires a document's `resource` to be identical
+            // to the identifier it was discovered from, so no other path may serve it.
+            foreach (array_keys(OAuthResourceIndicator::resources()) as $resource) {
+                Route::match(['GET', 'OPTIONS'], self::protectedResourceMetadataPath($resource), [OAuthMetadataController::class, 'protectedResource'])
+                    ->defaults(self::RESOURCE_ROUTE_DEFAULT, $resource);
+            }
         });
     }
 

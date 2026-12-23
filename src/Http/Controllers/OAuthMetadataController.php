@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Http\Controllers;
 
+use BWH\Auth\OAuth\Api\ProviderApi;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
 use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentClients;
 use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentPolicy;
@@ -61,15 +62,22 @@ final class OAuthMetadataController
         return $this->publicJson($metadata);
     }
 
+    /** Also served without the local server, by an application that accepts only provider tokens. */
     public function protectedResource(Request $request): JsonResponse
     {
-        if (! $this->enabled()) {
+        if (! $this->enabled() && ! ProviderApi::enabled()) {
             return $this->notFound();
         }
         // Each resource's document is routed at that resource's own well-known path.
         $resource = $request->route()?->defaults[AgentOAuthServer::RESOURCE_ROUTE_DEFAULT] ?? null;
 
-        return OAuthProtectedResource::metadataResponse(null, is_string($resource) ? $resource : null);
+        $metadata = OAuthProtectedResource::metadata(null, is_string($resource) ? $resource : null);
+        if (! $this->enabled() && ! ProviderApi::advertised()) {
+            // The document would name the local server, which is off.
+            unset($metadata['authorization_servers']);
+        }
+
+        return $this->publicJson($metadata);
     }
 
     private function enabled(): bool
