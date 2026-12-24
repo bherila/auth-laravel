@@ -150,6 +150,17 @@ class StoredInviteLinksTest extends TestCase
         $this->assertSame('free', $this->links()->exclusively($record, fn (): string => 'free', 0));
     }
 
+    public function test_the_lock_outlives_the_longest_cancel(): void
+    {
+        $record = $this->make();
+
+        $this->links()->exclusively($record, function () use ($record): void {
+            $this->travel(3 * 30 + 5)->seconds();
+            $this->expectException(LockTimeoutException::class);
+            $this->links()->exclusively($record, fn () => $this->fail('Two workers had the link.'), 0);
+        });
+    }
+
     public function test_it_says_which_links_a_person_used(): void
     {
         config([

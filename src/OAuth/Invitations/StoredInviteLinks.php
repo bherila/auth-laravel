@@ -24,8 +24,11 @@ use Throwable;
  */
 final class StoredInviteLinks
 {
-    /** Longer than one provider call. A worker that dies frees the link then. */
-    public const LOCK_SECONDS = 60;
+    /**
+     * Longer than the longest cancel: a request, a new token and the request again, each up to the
+     * 30 seconds the configuration allows. A worker that dies frees the link then.
+     */
+    public const LOCK_SECONDS = 120;
 
     public function __construct(
         private readonly ApplicationInviteLinks $provider,
