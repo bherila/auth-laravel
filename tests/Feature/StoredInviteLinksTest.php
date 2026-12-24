@@ -6,12 +6,16 @@ use BWH\Auth\Invitations\HasInviteLink;
 use BWH\Auth\Invitations\StoredInviteLink;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationError;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
+use BWH\Auth\OAuth\Invitations\RevokeInviteLink;
 use BWH\Auth\OAuth\Invitations\StoredInviteLinks;
 use BWH\Auth\Testing\FakeApplicationInviteLinks;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /** An application's own records of personal invite links. */
@@ -129,6 +133,69 @@ class StoredInviteLinksTest extends TestCase
         $this->assertSame(['used', 'active', 'revoked'], [$used->status, $open->status, $stale->status]);
         $this->assertNull($stale->code);
         $this->assertSame([$open->id], StoredInviteLinkRecord::query()->activeInviteLinks()->pluck('id')->all());
+    }
+
+    public function test_one_link_is_dealt_with_by_one_worker_at_a_time(): void
+    {
+        [$record, $other] = [$this->make(), $this->make()];
+
+        $this->assertSame('done', $this->links()->exclusively($record, function () use ($record, $other): string {
+            $this->assertSame('other', $this->links()->exclusively($other, fn (): string => 'other', 0));
+            try {
+                $this->links()->exclusively($record, fn () => $this->fail('Two workers had the link.'), 0);
+            } catch (LockTimeoutException) {
+                return 'done';
+            }
+        }));
+        $this->assertSame('free', $this->links()->exclusively($record, fn (): string => 'free', 0));
+    }
+
+    public function test_it_says_which_links_a_person_used(): void
+    {
+        config([
+            'bherila-auth.oauth_client.base_url' => 'https://identity.example.test',
+            'bherila-auth.oauth_client.client_id' => 'app', 'bherila-auth.oauth_client.client_secret' => 'secret',
+        ]);
+        $use = fn (int $id, int $code): array => ['id' => $id, 'subject' => '42', 'code_id' => $code, 'redeemed_at' => '2026-12-23T10:00:00+00:00', 'payload' => null];
+        Http::fake(['https://identity.example.test/api/reconciliation/code-redemptions*' => Http::response([
+            'contract_version' => 1, 'application' => 'app', 'redemptions' => [$use(1, 9), $use(2, 5)], 'next_after' => null,
+        ])]);
+
+        $this->assertSame([9, 5], $this->links()->usedBy('42'));
+    }
+
+    public function test_the_job_ends_a_link_whose_record_is_gone(): void
+    {
+        Log::spy();
+        [$gone, $busy, $failing] = [$this->make(), $this->make(), $this->make()];
+        $job = fn (StoredInviteLinkRecord $of): RevokeInviteLink => (new RevokeInviteLink($of->inviteLinkId(), '42'))->withFakeQueueInteractions();
+
+        $this->app->call([$job($gone), 'handle']);
+        $this->assertSame('revoked', $this->statusAtProvider($gone));
+        $this->app->call([$unknown = (new RevokeInviteLink(999, '42'))->withFakeQueueInteractions(), 'handle']);
+        $unknown->assertNotReleased();
+
+        $this->provider->refuseNext(ApplicationInvitationError::Unavailable);
+        $this->app->call([$later = $job($busy), 'handle']);
+        $later->assertReleased(60);
+        Log::shouldNotHaveReceived('warning');
+
+        // Trying again would not help, so it says so once.
+        $this->provider->refuseNext(ApplicationInvitationError::ActorNotEligible);
+        $this->app->call([$refused = $job($failing), 'handle']);
+        $refused->assertNotReleased();
+        Log::shouldHaveReceived('warning')->once();
+    }
+
+    private function statusAtProvider(StoredInviteLinkRecord $record): ?string
+    {
+        foreach ($this->provider->links('42') as $link) {
+            if ($link->id === $record->inviteLinkId()) {
+                return $link->status;
+            }
+        }
+
+        return null;
     }
 }
 

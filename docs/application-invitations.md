@@ -240,6 +240,17 @@ app(StoredInviteLinks::class)->refresh($subject, $records);   // on a schedule: 
   what your page shows.
 - `$subject` is the person who made the link, also when someone else cancels it.
 
+A link can also stand for something of the application's own, such as a place on a trip. Make it with
+a payload, so the provider records its use by someone who already has access too, and then:
+
+- **Someone new** signs up through `provider_url`. When they first sign in to the application,
+  `StoredInviteLinks::usedBy($theirSubject)` lists the ids of the links they used; give them what
+  those records stand for. If the provider cannot answer, let them in and ask again next time.
+- **Someone with an account** accepts on the application's own page. `cancel()` the link first: only
+  on `revoked` is it theirs, because `used` means someone else signed up with it.
+- Do both inside `StoredInviteLinks::exclusively($record, ...)`, reading the record again there.
+- When what the link stands for is deleted, dispatch `RevokeInviteLink` for each link still active.
+
 `BWH\Auth\Testing\FakeApplicationInviteLinks::swap(remaining: 2)` stands in for the provider in tests.
 
 ## Failures
