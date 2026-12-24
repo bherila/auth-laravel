@@ -38,6 +38,7 @@ class AddressInvitations
      * @return T
      *
      * @throws LockTimeoutException when another worker kept the address for longer than the wait
+     * @throws Throwable whatever `$work` throws
      */
     public function exclusively(#[SensitiveParameter] string $email, #[SensitiveParameter] Closure $work): mixed
     {
