@@ -1,36 +1,40 @@
 @component('mail::message')
-# Login Verification
+# {{ __('Login Verification') }}
 
-Hi {{ data_get($user, config('bherila-auth.users.name_attribute', 'name'), 'there') }},
+@php($name = (string) data_get($user, config('bherila-auth.users.name_attribute', 'name')))
+{{ $name === '' ? __('Hi there,') : __('Hi :name,', ['name' => $name]) }}
 
-We received a login attempt for your account. Use the code below{{ $confirmUrl ? ' or click the button' : '' }} to verify it was you.
+{{ $confirmUrl
+    ? __('We received a login attempt for your account. Use the code below or click the button to verify it was you.')
+    : __('We received a login attempt for your account. Use the code below to verify it was you.') }}
 
-**Your verification code is:**
+**{{ __('Your verification code is:') }}**
 
 <div style="font-size: 2em; font-weight: bold; letter-spacing: 0.3em; text-align: center; margin: 20px 0;">
 {{ $attempt->code }}
 </div>
 
-This code expires in **{{ config('bherila-auth.two_factor.expires_minutes', 15) }} minutes**.
+@php($minutes = (int) config('bherila-auth.two_factor.expires_minutes', 15))
+{!! strtr(e(__('This code expires in :time.')), [':time' => '**'.e(trans_choice(':count minute|:count minutes', $minutes)).'**']) !!}
 
 @if ($confirmUrl)
 @component('mail::button', ['url' => $confirmUrl, 'color' => 'primary'])
-Confirm Login
+{{ __('Confirm Login') }}
 @endcomponent
 @endif
 
 ---
 
 @if ($reportUrl)
-**Not you?** If you did not attempt to log in, report this as suspicious.
+**{{ __('Not you?') }}** {{ __('If you did not attempt to log in, report this as suspicious.') }}
 
 @component('mail::button', ['url' => $reportUrl, 'color' => 'error'])
-Report Suspicious Activity
+{{ __('Report Suspicious Activity') }}
 @endcomponent
 @else
-**Not you?** If you did not attempt to log in, do not share this code, and change your password.
+**{{ __('Not you?') }}** {{ __('If you did not attempt to log in, do not share this code, and change your password.') }}
 @endif
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $appName }}
 @endcomponent

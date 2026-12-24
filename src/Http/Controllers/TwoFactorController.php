@@ -9,6 +9,7 @@ use BWH\Auth\Events\TwoFactorLoginSucceeded;
 use BWH\Auth\Events\TwoFactorReportedSuspicious;
 use BWH\Auth\Models\TwoFactorAttempt;
 use BWH\Auth\Services\TwoFactorService;
+use BWH\Auth\Support\Translation;
 use BWH\Auth\Support\TwoFactorRoutes;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
@@ -302,6 +303,7 @@ class TwoFactorController extends Controller
         return true;
     }
 
+    /** The audit log and the JSON answer keep the English message: programs read both. */
     private function failure(Request $request, ?TwoFactorAttempt $attempt, string $message, bool $audit = true): JsonResponse|RedirectResponse
     {
         $user = $attempt?->user;
@@ -313,7 +315,7 @@ class TwoFactorController extends Controller
             return response()->json(['success' => false, 'message' => $message], 422);
         }
 
-        return redirect(config('bherila-auth.two_factor.login_url', '/login'))->withErrors(['code' => $message]);
+        return redirect(config('bherila-auth.two_factor.login_url', '/login'))->withErrors(['code' => Translation::of($message)]);
     }
 
     /**

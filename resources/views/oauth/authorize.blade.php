@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,7 +11,7 @@
         // A client identified by a URL client ID: its validated metadata document, or null.
         $metadataDocument = $consentPresenter->metadataDocument($client);
         $clientName = $metadataDocument !== null ? $consentPresenter->metadataDocumentName($metadataDocument) : (string) $client->name;
-        $copy = static fn (string $key, string $fallback): string => strtr(
+        $copy = static fn (string $key, string $fallback): string => \BWH\Auth\Support\Translation::of(
             (string) ($consentConfig[$key] ?? $fallback),
             [':app' => $appName, ':client' => $clientName, ':host' => $metadataDocument->host ?? ''],
         );
@@ -79,7 +79,7 @@
     <h1>{{ $copy('heading', 'Connect :client to :app?') }}</h1>
     <p>{{ $copy('intro', 'This application is requesting access to your :app account.') }}</p>
     @if (($consentConfig['identity'] ?? true) && isset($user) && is_string($user->name ?? null))
-        <p class="identity">Signed in as {{ $user->name }}.</p>
+        <p class="identity">{{ __('Signed in as :name.', ['name' => $user->name]) }}</p>
     @endif
     @if (is_string($consentConfig['trust_warning'] ?? null) && $consentConfig['trust_warning'] !== '')
         <p class="warning">{{ $copy('trust_warning', '') }}</p>
@@ -113,7 +113,7 @@
             @endif
         </p>
     @endif
-    <h2>Requested permissions</h2>
+    <h2>{{ __('Requested permissions') }}</h2>
 @if ($scopeGroups !== [])
         @foreach ($scopeGroups as $group)
             <section class="{{ $group['sensitive'] ? 'scope-group sensitive' : 'scope-group' }}">
@@ -136,7 +136,7 @@
         @forelse ($scopes as $scope)
             <li>{{ $scope->description }}</li>
         @empty
-            <li>No additional permissions requested.</li>
+            <li>{{ __('No additional permissions requested.') }}</li>
         @endforelse
     </ul>
 @endif

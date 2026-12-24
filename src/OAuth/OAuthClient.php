@@ -174,12 +174,12 @@ final class OAuthClient
             self::namedOnly($server);
             if ($reauthentication) {
                 $user = $this->userKey($request);
-                abort_unless($user !== null && $user !== '', 403, 'Sign in before signing in again through another provider.');
+                abort_unless($user !== null && $user !== '', 403, __('Sign in before signing in again through another provider.'));
                 // Bound to the person's realm too, as a connect flow is: equal ids in two realms
                 // are two people, even in one browser.
                 $namespace = IdentityNamespace::resolve($request, $request->user());
             } else {
-                abort_unless($request->user() === null, 403, 'Sign out before signing in through another provider.');
+                abort_unless($request->user() === null, 403, __('Sign out before signing in through another provider.'));
                 $user = null;
                 $namespace = null;
             }
@@ -191,7 +191,7 @@ final class OAuthClient
             $guest = GuestFlowBinding::issue($request->session());
         } else {
             $user = $this->userKey($request);
-            abort_unless($server->isDefault() || ($user !== null && $user !== ''), 403, 'Sign in before connecting an authorization server.');
+            abort_unless($server->isDefault() || ($user !== null && $user !== ''), 403, __('Sign in before connecting an authorization server.'));
             $namespace = $server->isDefault() ? null : IdentityNamespace::resolve($request, $request->user());
         }
         $state = Str::random(40);

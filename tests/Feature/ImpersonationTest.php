@@ -700,7 +700,7 @@ class ImpersonationTest extends TestCase
         $this->get('/private')->assertOk();
         $html = view('bherila-auth::view-as-banner')->render();
 
-        $this->assertStringContainsString('<strong>You\'re viewing as Synthetic Member.</strong>', $html);
+        $this->assertStringContainsString('<strong>You&#039;re viewing as Synthetic Member.</strong>', $html);
         $this->assertStringContainsString('Read-only: nothing you do here is saved or sent.', $html);
         $this->assertStringContainsString('Opened by Synthetic Support', $html);
         $this->assertStringContainsString('Ends at <time datetime="2026-12-05T12:15:00Z">2026-12-05 12:15 UTC</time>', $html);

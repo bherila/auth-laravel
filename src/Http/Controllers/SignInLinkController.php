@@ -30,8 +30,6 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class SignInLinkController extends Controller
 {
-    private const string UNAVAILABLE = "This link can't be used.";
-
     public function __construct(
         private readonly SignInLinks $links,
         private readonly AuthUserPolicy $userPolicy,
@@ -126,11 +124,11 @@ class SignInLinkController extends Controller
     private function unavailable(Request $request): Response
     {
         if ($request->expectsJson()) {
-            return $this->private(new JsonResponse(['success' => false, 'message' => self::UNAVAILABLE], 404));
+            return $this->private(new JsonResponse(['success' => false, 'message' => __("This link can't be used.")], 404));
         }
 
         return $this->private(response()->view('bherila-auth::sign-in-link-unavailable', [
-            'message' => self::UNAVAILABLE,
+            'message' => __("This link can't be used."),
         ], 404));
     }
 

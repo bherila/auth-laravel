@@ -60,7 +60,7 @@ final readonly class EndExpiredSignInLinkSessions
     private function ended(Request $request): Response
     {
         if ($request->expectsJson()) {
-            return response()->json(['message' => 'Your sign-in has ended. Sign in again.'], 401)
+            return response()->json(['message' => __('Your sign-in has ended. Sign in again.')], 401)
                 ->header('Cache-Control', 'private, no-store');
         }
 

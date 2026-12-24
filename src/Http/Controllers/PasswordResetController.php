@@ -74,7 +74,7 @@ class PasswordResetController extends Controller
         // throttled request, so the endpoint cannot be used to enumerate accounts.
         return response()->json([
             'success' => true,
-            'message' => 'If an account exists with this email, a password reset link has been sent.',
+            'message' => __('If an account exists with this email, a password reset link has been sent.'),
         ]);
     }
 

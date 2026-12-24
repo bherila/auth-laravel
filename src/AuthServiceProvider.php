@@ -191,6 +191,8 @@ class AuthServiceProvider extends ServiceProvider
         }
 
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'bherila-auth');
+        // Keyed by the English sentence. An application's own translation of one wins.
+        $this->loadJsonTranslationsFrom(__DIR__.'/../resources/lang');
 
         // Before the routes that name them. A limiter the application already defined is kept.
         RateLimits::register();

@@ -24,8 +24,15 @@
 @if ($bherilaAuthViewAs !== null)
     @php
         $bherilaAuthViewAsNonce = $cspNonce ?? (class_exists(\Illuminate\Foundation\Vite::class) ? \Illuminate\Support\Facades\Vite::cspNonce() : null);
-        $bherilaAuthViewAsPerson = $bherilaAuthViewAs['user_name'] ?? 'another person';
         $bherilaAuthViewAsNonceAttribute = is_string($bherilaAuthViewAsNonce) && $bherilaAuthViewAsNonce !== '' ? ' nonce="'.e($bherilaAuthViewAsNonce).'"' : '';
+        $bherilaAuthViewAsDeadline = \Illuminate\Support\Carbon::parse($bherilaAuthViewAs['expires_at'])->utc()->format('Y-m-d H:i').' UTC';
+        $bherilaAuthViewAsText = [
+            'lang' => str_replace('_', '-', app()->getLocale()),
+            'left' => __('Ends in :left · :time'),
+            'soon' => __('Less than two minutes left.'),
+            'ended' => __('This view has ended.'),
+            'returns' => __('This view has ended. Your next page load returns you to the identity provider.'),
+        ];
     @endphp
     <style{!! $bherilaAuthViewAsNonceAttribute !!}>
         .bherila-auth-view-as { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; background: #fef3c7; border-bottom: 1px solid #f59e0b; color: #451a03; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; line-height: 1.4; }
@@ -50,28 +57,31 @@
         :is(.dark, [data-theme="dark"]) .bherila-auth-view-as[data-ending-soon] .bherila-auth-view-as__deadline { background: #7f1d1d; }
         :is(.dark, [data-theme="dark"]) .bherila-auth-view-as[data-ending-soon] .bherila-auth-view-as__stop { background: #fee2e2; color: #450a0a; }
     </style>
-    <div role="region" aria-label="Viewing as another person" data-bherila-auth-view-as
+    <div role="region" aria-label="{{ __('Viewing as another person') }}" data-bherila-auth-view-as
         class="bherila-auth-view-as{{ ($sticky ?? false) ? ' bherila-auth-view-as--sticky' : '' }}">
         <div class="bherila-auth-view-as__text">
             <p>
-                <strong>You're viewing as {{ $bherilaAuthViewAsPerson }}.</strong>
+                <strong>{{ isset($bherilaAuthViewAs['user_name']) ? __('You\'re viewing as :name.', ['name' => $bherilaAuthViewAs['user_name']]) : __('You\'re viewing as another person.') }}</strong>
                 @if ($bherilaAuthViewAs['read_only'])
-                    <span>Read-only: nothing you do here is saved or sent.</span>
+                    <span>{{ __('Read-only: nothing you do here is saved or sent.') }}</span>
                 @endif
             </p>
             <p class="bherila-auth-view-as__meta">
-                Opened by {{ $bherilaAuthViewAs['actor_name'] }}@if (trim($bherilaAuthViewAs['reason']) !== '') · Reason: {{ $bherilaAuthViewAs['reason'] }}@endif
+                {{ __('Opened by :name', ['name' => $bherilaAuthViewAs['actor_name']]) }}@if (trim($bherilaAuthViewAs['reason']) !== '') · {{ __('Reason: :reason', ['reason' => $bherilaAuthViewAs['reason']]) }}@endif
             </p>
-            <p class="bherila-auth-view-as__deadline" data-bherila-auth-view-as-deadline>Ends at <time datetime="{{ $bherilaAuthViewAs['expires_at'] }}">{{ \Illuminate\Support\Carbon::parse($bherilaAuthViewAs['expires_at'])->utc()->format('Y-m-d H:i') }} UTC</time></p>
+            <p class="bherila-auth-view-as__deadline" data-bherila-auth-view-as-deadline>{!! strtr(e(__('Ends at :time')), [':time' => '<time datetime="'.e($bherilaAuthViewAs['expires_at']).'">'.e($bherilaAuthViewAsDeadline).'</time>']) !!}</p>
             <p class="bherila-auth-view-as__live" aria-live="polite" data-bherila-auth-view-as-live></p>
         </div>
         <form method="POST" action="{{ $bherilaAuthViewAs['sign_out_url'] }}" class="bherila-auth-view-as__form">
             @csrf
-            <button type="submit" class="bherila-auth-view-as__stop">Stop viewing as</button>
+            <button type="submit" class="bherila-auth-view-as__stop">{{ __('Stop viewing as') }}</button>
         </form>
     </div>
     <script{!! $bherilaAuthViewAsNonceAttribute !!}>
         (function () {
+            var text = {{ \Illuminate\Support\Js::from($bherilaAuthViewAsText) }};
+            // The page's language, in the viewer's own regional form of it when they have one.
+            var own = (navigator.languages || []).filter(function (tag) { return tag.split('-')[0] === text.lang.split('-')[0]; });
             document.querySelectorAll('[data-bherila-auth-view-as]:not([data-counting])').forEach(function (banner) {
                 var line = banner.querySelector('[data-bherila-auth-view-as-deadline]');
                 var time = line && line.querySelector('time');
@@ -79,7 +89,7 @@
                 var deadline = time ? Date.parse(time.getAttribute('datetime')) : NaN;
                 if (isNaN(deadline) || !live) return;
                 banner.setAttribute('data-counting', '');
-                var at = new Date(deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                var at = new Date(deadline).toLocaleTimeString(own.length ? own : text.lang, { hour: 'numeric', minute: '2-digit' });
                 var warned = false;
                 var timer;
                 function left(ms) {
@@ -91,8 +101,8 @@
                     var ms = deadline - Date.now();
                     if (ms <= 0) {
                         banner.setAttribute('data-ending-soon', '');
-                        line.textContent = 'This view has ended. Your next page load returns you to the identity provider.';
-                        live.textContent = 'This view has ended.';
+                        line.textContent = text.returns;
+                        live.textContent = text.ended;
                         window.clearInterval(timer);
                         return;
                     }
@@ -100,10 +110,10 @@
                         banner.setAttribute('data-ending-soon', '');
                         if (!warned) {
                             warned = true;
-                            live.textContent = 'Less than two minutes left.';
+                            live.textContent = text.soon;
                         }
                     }
-                    line.textContent = 'Ends in ' + left(ms) + ' · ' + at;
+                    line.textContent = text.left.replace(':left', left(ms)).replace(':time', at);
                 }
                 timer = window.setInterval(tick, 1000);
                 tick();

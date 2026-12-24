@@ -19,7 +19,7 @@ final class NotImpersonating
     public function handle(Request $request, Closure $next): Response
     {
         if (ImpersonationContext::present($request)) {
-            abort(403, 'This is not available while viewing as another person.');
+            abort(403, __('This is not available while viewing as another person.'));
         }
 
         return $next($request);
