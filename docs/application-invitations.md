@@ -215,12 +215,30 @@ $links->revokeLink($user->oauth_subject, $made->link->id);
 - Whoever joins with the link first uses it. For one address only, send an email invitation.
 - `status` is `active`, `used`, `revoked` or `expired`. Revoking an unused link gives its invitation
   back; revoking a used one changes nothing.
-- The link is a credential. To show it again, keep an encrypted copy, and never log it.
+- The link is a credential. To show it again, keep an encrypted copy, and never log it: see below.
 - An application page of its own can come first, to say who is inviting: send the visitor on to
   `url`. Someone already signed in to the application can use `ApplicationInviteCodes::redeem()`
   with `$made->code` instead.
 - The person admitted has the link's maker as their inviter in
   [admissions](application-admissions.md).
+
+To let people copy a link again, or to open it on a page of your own, keep a record of it: a model
+that implements `BWH\Auth\Invitations\StoredInviteLink` with the `HasInviteLink` trait, whose comment
+lists the columns.
+
+```php
+$record = TripLink::keepInviteLink($links->createLink($user->oauth_subject), ['trip_id' => 7]);
+
+TripLink::query()->usableInviteCode($code)->first();          // the page a visitor opens
+app(StoredInviteLinks::class)->cancel($record, $subject);     // `revoked`, or `used` if someone was first
+app(StoredInviteLinks::class)->refresh($subject, $records);   // on a schedule: which were used
+```
+
+- The code and the provider's address are encrypted, left out of arrays and JSON, and cleared once
+  the link is over.
+- Send a visitor on to `provider_url`. The provider checks the link again; the record only decides
+  what your page shows.
+- `$subject` is the person who made the link, also when someone else cancels it.
 
 `BWH\Auth\Testing\FakeApplicationInviteLinks::swap(remaining: 2)` stands in for the provider in tests.
 

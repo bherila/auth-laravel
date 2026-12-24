@@ -11,6 +11,9 @@ the first entry here is in the git history.
   identity provider with `/api/application-invite-links`, and the same configuration as email
   invitations. `Testing\FakeApplicationInviteLinks` stands in for it in tests. See
   [Personal links](docs/application-invitations.md#personal-links).
+- `Invitations\HasInviteLink` and `OAuth\Invitations\StoredInviteLinks` keep an application's own
+  encrypted copy of a personal link, find it by its code, cancel it, and keep its status in step
+  with the provider. The application adds the columns in its own migration.
 - `OAuth\Invitations\AddressInvitations` is for applications where several things wait on one
   invited address: it sends the address's invitation again or makes a new one, revokes it, keeps
   two workers off the same address, and says how long a queued job should wait before it tries
