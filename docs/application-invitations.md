@@ -170,6 +170,35 @@ $allowances->removeAllowance($admin->oauth_subject, $member->oauth_subject);    
   an allowance of 0 to 10,000, subjects in the provider's form.
 - A list answer may be up to 2 MiB (500 codes with their payloads); every other answer, 16 KiB.
 
+## Personal links
+
+Someone can invite one person with a link they share themselves, by text message say. It uses the
+same client, key and actor assertion, needs what an email invitation needs, and spends the same
+allowance; the provider needs no further setting. The provider must have
+`/api/application-invite-links`; an older one answers `ApplicationInvitationUnavailable` with status 404.
+
+```php
+use BWH\Auth\OAuth\Invitations\ApplicationInviteLinks;
+
+$links = app(ApplicationInviteLinks::class);
+$made = $links->createLink($user->oauth_subject, payload: ['trip_id' => 7]); // payload is optional
+$made->url;                                  // the provider's page: only now, never again
+$links->links($user->oauth_subject);         // their own, newest first
+$links->revokeLink($user->oauth_subject, $made->link->id);
+```
+
+- Whoever joins with the link first uses it. For one address only, send an email invitation.
+- `status` is `active`, `used`, `revoked` or `expired`. Revoking an unused link gives its invitation
+  back; revoking a used one changes nothing.
+- The link is a credential. To show it again, keep an encrypted copy, and never log it.
+- An application page of its own can come first, to say who is inviting: send the visitor on to
+  `url`. Someone already signed in to the application can use `ApplicationInviteCodes::redeem()`
+  with `$made->code` instead.
+- The person admitted has the link's maker as their inviter in
+  [admissions](application-admissions.md).
+
+`BWH\Auth\Testing\FakeApplicationInviteLinks::swap(remaining: 2)` stands in for the provider in tests.
+
 ## Failures
 
 Every failure is an `ApplicationInvitationException`. Catch the subclass for the kind, and read

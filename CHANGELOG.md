@@ -6,6 +6,11 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- `OAuth\Invitations\ApplicationInviteLinks` makes, lists and revokes personal invite links: a
+  person shares the link themselves, and it admits whoever joins with it first. It needs an
+  identity provider with `/api/application-invite-links`, and the same configuration as email
+  invitations. `Testing\FakeApplicationInviteLinks` stands in for it in tests. See
+  [Personal links](docs/application-invitations.md#personal-links).
 - `bherila-auth:anonymize-audit-log` handles an application's own `anonymize_metadata_keys`
   correctly. The default key was not affected. Keys with a number (`contacts.0.email`) now match
   rows that have no other personal detail, a top-level key listed after a nested one is always

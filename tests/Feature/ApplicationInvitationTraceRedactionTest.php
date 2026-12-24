@@ -7,10 +7,12 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationInvalid;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationRateLimited;
 use BWH\Auth\OAuth\Invitations\CreatedInviteCode;
+use BWH\Auth\OAuth\Invitations\CreatedInviteLink;
 use BWH\Auth\OAuth\Invitations\InvitationArguments;
 use BWH\Auth\OAuth\Invitations\IssuedInvitation;
 use BWH\Auth\Testing\FakeApplicationInvitations;
 use BWH\Auth\Testing\FakeApplicationInviteCodes;
+use BWH\Auth\Testing\FakeApplicationInviteLinks;
 use BWH\Auth\Tests\Fixtures\ConfiguresApplicationInvitations;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Support\Facades\Http;
@@ -105,6 +107,17 @@ class ApplicationInvitationTraceRedactionTest extends TestCase
         FakeApplicationInviteCodes::class.'::run $operation',
         FakeApplicationInviteCodes::class.'::run $actor',
         FakeApplicationInviteCodes::class.'::allowance $subject',
+        ApplicationInvitationClient::class.'::createLink $actorSubject',
+        ApplicationInvitationClient::class.'::createLink $payload',
+        ApplicationInvitationClient::class.'::links $actorSubject',
+        ApplicationInvitationClient::class.'::revokeLink $actorSubject',
+        FakeApplicationInviteLinks::class.'::createLink $actorSubject',
+        FakeApplicationInviteLinks::class.'::createLink $payload',
+        FakeApplicationInviteLinks::class.'::links $actorSubject',
+        FakeApplicationInviteLinks::class.'::revokeLink $actorSubject',
+        FakeApplicationInviteLinks::class.'::calls $operation',
+        FakeApplicationInviteLinks::class.'::run $operation',
+        FakeApplicationInviteLinks::class.'::run $actor',
     ];
 
     private string $previousIgnoreArgs;
@@ -129,7 +142,8 @@ class ApplicationInvitationTraceRedactionTest extends TestCase
         $seen = [];
         foreach ([ApplicationInvitationClient::class, InvitationArguments::class, IssuedInvitation::class, ApplicationInvitationException::class,
             ApplicationInvitationInvalid::class, ApplicationInvitationRateLimited::class, FakeApplicationInvitations::class,
-            CreatedInviteCode::class, FakeApplicationInviteCodes::class] as $class) {
+            CreatedInviteCode::class, FakeApplicationInviteCodes::class,
+            CreatedInviteLink::class, FakeApplicationInviteLinks::class] as $class) {
             foreach ((new \ReflectionClass($class))->getMethods() as $method) {
                 if ($method->getDeclaringClass()->getName() !== $class) {
                     continue;
