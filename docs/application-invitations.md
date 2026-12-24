@@ -170,6 +170,31 @@ $allowances->removeAllowance($admin->oauth_subject, $member->oauth_subject);    
   an allowance of 0 to 10,000, subjects in the provider's form.
 - A list answer may be up to 2 MiB (500 codes with their payloads); every other answer, 16 KiB.
 
+## Several things waiting on one address
+
+The provider keeps one pending invitation for each address. When two trips, say, are shared with
+the same person before they sign up, both wait on that invitation. Store its id with each, and let
+`AddressInvitations` send it again rather than replace it, and revoke it once nothing waits:
+
+```php
+use BWH\Auth\OAuth\Invitations\AddressInvitations;
+
+try {
+    $addresses->exclusively($email, function () use ($addresses, $actor, $email): void {
+        $issued = $addresses->send($actor, $email, Membership::waitingFor($email)->max('provider_invitation_id'));
+        Membership::waitingFor($email)->update(['provider_invitation_id' => $issued->id]);
+    });
+} catch (LockTimeoutException|ApplicationInvitationException $failure) {
+    $delay = AddressInvitations::retryDelay($failure, $this->attempts());
+    $delay === null ? $this->markFailed($failure) : $this->release($delay);
+}
+```
+
+- Read what waits, call the provider and write the result inside one `exclusively()`, for a send
+  and for a revoke. It uses a cache lock, so every worker needs the same cache store.
+- `revoke()` answers false when the invitation was already accepted or gone.
+- `retryDelay()` is null for a refusal that trying again cannot fix.
+
 ## Personal links
 
 Someone can invite one person with a link they share themselves, by text message say. It uses the

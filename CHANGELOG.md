@@ -11,6 +11,10 @@ the first entry here is in the git history.
   identity provider with `/api/application-invite-links`, and the same configuration as email
   invitations. `Testing\FakeApplicationInviteLinks` stands in for it in tests. See
   [Personal links](docs/application-invitations.md#personal-links).
+- `OAuth\Invitations\AddressInvitations` is for applications where several things wait on one
+  invited address: it sends the address's invitation again or makes a new one, revokes it, keeps
+  two workers off the same address, and says how long a queued job should wait before it tries
+  again. See [Several things waiting on one address](docs/application-invitations.md#several-things-waiting-on-one-address).
 - `bherila-auth:anonymize-audit-log` handles an application's own `anonymize_metadata_keys`
   correctly. The default key was not affected. Keys with a number (`contacts.0.email`) now match
   rows that have no other personal detail, a top-level key listed after a nested one is always
