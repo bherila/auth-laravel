@@ -6,6 +6,20 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- `OAuth\Invitations\ApplicationInviteLinks` makes, lists and revokes personal invite links: a
+  person shares the link themselves, and it admits whoever joins with it first. It needs an
+  identity provider with `/api/application-invite-links`, and the same configuration as email
+  invitations. `Testing\FakeApplicationInviteLinks` stands in for it in tests. See
+  [Personal links](docs/application-invitations.md#personal-links).
+- `Invitations\HasInviteLink` and `OAuth\Invitations\StoredInviteLinks` keep an application's own
+  encrypted copy of a personal link, find it by its code, cancel it, and keep its status in step
+  with the provider. They also say which links a person used, for links that stand for something
+  in the application, and `RevokeInviteLink` ends a link whose record was deleted. The application
+  adds the columns in its own migration.
+- `OAuth\Invitations\AddressInvitations` is for applications where several things wait on one
+  invited address: it sends the address's invitation again or makes a new one, revokes it, keeps
+  two workers off the same address, and says how long a queued job should wait before it tries
+  again. See [Several things waiting on one address](docs/application-invitations.md#several-things-waiting-on-one-address).
 - `bherila-auth:anonymize-audit-log` handles an application's own `anonymize_metadata_keys`
   correctly. The default key was not affected. Keys with a number (`contacts.0.email`) now match
   rows that have no other personal detail, a top-level key listed after a nested one is always

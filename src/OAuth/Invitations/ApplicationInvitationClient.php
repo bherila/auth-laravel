@@ -21,7 +21,7 @@ use SensitiveParameter;
 
 /**
  * Calls the identity provider's application-requested admission invitation endpoints, and its
- * endpoints for this application's own invite codes and invite allowances.
+ * endpoints for this application's own invite codes, personal invite links and invite allowances.
  *
  * Each call carries two credentials: a client credentials access token for this application's
  * own sign-in client (`bherila-auth.oauth_client`) with exactly the `invitations:admit` scope, and
@@ -37,7 +37,7 @@ use SensitiveParameter;
  *
  * The contract is docs/application-invitations.md.
  */
-final class ApplicationInvitationClient implements ApplicationInvitations, ApplicationInviteAllowances, ApplicationInviteCodes
+final class ApplicationInvitationClient implements ApplicationInvitations, ApplicationInviteAllowances, ApplicationInviteCodes, ApplicationInviteLinks
 {
     /** The only scope the token is requested with, and the only one the provider accepts here. */
     public const SCOPE = 'invitations:admit';
@@ -52,6 +52,8 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
     public const PATH = '/api/application-invitations';
 
     public const CODES_PATH = '/api/application-invite-codes';
+
+    public const LINKS_PATH = '/api/application-invite-links';
 
     public const ALLOWANCES_PATH = '/api/application-invite-allowances';
 
@@ -223,6 +225,44 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         return new CodeRedemption($codeId, $admitted, $redeemed, self::payload($redemption['payload']));
     }
 
+    public function createLink(string $actorSubject, ?array $payload = null): CreatedInviteLink
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::code(null, payload: $payload);
+        $body = $payload === null ? '{}' : json_encode(['payload' => $payload], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $data = $this->call(self::LINKS_PATH, $body, $actorSubject, 201);
+        if (! is_string($code = $data['code'] ?? null) || $code === '' || strlen($code) > self::MAX_CODE_LENGTH
+            || ! is_string($url = $data['url'] ?? null) || ! self::isLink($url)) {
+            throw self::invalidResponse();
+        }
+
+        return new CreatedInviteLink(self::inviteLink($data['link'] ?? null), $code, $url);
+    }
+
+    public function links(string $actorSubject): array
+    {
+        InvitationArguments::subject($actorSubject);
+        $links = $this->call(self::LINKS_PATH.'/list', '{}', $actorSubject, 200, self::LIST_RESPONSE_BYTES)['links'] ?? null;
+        if (! is_array($links) || ! array_is_list($links)) {
+            throw self::invalidResponse();
+        }
+
+        return array_map(self::inviteLink(...), $links);
+    }
+
+    public function revokeLink(string $actorSubject, int $linkId): InviteLink
+    {
+        InvitationArguments::subject($actorSubject);
+        InvitationArguments::id($linkId);
+        $link = self::inviteLink($this->call(self::LINKS_PATH.'/'.$linkId.'/revoke', '{}', $actorSubject, 200)['link'] ?? null);
+        if ($link->id !== $linkId || ! in_array($link->status, ['revoked', 'used'], true)) {
+            throw self::invalidResponse();
+        }
+
+        return $link;
+    }
+
     public function allowances(string $actorSubject): InviteAllowanceList
     {
         InvitationArguments::subject($actorSubject);
@@ -311,6 +351,20 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
 
         return new InviteCode($id, $hint, $label, $maxUses, $uses, self::nullableTime($code, 'expires_at'), self::nullableTime($code, 'revoked_at'),
             $status, self::payload($code['payload']), self::nullableTime($code, 'created_at'));
+    }
+
+    /** @throws ApplicationInvitationUnavailable */
+    private static function inviteLink(#[SensitiveParameter] mixed $link): InviteLink
+    {
+        if (! is_array($link) || ! is_int($id = $link['id'] ?? null) || $id < 1
+            || ! in_array($status = $link['status'] ?? null, InviteLink::STATUSES, true)
+            || ($expiresAt = self::expiresAt($link['expires_at'] ?? null)) === null
+            || ($createdAt = self::expiresAt($link['created_at'] ?? null)) === null
+            || ! array_key_exists('payload', $link)) {
+            throw self::invalidResponse();
+        }
+
+        return new InviteLink($id, $status, $expiresAt, $createdAt, self::payload($link['payload']));
     }
 
     /** @throws ApplicationInvitationUnavailable */

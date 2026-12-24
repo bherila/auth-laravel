@@ -170,6 +170,89 @@ $allowances->removeAllowance($admin->oauth_subject, $member->oauth_subject);    
   an allowance of 0 to 10,000, subjects in the provider's form.
 - A list answer may be up to 2 MiB (500 codes with their payloads); every other answer, 16 KiB.
 
+## Several things waiting on one address
+
+The provider keeps one pending invitation for each address. When two trips, say, are shared with
+the same person before they sign up, both wait on that invitation. Store its id with each, and let
+`AddressInvitations` send it again rather than replace it, and revoke it once nothing waits:
+
+```php
+use BWH\Auth\OAuth\Invitations\AddressInvitations;
+
+try {
+    $addresses->exclusively($email, function () use ($addresses, $actor, $email): void {
+        $issued = $addresses->send($actor, $email, Membership::waitingFor($email)->max('provider_invitation_id'));
+        Membership::waitingFor($email)->update(['provider_invitation_id' => $issued->id]);
+    });
+} catch (LockTimeoutException|ApplicationInvitationException $failure) {
+    $delay = AddressInvitations::retryDelay($failure, $this->attempts());
+    $delay === null ? $this->markFailed($failure) : $this->release($delay);
+}
+```
+
+- Read what waits, call the provider and write the result inside one `exclusively()`, for a send
+  and for a revoke. It uses a cache lock, so every worker needs the same cache store.
+- `revoke()` answers false when the invitation was already accepted or gone.
+- `retryDelay()` is null for a refusal that trying again cannot fix.
+
+## Personal links
+
+Someone can invite one person with a link they share themselves, by text message say. It uses the
+same client, key and actor assertion, needs what an email invitation needs, and spends the same
+allowance; the provider needs no further setting. The provider must have
+`/api/application-invite-links`; an older one answers `ApplicationInvitationUnavailable` with status 404.
+
+```php
+use BWH\Auth\OAuth\Invitations\ApplicationInviteLinks;
+
+$links = app(ApplicationInviteLinks::class);
+$made = $links->createLink($user->oauth_subject, payload: ['trip_id' => 7]); // payload is optional
+$made->url;                                  // the provider's page: only now, never again
+$links->links($user->oauth_subject);         // their own, newest first
+$links->revokeLink($user->oauth_subject, $made->link->id);
+```
+
+- Whoever joins with the link first uses it. For one address only, send an email invitation.
+- `status` is `active`, `used`, `revoked` or `expired`. Revoking an unused link gives its invitation
+  back; revoking a used one changes nothing.
+- The link is a credential. To show it again, keep an encrypted copy, and never log it: see below.
+- An application page of its own can come first, to say who is inviting: send the visitor on to
+  `url`. Someone already signed in to the application can use `ApplicationInviteCodes::redeem()`
+  with `$made->code` instead.
+- The person admitted has the link's maker as their inviter in
+  [admissions](application-admissions.md).
+
+To let people copy a link again, or to open it on a page of your own, keep a record of it: a model
+that implements `BWH\Auth\Invitations\StoredInviteLink` with the `HasInviteLink` trait, whose comment
+lists the columns.
+
+```php
+$record = TripLink::keepInviteLink($links->createLink($user->oauth_subject), ['trip_id' => 7]);
+
+TripLink::query()->usableInviteCode($code)->first();          // the page a visitor opens
+app(StoredInviteLinks::class)->cancel($record, $subject);     // `revoked`, or `used` if someone was first
+app(StoredInviteLinks::class)->refresh($subject, $records);   // on a schedule: which were used
+```
+
+- The code and the provider's address are encrypted, left out of arrays and JSON, and cleared once
+  the link is over.
+- Send a visitor on to `provider_url`. The provider checks the link again; the record only decides
+  what your page shows.
+- `$subject` is the person who made the link, also when someone else cancels it.
+
+A link can also stand for something of the application's own, such as a place on a trip. Make it with
+a payload, so the provider records its use by someone who already has access too, and then:
+
+- **Someone new** signs up through `provider_url`. When they first sign in to the application,
+  `StoredInviteLinks::usedBy($theirSubject)` lists the ids of the links they used; give them what
+  those records stand for. If the provider cannot answer, let them in and ask again next time.
+- **Someone with an account** accepts on the application's own page. `cancel()` the link first: only
+  on `revoked` is it theirs, because `used` means someone else signed up with it.
+- Do both inside `StoredInviteLinks::exclusively($record, ...)`, reading the record again there.
+- When what the link stands for is deleted, dispatch `RevokeInviteLink` for each link still active.
+
+`BWH\Auth\Testing\FakeApplicationInviteLinks::swap(remaining: 2)` stands in for the provider in tests.
+
 ## Failures
 
 Every failure is an `ApplicationInvitationException`. Catch the subclass for the kind, and read
