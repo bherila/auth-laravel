@@ -4,7 +4,12 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.35.2 - 2026-12-24
+
+Personal invite links, shared handling of email invitations, and a fix to audit log
+anonymization. Nothing to do before upgrading, and no migration to run: an application that
+keeps its own copy of links adds a table for them. Personal links need an identity provider
+that has them.
 
 - `OAuth\Invitations\ApplicationInviteLinks` makes, lists and revokes personal invite links: a
   person shares the link themselves, and it admits whoever joins with it first. It needs an
