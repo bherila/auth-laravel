@@ -68,6 +68,7 @@
     "The verification code is incorrect. Please try again.": "验证码不正确。请重试。",
     "The view-as link is invalid.": "“以他人身份查看”链接无效。",
     "These permissions allow sensitive actions. Only approve them if you need them.": "这些权限允许执行敏感操作。仅在需要时批准。",
+    "This account is disabled.": "此账号已停用。",
     "This account is not set up for this application.": "此账号尚未在此应用中设置。",
     "This account signs in through single sign-on.": "此账号通过单点登录进行登录。",
     "This application describes itself in a document published by :host. :app has not verified who runs it. After approval, your browser returns to:": "此应用的说明来自 :host 发布的文档。:app 尚未核实其运营者。批准后，浏览器将返回：",

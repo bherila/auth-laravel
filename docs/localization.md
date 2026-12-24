@@ -16,14 +16,17 @@ two files under its own names.
   "viewing as" banner.
 - What a person is told when a request is refused, on a page or in the JSON of the password, API token
   and "view as" endpoints.
+- What the package's middleware answers, on every route it guards: an account that is not active, a
+  password to confirm, a sign-in link that has ended, a read-only "view as". Clients go by
+  the status, and by the `error` or `code` field where there is one, not by the message.
 
 Configured text (email subjects, the consent page's wording) is translated when a translation of that
 exact sentence exists. The package has one for each default.
 
 ## What stays in English
 
-- The JSON messages of the two-factor and passkey endpoints, which clients match on, and everything a
-  bearer token or another server receives.
+- The messages the two-factor and passkey controllers put in their JSON, which clients match on, and
+  everything a bearer token or another server receives.
 - The audit log, the application log and console commands.
 
 Validation messages, and the broker's answer to a password reset, come from the application's own
@@ -38,8 +41,13 @@ The English sentence is the key. An application's own `lang/<locale>.json` wins 
 ```
 
 Another language is one more such file in the application, with the keys of
-[`resources/lang/es.json`](../resources/lang/es.json). Views published earlier
-(`--tag=bherila-auth-views`) stay as they were: publish them again to have them translated.
+[`resources/lang/es.json`](../resources/lang/es.json). Keep each `:placeholder` spelled as it is in the
+English sentence.
+
+Views published earlier stay as they were, in English. Delete the published copies that were never
+changed, and the package's own are used. For one with changes, compare it with the package's view and
+bring the translated text over by hand. `php artisan vendor:publish --tag=bherila-auth-views` skips
+files that exist, and with `--force` it overwrites every one, changes included.
 
 In the package, write `__('A whole sentence with :placeholders.')`, or
 `BWH\Auth\Support\Translation::of()` for text held in a variable. `TranslationsTest` fails on a sentence

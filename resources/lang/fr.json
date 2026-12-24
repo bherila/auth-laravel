@@ -68,6 +68,7 @@
     "The verification code is incorrect. Please try again.": "Le code de vérification est incorrect. Veuillez réessayer.",
     "The view-as link is invalid.": "Le lien « Voir en tant que » n’est pas valide.",
     "These permissions allow sensitive actions. Only approve them if you need them.": "Ces autorisations permettent des actions sensibles. Ne les approuvez que si vous en avez besoin.",
+    "This account is disabled.": "Ce compte est désactivé.",
     "This account is not set up for this application.": "Ce compte n’est pas configuré pour cette application.",
     "This account signs in through single sign-on.": "Ce compte se connecte par authentification unique.",
     "This application describes itself in a document published by :host. :app has not verified who runs it. After approval, your browser returns to:": "Cette application se décrit dans un document publié par :host. :app n’a pas vérifié qui l’exploite. Après votre accord, votre navigateur retournera à :",

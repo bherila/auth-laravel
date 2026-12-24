@@ -82,6 +82,11 @@
             var text = {{ \Illuminate\Support\Js::from($bherilaAuthViewAsText) }};
             // The page's language, in the viewer's own regional form of it when they have one.
             var own = (navigator.languages || []).filter(function (tag) { return tag.split('-')[0] === text.lang.split('-')[0]; });
+            function clock(at) {
+                var parts = { hour: 'numeric', minute: '2-digit' };
+                // A locale that is not a language tag throws: the browser's own format then.
+                try { return at.toLocaleTimeString(own.length ? own : text.lang, parts); } catch (error) { return at.toLocaleTimeString([], parts); }
+            }
             document.querySelectorAll('[data-bherila-auth-view-as]:not([data-counting])').forEach(function (banner) {
                 var line = banner.querySelector('[data-bherila-auth-view-as-deadline]');
                 var time = line && line.querySelector('time');
@@ -89,7 +94,7 @@
                 var deadline = time ? Date.parse(time.getAttribute('datetime')) : NaN;
                 if (isNaN(deadline) || !live) return;
                 banner.setAttribute('data-counting', '');
-                var at = new Date(deadline).toLocaleTimeString(own.length ? own : text.lang, { hour: 'numeric', minute: '2-digit' });
+                var at = clock(new Date(deadline));
                 var warned = false;
                 var timer;
                 function left(ms) {

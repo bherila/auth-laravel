@@ -355,7 +355,7 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function disabledAccountResponse(Request $request, Authenticatable $account): Response
     {
-        return app(ApplicationAccessDenied::class)->forAccount($request, 'This account is disabled.', $account);
+        return app(ApplicationAccessDenied::class)->forAccount($request, __('This account is disabled.'), $account);
     }
 
     /**

@@ -12,10 +12,13 @@ do before upgrading, and no migration: an application whose locale is `en` keeps
 - The package's emails, pages, "viewing as" banner and refusals follow the application's locale. An
   application's own translation of a sentence wins. See [Languages](docs/localization.md).
 - Emails are in the account's language when the user model implements `HasLocalePreference`.
-- The JSON messages of the two-factor and passkey endpoints, and the audit log, stay in English.
+- The messages the two-factor and passkey controllers put in their JSON, and the audit log, stay in
+  English. Refusals by the package's middleware are translated: a client goes by the status and
+  the `error` or `code` field, not by the message.
 - The consent page names its language in `<html lang>`, the sign-in pages fit a phone's screen, and
   their buttons use the page's font size.
-- Published views stay as they are. Publish them again to have them translated.
+- Published views stay as they are, in English. See [Languages](docs/localization.md#changing-or-adding-a-translation)
+  for bringing them up to date.
 
 ## v0.35.2 - 2026-12-24
 
