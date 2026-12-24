@@ -109,9 +109,20 @@ trait HasInviteLink
      */
     public function scopeUsableInviteCode(Builder $query, #[SensitiveParameter] string $code): Builder
     {
-        return $query->where($query->qualifyColumn('code_hash'), self::inviteCodeHash($code))
+        return $this->scopeInviteCode($query, $code)
             ->where($query->qualifyColumn('status'), 'active')
             ->where($query->qualifyColumn('expires_at'), '>', $this->fromDateTime(Date::now()));
+    }
+
+    /**
+     * The link a visitor's code belongs to, over or not: whoever used it may open it again.
+     *
+     * @param  Builder<static>  $query
+     * @return Builder<static>
+     */
+    public function scopeInviteCode(Builder $query, #[SensitiveParameter] string $code): Builder
+    {
+        return $query->where($query->qualifyColumn('code_hash'), self::inviteCodeHash($code));
     }
 
     /** Case, dashes and spaces do not matter, as at the provider. */

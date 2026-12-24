@@ -75,6 +75,7 @@ class StoredInviteLinksTest extends TestCase
         $this->assertNull(StoredInviteLinkRecord::query()->usableInviteCode($code)->first());
         $this->assertSame(1, $this->links()->refresh('42', [$record]));
         $this->assertSame(['expired', null, null], [$record->status, $record->code, $record->provider_url]);
+        $this->assertTrue($record->is(StoredInviteLinkRecord::query()->inviteCode($code)->first()));
     }
 
     public function test_the_expiry_is_the_same_instant_in_any_application_timezone(): void
