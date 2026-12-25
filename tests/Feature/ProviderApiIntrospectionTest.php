@@ -222,6 +222,7 @@ final class ProviderApiIntrospectionTest extends TestCase
 
     public function test_unknown_personal_tokens_are_limited_per_address_and_outages_fail_closed(): void
     {
+        $this->freezeSecond();
         for ($i = 0; $i < 20; $i++) {
             $this->withToken('amp_'.str_pad((string) $i, 48, 'y'))->getJson('/rest/read')->assertUnauthorized();
         }
