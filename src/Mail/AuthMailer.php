@@ -4,6 +4,7 @@ namespace BWH\Auth\Mail;
 
 use BWH\Auth\Events\AuthMailSent;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\SentMessage;
@@ -23,6 +24,11 @@ final class AuthMailer
 {
     public static function send(string $kind, mixed $to, Mailable $mail, mixed $user): void
     {
+        // The person's own language where the application keeps one; otherwise the request's.
+        if ($mail->locale === null && $user instanceof HasLocalePreference && is_string($locale = $user->preferredLocale()) && $locale !== '') {
+            $mail->locale($locale);
+        }
+
         $sent = Mail::to($to)->send($mail);
 
         // Null when nothing was handed to a transport: a fake mailer, a mailable that queues,

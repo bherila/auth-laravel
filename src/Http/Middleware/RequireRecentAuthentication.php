@@ -60,7 +60,7 @@ final class RequireRecentAuthentication
 
         if ($request->expectsJson()) {
             return new JsonResponse([
-                'message' => 'Please sign in again to continue.',
+                'message' => __('Please sign in again to continue.'),
                 'error' => 'insufficient_user_authentication',
                 'max_age' => $requirement->maxAge,
                 'acr_values' => $requirement->acrValues,

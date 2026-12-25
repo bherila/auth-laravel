@@ -173,7 +173,7 @@ final readonly class ImpersonationContext
     {
         $request ??= self::request();
         if ($request !== null && self::present($request)) {
-            throw new HttpException(403, 'Credentials cannot be created while viewing as another person.');
+            throw new HttpException(403, __('Credentials cannot be created while viewing as another person.'));
         }
     }
 

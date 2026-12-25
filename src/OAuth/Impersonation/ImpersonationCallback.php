@@ -26,7 +26,7 @@ final class ImpersonationCallback
     {
         $claims = ImpersonationClaims::fromIdentityResponse($identityResponse);
         abort_if($claims !== null && ! ImpersonationContext::enabled(), 403,
-            'Viewing as another person is not enabled for this application.');
+            __('Viewing as another person is not enabled for this application.'));
         $this->claims = $claims;
     }
 

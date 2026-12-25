@@ -31,6 +31,7 @@ Includes:
 - WebAuthn/passkey registration and login
 - email-code 2FA challenge service, API routes, mailables, [route-name namespaces](docs/two-factor-route-names.md) and [destination proof](docs/two-factor-destinations.md)
 - password reset request/reset/change API routes and mailables
+- emails, pages and messages in [English, Spanish, French and Chinese](docs/localization.md)
 - [sent-mail reporting](docs/sent-mail.md): an `AuthMailSent` event with the kind, account and transport message id of each message the package sends, so an application can attach delivery feedback to it
 - passkey and 2FA database tables
 - login audit logging: an owned `auth_audit_log` table, a default database logger, binary IP storage, optional read endpoints, and opt-in retention (see "Login audit logging")

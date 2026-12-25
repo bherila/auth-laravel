@@ -169,7 +169,7 @@ abstract class RelyingPartyLoginController extends Controller
             app(ProviderSession::class)->establish($request, $identity, $guard);
         } catch (ProviderStatusUnavailable) {
             $this->auditLoginFailed($request, $account, null, 'Provider session unverified', 'oauth');
-            abort(503, 'Sign-in verification is unavailable. Please retry.', [
+            abort(503, __('Sign-in verification is unavailable. Please retry.'), [
                 'Retry-After' => '30',
                 'Cache-Control' => 'private, no-store',
             ]);
@@ -254,7 +254,7 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function unknownIdentityResponse(Request $request, OAuthIdentity $identity): Response
     {
-        return app(ApplicationAccessDenied::class)->respond($request, 'This account is not set up for this application.',
+        return app(ApplicationAccessDenied::class)->respond($request, __('This account is not set up for this application.'),
             new ProviderBinding($identity->provider, $identity->subject));
     }
 
@@ -266,7 +266,7 @@ abstract class RelyingPartyLoginController extends Controller
     protected function unverifiedEmailResponse(Request $request, OAuthIdentity $identity): Response
     {
         return app(ApplicationAccessDenied::class)->respond($request,
-            'Your identity provider has not verified the email address on your account. Verify it with the provider, then sign in again.',
+            __('Your identity provider has not verified the email address on your account. Verify it with the provider, then sign in again.'),
             new ProviderBinding($identity->provider, $identity->subject));
     }
 
@@ -277,7 +277,7 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function impersonationRefusedResponse(Request $request, OAuthIdentity $identity): Response
     {
-        abort(403, 'This view-as sign-in was refused.');
+        abort(403, __('This view-as sign-in was refused.'));
     }
 
     /**
@@ -355,7 +355,7 @@ abstract class RelyingPartyLoginController extends Controller
      */
     protected function disabledAccountResponse(Request $request, Authenticatable $account): Response
     {
-        return app(ApplicationAccessDenied::class)->forAccount($request, 'This account is disabled.', $account);
+        return app(ApplicationAccessDenied::class)->forAccount($request, __('This account is disabled.'), $account);
     }
 
     /**

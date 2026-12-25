@@ -1,16 +1,17 @@
 @component('mail::message')
-# Reset your {{ $appName }} password
+# {{ __('Reset your :app password', ['app' => $appName]) }}
 
-Hi {{ data_get($user, config('bherila-auth.users.name_attribute', 'name'), 'there') }},
+@php($name = (string) data_get($user, config('bherila-auth.users.name_attribute', 'name')))
+{{ $name === '' ? __('Hi there,') : __('Hi :name,', ['name' => $name]) }}
 
-Use the button below to reset your password.
+{{ __('Use the button below to reset your password.') }}
 
 @component('mail::button', ['url' => $resetUrl])
-Reset Password
+{{ __('Reset Password') }}
 @endcomponent
 
-If you did not request a password reset, you can ignore this email.
+{{ __('If you did not request a password reset, you can ignore this email.') }}
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $appName }}
 @endcomponent

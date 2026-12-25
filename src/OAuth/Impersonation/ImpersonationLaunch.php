@@ -39,9 +39,9 @@ final class ImpersonationLaunch
      */
     public static function start(Request $request, OAuthClient $oauth): RedirectResponse
     {
-        abort_unless(ImpersonationContext::enabled(), 403, 'Viewing as another person is not enabled for this application.');
+        abort_unless(ImpersonationContext::enabled(), 403, __('Viewing as another person is not enabled for this application.'));
         $handle = $request->query(self::PARAMETER);
-        abort_unless(is_string($handle) && preg_match('/^[A-Za-z0-9]{32,128}$/D', $handle) === 1, 403, 'The view-as link is invalid.');
+        abort_unless(is_string($handle) && preg_match('/^[A-Za-z0-9]{32,128}$/D', $handle) === 1, 403, __('The view-as link is invalid.'));
 
         // A page someone meant to return to before this does not apply to the person viewed as.
         $request->session()->forget('url.intended');

@@ -48,7 +48,7 @@ class PasswordConfirmationController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Password confirmed.',
+            'message' => __('Password confirmed.'),
             'expires_in' => RequirePasswordConfirmation::timeout(),
         ]);
     }

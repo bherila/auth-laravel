@@ -101,7 +101,7 @@ final class RequirePasswordConfirmation
 
         return new JsonResponse([
             'success' => false,
-            'message' => 'Confirm your password to continue.',
+            'message' => __('Confirm your password to continue.'),
             'error' => self::ERROR,
         ], Response::HTTP_LOCKED, ['Cache-Control' => 'private, no-store']);
     }

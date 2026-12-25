@@ -94,7 +94,7 @@ final readonly class EnforceImpersonation
                     return $next($request);
                 }
                 Log::warning('Impersonated session could not be verified.', ['reason' => $unavailable->reason]);
-                abort(503, 'Verification is unavailable. Please retry.', ['Retry-After' => '30', 'Cache-Control' => 'private, no-store']);
+                abort(503, __('Verification is unavailable. Please retry.'), ['Retry-After' => '30', 'Cache-Control' => 'private, no-store']);
             }
             if ($status === null || $status->actorSubject !== $context->actorSubject) {
                 return $this->end($request, $guard, $context);
@@ -108,11 +108,11 @@ final readonly class EnforceImpersonation
         if ((bool) config('bherila-auth.impersonation.read_only', true) && ! $this->reads($request) && ! $this->signsOut($request)) {
             if ($request->expectsJson()) {
                 return response()->json([
-                    'message' => 'Viewing as another person is read-only.',
+                    'message' => __('Viewing as another person is read-only.'),
                     'code' => ImpersonationContext::READ_ONLY_CODE,
                 ], 403)->header('Cache-Control', 'private, no-store');
             }
-            abort(403, 'Viewing as another person is read-only.');
+            abort(403, __('Viewing as another person is read-only.'));
         }
 
         return $next($request);
@@ -186,7 +186,7 @@ final readonly class EnforceImpersonation
             // showing its own "session expired, sign in again", which would sign the actor in
             // as themselves.
             return response()->json([
-                'message' => 'Viewing as another person has ended.',
+                'message' => __('Viewing as another person has ended.'),
                 'code' => ImpersonationContext::ENDED_CODE,
                 'redirect' => $target,
             ], 401)->header('Cache-Control', 'private, no-store');

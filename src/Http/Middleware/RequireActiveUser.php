@@ -39,7 +39,7 @@ class RequireActiveUser
         }
 
         if (! $this->policy->canLogin($user, $request)) {
-            abort(403, 'Your account is not active.');
+            abort(403, __('Your account is not active.'));
         }
 
         return $next($request);

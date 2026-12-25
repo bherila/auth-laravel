@@ -2,6 +2,8 @@
 
 namespace BWH\Auth\OAuth\Credentials;
 
+use BWH\Auth\Support\Translation;
+
 /** Resolves a bound ScopePresentation against the scopes one surface offers. */
 final class ScopePresentationResolver
 {
@@ -56,7 +58,7 @@ final class ScopePresentationResolver
         if ($other !== []) {
             $groups[] = [
                 'id' => self::UNGROUPED_ID,
-                'label' => (string) config('bherila-auth.oauth_server.consent.ungrouped_label', 'Other permissions'),
+                'label' => Translation::of((string) config('bherila-auth.oauth_server.consent.ungrouped_label', 'Other permissions')),
                 'description' => null,
                 'sensitive' => false,
                 'scopes' => $other,

@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\Mail;
 
+use BWH\Auth\Support\Translation;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Mail\Mailable;
@@ -21,7 +22,7 @@ class PasswordResetNoticeMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: strtr(config('bherila-auth.password_resets.notice_subject', 'Your :app password was changed'), [':app' => $this->appName]),
+            subject: Translation::of((string) config('bherila-auth.password_resets.notice_subject', 'Your :app password was changed'), [':app' => $this->appName]),
         );
     }
 

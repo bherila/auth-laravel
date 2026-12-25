@@ -4,6 +4,22 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+Emails, pages and messages in Spanish, French, Simplified Chinese and Traditional Chinese. Nothing to
+do before upgrading, and no migration: an application whose locale is `en` keeps its wording.
+
+- The package's emails, pages, "viewing as" banner and refusals follow the application's locale. An
+  application's own translation of a sentence wins. See [Languages](docs/localization.md).
+- Emails are in the account's language when the user model implements `HasLocalePreference`.
+- The messages the two-factor and passkey controllers put in their JSON, and the audit log, stay in
+  English. Refusals by the package's middleware are translated: a client goes by the status and
+  the `error` or `code` field, not by the message.
+- The consent page names its language in `<html lang>`, the sign-in pages fit a phone's screen, and
+  their buttons use the page's font size.
+- Published views stay as they are, in English. See [Languages](docs/localization.md#changing-or-adding-a-translation)
+  for bringing them up to date.
+
 ## v0.35.2 - 2026-12-24
 
 Personal invite links, shared handling of email invitations, and a fix to audit log

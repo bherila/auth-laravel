@@ -233,17 +233,17 @@ final class ApiCredentialService
         ImpersonationContext::refuseCredentialIssuance();
         $this->assertOffered($scopes, $this->tokenScopes());
         if (! in_array($lifetime, $this->lifetimes(), true)) {
-            throw new DomainException('Choose one of the offered token lifetimes.');
+            throw new DomainException(__('Choose one of the offered token lifetimes.'));
         }
         // Once opted in, every connection-carrying token is capped - including
         // one whose scope a custom GrantableScopes binding already offered.
         if ($this->connectionScopesEnabled()
             && $this->carriesConnectionScope($scopes)
             && ! in_array($lifetime, $this->connectionLifetimes(), true)) {
-            throw new DomainException('A token that can open a connection must have a shorter lifetime.');
+            throw new DomainException(__('A token that can open a connection must have a shorter lifetime.'));
         }
         if (! OAuthResourceIndicator::scopesAllowedFor($this->credentialResource(), $scopes)) {
-            throw new DomainException('A personal token cannot carry a scope its resource does not admit.');
+            throw new DomainException(__('A personal token cannot carry a scope its resource does not admit.'));
         }
         $owner = $this->owners->owner($user);
         app(OAuthCredentialOwners::class)->assertMayHold($owner->getAuthIdentifier());
@@ -324,11 +324,11 @@ final class ApiCredentialService
         ImpersonationContext::refuseCredentialIssuance();
         $this->assertOffered($scopes, $this->grantableScopes());
         if ($redirectUris === []) {
-            throw new DomainException('Give at least one redirect URI.');
+            throw new DomainException(__('Give at least one redirect URI.'));
         }
         foreach ($redirectUris as $uri) {
             if (! self::validRedirectUri($uri)) {
-                throw new DomainException('Redirect URIs must be https, or http on a loopback address, with no fragment or credentials.');
+                throw new DomainException(__('Redirect URIs must be https, or http on a loopback address, with no fragment or credentials.'));
             }
         }
         $owner = $this->owners->owner($user);
@@ -623,7 +623,7 @@ final class ApiCredentialService
     private function assertOffered(array $scopes, array $offered): void
     {
         if ($scopes === [] || array_diff($scopes, array_keys($offered)) !== []) {
-            throw new DomainException('Choose at least one of the offered permissions.');
+            throw new DomainException(__('Choose at least one of the offered permissions.'));
         }
     }
 

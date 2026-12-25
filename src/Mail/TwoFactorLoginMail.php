@@ -3,6 +3,7 @@
 namespace BWH\Auth\Mail;
 
 use BWH\Auth\Models\TwoFactorAttempt;
+use BWH\Auth\Support\Translation;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Mail\Mailable;
@@ -26,7 +27,7 @@ class TwoFactorLoginMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: strtr(config('bherila-auth.two_factor.mail_subject', 'Verify your login - :app'), [':app' => $this->appName]),
+            subject: Translation::of((string) config('bherila-auth.two_factor.mail_subject', 'Verify your login - :app'), [':app' => $this->appName]),
         );
     }
 

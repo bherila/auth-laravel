@@ -1,12 +1,13 @@
 @component('mail::message')
-# Your password was changed
+# {{ __('Your password was changed') }}
 
-Hi {{ data_get($user, config('bherila-auth.users.name_attribute', 'name'), 'there') }},
+@php($name = (string) data_get($user, config('bherila-auth.users.name_attribute', 'name')))
+{{ $name === '' ? __('Hi there,') : __('Hi :name,', ['name' => $name]) }}
 
-This is a confirmation that the password for your {{ $appName }} account was changed.
+{{ __('This is a confirmation that the password for your :app account was changed.', ['app' => $appName]) }}
 
-If you did not make this change, contact support immediately.
+{{ __('If you did not make this change, contact support immediately.') }}
 
-Thanks,<br>
+{{ __('Thanks,') }}<br>
 {{ $appName }}
 @endcomponent

@@ -43,9 +43,9 @@ class AuthenticatedPasswordController extends Controller
 
         if (! Hash::check($validated['current_password'], $user->getAuthPassword())) {
             return response()->json([
-                'message' => 'The current password is incorrect.',
+                'message' => __('The current password is incorrect.'),
                 'errors' => [
-                    'current_password' => ['The current password is incorrect.'],
+                    'current_password' => [__('The current password is incorrect.')],
                 ],
             ], 422);
         }
@@ -79,7 +79,7 @@ class AuthenticatedPasswordController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Password changed successfully.',
+            'message' => __('Password changed successfully.'),
         ]);
     }
 
