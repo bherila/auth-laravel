@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.35.3 - 2026-12-25
 
 Emails, pages and messages in Spanish, French, Simplified Chinese and Traditional Chinese. Nothing to
 do before upgrading, and no migration: an application whose locale is `en` keeps its wording.
