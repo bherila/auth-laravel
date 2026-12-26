@@ -762,6 +762,15 @@ class RelyingPartyLoginControllerTest extends TestCase
         ]);
     }
 
+    public function test_a_provider_navigation_keeps_cookies_cleared_by_the_application(): void
+    {
+        Route::middleware('web')->post('/cookie-logout', [CookieLogoutController::class, 'logout']);
+
+        $this->post('/cookie-logout', [], ['Accept' => 'text/html'])
+            ->assertOk()
+            ->assertCookieExpired('remember_device');
+    }
+
     public function test_the_default_logout_response_is_unchanged_for_json_requests(): void
     {
         $user = $this->account('Person', 'person@example.test', 'subject-j0');
@@ -895,6 +904,16 @@ class TestLoginController extends RelyingPartyLoginController
     protected function signsOutLocallyOnly(Request $request, ?Authenticatable $user): bool
     {
         return self::$localOnly;
+    }
+}
+
+class CookieLogoutController extends TestLoginController
+{
+    protected function logoutResponse(Request $request, RedirectResponse $redirect): Response
+    {
+        $redirect->withCookie(cookie()->forget('remember_device'));
+
+        return parent::logoutResponse($request, $redirect);
     }
 }
 

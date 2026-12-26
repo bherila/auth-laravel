@@ -32,12 +32,19 @@ final class ExternalRedirect
             return $response;
         }
 
-        return response()->view('bherila-auth::signing-out', [
+        $page = response()->view('bherila-auth::signing-out', [
             'destination' => $redirect->getTargetUrl(),
             'impersonating' => $impersonating,
         ], 200, [
             'Cache-Control' => 'private, no-store',
             'Referrer-Policy' => 'no-referrer',
         ]);
+
+        // A logout hook can expire an application cookie on the redirect itself.
+        foreach ($redirect->headers->getCookies() as $cookie) {
+            $page->headers->setCookie($cookie);
+        }
+
+        return $page;
     }
 }
