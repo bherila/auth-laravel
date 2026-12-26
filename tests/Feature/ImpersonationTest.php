@@ -184,7 +184,7 @@ class ImpersonationTest extends TestCase
         ]);
         $start = $this->get('/oauth/redirect?impersonation='.self::HANDLE);
         $this->returnFromProvider((string) $start->headers->get('Location'))->assertRedirect('/');
-        $this->post('/logout')->assertRedirectContains('impersonation='.self::IMPERSONATION);
+        $this->post('/logout', [], ['Accept' => '*/*'])->assertRedirectContains('impersonation='.self::IMPERSONATION);
         $this->returnFromProvider($this->startOrdinary())->assertRedirect('/');
 
         // A listener that records the account holder's own activity (a last sign-in time, a
@@ -322,7 +322,7 @@ class ImpersonationTest extends TestCase
 
         $this->statusAnswer = 500;
         $this->travel(61)->seconds();
-        $this->post('/logout')->assertRedirectContains('impersonation='.self::IMPERSONATION);
+        $this->post('/logout', [], ['Accept' => '*/*'])->assertRedirectContains('impersonation='.self::IMPERSONATION);
         $this->assertGuest();
     }
 
@@ -332,7 +332,7 @@ class ImpersonationTest extends TestCase
         $this->account('Synthetic Member', 'member@example.test', 'target-subject');
         $this->viewAs();
 
-        $location = (string) $this->post('/logout')->headers->get('Location');
+        $location = (string) $this->post('/logout', [], ['Accept' => '*/*'])->headers->get('Location');
 
         $this->assertStringStartsWith('https://identity.example.test/oauth/end-session?', $location);
         $this->assertSame(['client_id' => 'test-client', 'impersonation' => self::IMPERSONATION], $this->queryOf($location));
@@ -342,6 +342,37 @@ class ImpersonationTest extends TestCase
         $loggedOut = AuthAuditLog::query()->where('event', AuthAuditLog::EVENT_LOGGED_OUT)->sole();
         $this->assertSame('actor-subject', $loggedOut->metadata['impersonation']['actor_subject'] ?? null);
         $this->assertSame(self::IMPERSONATION, $loggedOut->metadata['impersonation']['impersonation_id'] ?? null);
+    }
+
+    public function test_a_browser_stops_viewing_as_without_signing_out_the_actor(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $this->viewAs();
+
+        $this->assertBrowserEndsOnlyImpersonation();
+    }
+
+    public function test_a_browser_can_stop_viewing_as_after_the_deadline(): void
+    {
+        config(['bherila-auth.impersonation.enabled' => true]);
+        $this->account('Synthetic Member', 'member@example.test', 'target-subject');
+        $this->viewAs();
+        $this->travel(16)->minutes();
+
+        $this->assertBrowserEndsOnlyImpersonation();
+    }
+
+    private function assertBrowserEndsOnlyImpersonation(): void
+    {
+        $url = 'https://identity.example.test/oauth/end-session?client_id=test-client&impersonation='.self::IMPERSONATION;
+        $this->post('/logout', [], ['Accept' => 'text/html'])->assertOk()
+            ->assertSee('content="0;url='.e($url).'"', false)
+            ->assertSee('href="'.e($url).'"', false)
+            ->assertSee('Stop viewing as')
+            ->assertDontSee('post_logout_redirect_uri');
+        $this->assertGuest();
+        $this->assertNull(session(ImpersonationContext::SESSION_KEY));
     }
 
     public function test_the_deadline_ends_it(): void
@@ -724,7 +755,7 @@ class ImpersonationTest extends TestCase
             view('bherila-auth::view-as-banner', ['signOutUrl' => '/account/sign-out'])->render());
 
         // Its button ends the view-as.
-        $this->post('/logout')->assertRedirectContains('https://identity.example.test/oauth/end-session?');
+        $this->post('/logout', [], ['Accept' => '*/*'])->assertRedirectContains('https://identity.example.test/oauth/end-session?');
         $this->assertGuest();
     }
 
