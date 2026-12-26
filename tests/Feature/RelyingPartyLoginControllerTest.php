@@ -658,17 +658,53 @@ class RelyingPartyLoginControllerTest extends TestCase
     {
         $user = $this->account('Person', 'person@example.test', 'subject-8');
 
-        $response = $this->actingAs($user)->post('/logout');
+        $response = $this->actingAs($user)->post('/logout', [], ['Accept' => '*/*']);
 
         $response->assertRedirectContains('https://identity.example.test/oauth/end-session');
         $this->assertGuest();
+    }
+
+    public function test_an_html_form_ends_locally_before_a_fresh_provider_navigation(): void
+    {
+        $user = $this->account('Person', 'person@example.test', 'subject-browser');
+        $destination = 'https://identity.example.test/oauth/end-session?client_id=test-client&post_logout_redirect_uri=http%3A%2F%2Flocalhost';
+
+        $response = $this->actingAs($user)->withSession(['private' => 'old'])
+            ->post('/logout', ['next' => 'https://other.example.test'], ['Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8']);
+
+        $this->assertGuest();
+        $response->assertSessionMissing('private')->assertOk()
+            ->assertHeaderMissing('Location')
+            ->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertSee('<meta http-equiv="refresh" content="0;url='.e($destination).'">', false)
+            ->assertSee('<a href="'.e($destination).'" rel="nofollow noreferrer">', false)
+            ->assertDontSee('other.example.test');
+        $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
+    }
+
+    public function test_an_html_sign_out_after_session_expiry_still_reaches_the_provider(): void
+    {
+        $this->post('/logout', [], ['Accept' => 'text/html'])->assertOk()
+            ->assertSee('https://identity.example.test/oauth/end-session?');
+    }
+
+    public function test_a_browser_without_a_provider_keeps_the_local_redirect(): void
+    {
+        config(['bherila-auth.oauth_client.client_id' => '']);
+        $this->post('/logout', [], ['Accept' => 'text/html'])->assertRedirect('http://localhost');
+    }
+
+    public function test_an_ajax_client_accepting_html_keeps_the_redirect(): void
+    {
+        $this->post('/logout', [], ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest'])
+            ->assertRedirectContains('https://identity.example.test/oauth/end-session');
     }
 
     public function test_an_inertia_sign_out_navigates_the_browser_to_the_provider(): void
     {
         $user = $this->account('Person', 'person@example.test', 'subject-9');
 
-        $response = $this->actingAs($user)->post('/logout', [], ['X-Inertia' => 'true']);
+        $response = $this->actingAs($user)->post('/logout', [], ['X-Inertia' => 'true', 'Accept' => 'text/html']);
 
         $response->assertStatus(409);
         $this->assertStringStartsWith('https://identity.example.test/oauth/end-session', (string) $response->headers->get('X-Inertia-Location'));
@@ -680,7 +716,7 @@ class RelyingPartyLoginControllerTest extends TestCase
         TestLoginController::$localOnly = true;
         $user = $this->account('Person', 'person@example.test');
 
-        $response = $this->actingAs($user)->post('/logout');
+        $response = $this->actingAs($user)->post('/logout', [], ['Accept' => 'text/html']);
 
         $response->assertRedirect('http://localhost');
         $this->assertGuest();

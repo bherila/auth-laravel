@@ -2,11 +2,12 @@
 
 namespace BWH\Auth\Support;
 
+use BWH\Auth\OAuth\OAuthClient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-/** Navigate the browser when an Inertia XHR cannot follow an external redirect. */
+/** Navigate the browser when it cannot follow an external redirect directly. */
 final class ExternalRedirect
 {
     public static function respond(Request $request, RedirectResponse $redirect): Response
@@ -16,5 +17,27 @@ final class ExternalRedirect
         }
 
         return $redirect;
+    }
+
+    /**
+     * Browsers can apply form-action 'self' to every redirect after a POST.
+     * Complete the form locally and open the original provider URL with a new GET.
+     * Preserve custom responses (including Inertia) and non-browser clients.
+     */
+    public static function finishSignOut(Request $request, RedirectResponse $redirect, Response $response, bool $impersonating = false): Response
+    {
+        if ($response !== $redirect || ! $request->isMethod('POST') || $request->ajax()
+            || ($request->getAcceptableContentTypes()[0] ?? null) !== 'text/html'
+            || ! OAuthClient::isConfigured()) {
+            return $response;
+        }
+
+        return response()->view('bherila-auth::signing-out', [
+            'destination' => $redirect->getTargetUrl(),
+            'impersonating' => $impersonating,
+        ], 200, [
+            'Cache-Control' => 'private, no-store',
+            'Referrer-Policy' => 'no-referrer',
+        ]);
     }
 }

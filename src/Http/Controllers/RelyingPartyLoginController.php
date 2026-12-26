@@ -210,7 +210,9 @@ abstract class RelyingPartyLoginController extends Controller
             // Written after the session is gone; it still names the actor.
             $this->afterLocalSignOut($request, $user);
 
-            return $this->logoutResponse($request, redirect()->away($impersonation->exitUrl($this->afterSignOutUrl($request))));
+            $redirect = redirect()->away($impersonation->exitUrl($this->afterSignOutUrl($request)));
+
+            return ExternalRedirect::finishSignOut($request, $redirect, $this->logoutResponse($request, $redirect), impersonating: true);
         }
 
         if ($this->signsOutLocallyOnly($request, $user)) {
@@ -222,7 +224,9 @@ abstract class RelyingPartyLoginController extends Controller
             return $this->logoutResponse($request, redirect($this->afterSignOutUrl($request)));
         }
 
-        return $this->logoutResponse($request, $this->signOutThroughProvider($request, $oauth, $this->afterSignOutUrl($request)));
+        $redirect = $this->signOutThroughProvider($request, $oauth, $this->afterSignOutUrl($request));
+
+        return ExternalRedirect::finishSignOut($request, $redirect, $this->logoutResponse($request, $redirect));
     }
 
     /** The application's account rules; `bherila-auth.oauth_login.accounts` by default. */
