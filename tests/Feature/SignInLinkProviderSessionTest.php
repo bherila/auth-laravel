@@ -136,7 +136,7 @@ class SignInLinkProviderSessionTest extends TestCase
         $user = $this->boundUser();
         $this->signInWithLink($user);
 
-        $this->post('/logout')->assertRedirect(url('/'));
+        $this->post('/logout', [], ['Accept' => 'text/html'])->assertRedirect(url('/'));
 
         $this->assertGuest();
         Http::assertNothingSent();
@@ -146,7 +146,9 @@ class SignInLinkProviderSessionTest extends TestCase
     {
         $user = $this->boundUser();
 
-        $this->actingAs($user)->post('/logout')->assertRedirectContains('https://identity.example.test/oauth/end-session');
+        $this->actingAs($user)->post('/logout', [], ['Accept' => 'text/html'])
+            ->assertOk()
+            ->assertSee('content="0;url=https://identity.example.test/oauth/end-session?', false);
         $this->assertGuest();
     }
 

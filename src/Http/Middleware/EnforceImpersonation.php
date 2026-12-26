@@ -193,7 +193,11 @@ final readonly class EnforceImpersonation
         }
 
         // An Inertia visit cannot follow a cross-origin redirect: it is told to navigate instead.
-        $response = ExternalRedirect::respond($request, redirect()->away($target));
+        $redirect = redirect()->away($target);
+        $response = ExternalRedirect::respond($request, $redirect);
+        if ($context !== null) {
+            $response = ExternalRedirect::finishSignOut($request, $redirect, $response, impersonating: true);
+        }
         $response->headers->set('Cache-Control', 'private, no-store');
 
         return $response;

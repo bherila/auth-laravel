@@ -4,11 +4,19 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## v0.35.3 - 2026-12-25
+## v0.35.3 - 2026-12-26
 
-Emails, pages and messages in Spanish, French, Simplified Chinese and Traditional Chinese. Nothing to
-do before upgrading, and no migration: an application whose locale is `en` keeps its wording.
+Browser sign-out now reaches the identity provider under a same-origin form policy.
+Emails, pages and messages are available in Spanish, French, Simplified Chinese and
+Traditional Chinese. No migration or configuration change is needed.
 
+- When an HTML form posts to `RelyingPartyLoginController` to sign out, the browser
+  receives a private, uncached page (HTTP 200) that opens the provider in a fresh GET.
+  A link works when automatic navigation is disabled. This keeps `form-action 'self'`
+  in place. Ending an impersonation uses its own exit URL and leaves the actor signed in.
+- Browser tests that expected a redirect for provider sign-out should check the new page
+  and destination. Local-only sessions, Inertia and JSON clients keep their existing
+  responses. See [Sign-out](docs/relying-party-login.md).
 - The package's emails, pages, "viewing as" banner and refusals follow the application's locale. An
   application's own translation of a sentence wins. See [Languages](docs/localization.md).
 - Emails are in the account's language when the user model implements `HasLocalePreference`.

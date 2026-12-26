@@ -54,6 +54,7 @@ class TranslationsTest extends TestCase
         $english = array_filter($this->messages($locale), static fn (string $text, string $key): bool => $text !== $key && str_contains($key, ' '), ARRAY_FILTER_USE_BOTH);
         $this->app->setLocale($locale);
         $pages = [
+            view('bherila-auth::signing-out', ['destination' => 'https://identity.example.test/oauth/end-session', 'impersonating' => false])->render(),
             view('bherila-auth::sign-in-link-confirm', ['userEmail' => 'm***@example.test', 'expiresAt' => now()->addMinutes(15), 'submitRoute' => '/x'])->render(),
             view('bherila-auth::sign-in-link-unavailable', ['message' => __("This link can't be used.")])->render(),
             view('bherila-auth::two-factor-confirm', ['userEmail' => 'm***@example.test', 'submitRoute' => '/x', 'loginUrl' => '/login'])->render(),
