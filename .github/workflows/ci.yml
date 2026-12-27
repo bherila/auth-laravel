@@ -18,7 +18,7 @@ jobs:
   test:
     name: PHP ${{ matrix.php }} ${{ matrix.dependencies }} (bherila/auth-laravel)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -68,3 +68,15 @@ jobs:
 
       - name: Run PHPUnit
         run: composer test
+
+      - uses: actions/setup-node@v6
+        if: matrix.dependencies == ''
+        with:
+          node-version: 24
+
+      - name: Verify browser sign-out in Chromium and WebKit
+        if: matrix.dependencies == ''
+        run: |
+          npm ci --prefix tests/Browser --ignore-scripts --no-audit --no-fund
+          tests/Browser/node_modules/.bin/playwright-core install --with-deps --only-shell chromium webkit
+          vendor/bin/phpunit tests/Browser/ProviderSignOut.php
