@@ -254,3 +254,19 @@ if (! app(LocalCredentialPolicy::class)->mayUseLocalCredentials($user, $request)
 
 Do not override `canLogin()` to mean "not bound": the callback calls it, so every bound
 account would be refused at the provider too.
+
+## Check browser sign-out
+
+From the package root, with Composer dependencies installed and Node 24 available, run
+
+```sh
+npm ci --prefix tests/Browser --ignore-scripts
+tests/Browser/node_modules/.bin/playwright-core install --only-shell chromium webkit
+vendor/bin/phpunit tests/Browser/ProviderSignOut.php
+```
+
+The browser test replays the controller's HTML response against synthetic origins in
+mobile Chromium and WebKit. It submits a form under `form-action 'self'` with JavaScript
+disabled and checks both automatic navigation and the manual link. The provider must
+receive one GET to the expected destination without a form body or referrer. Requests
+are intercepted locally. Installed-app session sharing still needs a device test.
