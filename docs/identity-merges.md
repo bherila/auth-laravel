@@ -26,9 +26,17 @@ This happens in two places:
   Schedule::command('bherila-auth:consume-identity-merges')->everyFiveMinutes()->withoutOverlapping()->runInBackground();
   ```
 
-  It uses the `bherila-auth.oauth_client` credential and needs no tables. It exits non-zero while a
+  It uses the `bherila-auth.oauth_client` credential and needs no tables. Requests are spaced by
+  `identity_tombstones.requests_per_minute`, so a long backlog takes a while; keep `withoutOverlapping()`. It exits non-zero while a
   merge is waiting, and logs the local account ids, never subjects. A provider that does not
   report merges is not an error.
+
+## Sessions and connected tools
+
+The provider ends the old subject, so sessions signed in under it end where [provider identity
+enforcement](provider-identity-cutover.md) is on. Access and refresh tokens this application
+issued under it are refused there too, even after the account has moved: the person signs in and
+connects the tool again.
 
 ## Other columns that hold a subject
 
@@ -40,6 +48,7 @@ stores the subject anywhere else, update it in a synchronous listener; throwing 
 ```php
 use BWH\Auth\OAuth\Lifecycle\IdentityMerge;
 use BWH\Auth\OAuth\Lifecycle\IdentityMergeHandler;
+use Illuminate\Database\Eloquent\Model;
 
 final class CombineAccounts implements IdentityMergeHandler
 {
