@@ -128,8 +128,14 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
             throw self::invalidResponse();
         }
 
+        // Absent from a provider that does not say who accepted: the same as not known.
+        $acceptedBy = $invitation['accepted_by'] ?? null;
+        if ($acceptedBy !== null && ($status !== 'accepted' || ! is_string($acceptedBy) || ! InvitationArguments::isSubject($acceptedBy))) {
+            throw self::invalidResponse();
+        }
+
         // Absent from a provider that does not report delivery: the same as nothing recorded.
-        return new InvitationStatus($invitationId, $status, $expiresAt, self::delivery($invitation['delivery'] ?? null));
+        return new InvitationStatus($invitationId, $status, $expiresAt, self::delivery($invitation['delivery'] ?? null), $acceptedBy);
     }
 
     public function authority(string $actorSubject): InviteAuthority

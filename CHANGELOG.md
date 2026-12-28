@@ -10,6 +10,10 @@ the first entry here is in the git history.
   on, the consent page offers the bound scope presets the request covers, then everything it asked for,
   with nothing selected, each time an application connects. The tokens carry only the choice and the token response states it. Off by
   default; no migration. See "Choosing access at consent" in the README.
+- `InvitationStatus::$acceptedBy` is the provider subject of the account that accepted an invitation,
+  so an application can give something to exactly the person who accepted, without matching email
+  addresses. It is null from an identity provider that does not report it yet: upgrade the provider
+  first to use it. `FakeApplicationInvitations::accept()` takes the subject in tests. No migration.
 
 ## v0.35.4 - 2026-12-28
 

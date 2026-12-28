@@ -23,9 +23,15 @@ final class InvitationArguments
     /** @throws \InvalidArgumentException */
     public static function subject(string $subject): void
     {
-        if (preg_match(self::SUBJECT, $subject) !== 1) {
+        if (! self::isSubject($subject)) {
             throw new \InvalidArgumentException('The actor subject must be a provider subject: 1 to 64 letters and digits.');
         }
+    }
+
+    /** Whether the provider could have issued this subject. */
+    public static function isSubject(string $subject): bool
+    {
+        return preg_match(self::SUBJECT, $subject) === 1;
     }
 
     /** @throws \InvalidArgumentException */
