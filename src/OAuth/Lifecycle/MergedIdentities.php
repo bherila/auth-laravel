@@ -6,6 +6,7 @@ use BWH\Auth\OAuth\Login\RelyingPartyAccounts;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /** Applies a merge the identity provider reported to this application's accounts. */
 final readonly class MergedIdentities
@@ -45,7 +46,11 @@ final readonly class MergedIdentities
     public static function rebind(RelyingPartyAccounts $accounts, Model $account, string $provider, string $subject): void
     {
         $former = (string) $account->getAttribute($accounts->subjectColumn());
-        $account->forceFill([$accounts->subjectColumn() => $subject])->save();
+        $account->forceFill([$accounts->subjectColumn() => $subject]);
+        // A model listener can cancel a save without throwing; the merge must then stay unconfirmed.
+        if (! $account->save()) {
+            throw new RuntimeException('The account could not be moved to its current subject.');
+        }
         event(new IdentityRebound($account, $provider, $former, $subject));
     }
 

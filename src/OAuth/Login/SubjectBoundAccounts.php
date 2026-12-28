@@ -170,6 +170,11 @@ final class SubjectBoundAccounts
             return $account;
         }
 
+        // Only once nothing above can refuse the sign-in: a listener may act on the move.
+        if (! $this->boundTo($account, $identity, $accounts)) {
+            MergedIdentities::rebind($accounts, $account, $identity->provider, $identity->subject);
+        }
+
         $account->forceFill($attributes)->save();
 
         return $account;
@@ -212,7 +217,7 @@ final class SubjectBoundAccounts
         return ($lock ? $accounts->lockForUpdate($query) : $query)->first();
     }
 
-    /** The account of a subject merged into this one, moved to it, before a sign-in would create another. */
+    /** The account of a subject merged into this one, looked for before a sign-in would create another. */
     private function formerlyBound(OAuthIdentity $identity, RelyingPartyAccounts $accounts): ?Model
     {
         if ($identity->formerSubjects === []) {
@@ -224,12 +229,8 @@ final class SubjectBoundAccounts
         if ($former->count() > 1) {
             throw AccountConflict::severalFormerAccounts($identity->provider);
         }
-        $account = $former->first();
-        if ($account !== null) {
-            MergedIdentities::rebind($accounts, $account, $identity->provider, $identity->subject);
-        }
 
-        return $account;
+        return $former->first();
     }
 
     private function connection(RelyingPartyAccounts $accounts): ?string

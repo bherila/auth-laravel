@@ -56,7 +56,9 @@ final readonly class IdentityMergeClient
         if (! is_array($item) || ! is_string($item['id'] ?? null) || preg_match(self::UUID, $item['id']) !== 1
             || ! $subject('subject') || ! $subject('into_subject') || $item['subject'] === $item['into_subject']
             || ! is_string($item['merged_at'] ?? null)
-            || ($at = DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s.up', $item['merged_at'])) === false) {
+            || ($at = DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s.up', $item['merged_at'])) === false
+            // PHP rolls 2026-02-30 over into March and reports it only as a warning.
+            || (DateTimeImmutable::getLastErrors()['warning_count'] ?? 0) > 0) {
             throw new ReconciliationFailure(ReconciliationFailure::INVALID);
         }
 

@@ -8,6 +8,7 @@ use BWH\Auth\OAuth\Lifecycle\MergedIdentities;
 use BWH\Auth\OAuth\Reconciliation\ReconciliationFailure;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 
 /**
  * Move this application's records for people whose accounts were merged at the identity provider,
@@ -20,17 +21,26 @@ class ConsumeIdentityMergesCommand extends Command
 
     protected $description = 'Move accounts merged at the identity provider to the person\'s current subject.';
 
-    private const MAX_PAGES = 20;
+    /** When the previous provider request was sent, for pacing. */
+    private ?float $lastRequestAt = null;
 
     public function handle(IdentityMergeClient $client, MergedIdentities $identities): int
     {
         $applied = $waiting = 0;
         $after = null;
+        $seen = [];
+        // One command object can serve several calls in a process.
+        $this->lastRequestAt = null;
         try {
-            for ($page = 0; $page < self::MAX_PAGES; $page++) {
+            // To the end every time: waiting merges stay at the front, and must not hide later ones.
+            do {
+                $this->pace();
                 $read = $client->pending($after);
                 foreach ($read['merges'] as $merge) {
-                    $after = $merge->id;
+                    if (isset($seen[$merge->id])) {
+                        throw new ReconciliationFailure(ReconciliationFailure::INVALID);
+                    }
+                    $seen[$after = $merge->id] = true;
                     try {
                         $identities->apply($merge);
                     } catch (\Throwable $exception) {
@@ -43,13 +53,18 @@ class ConsumeIdentityMergesCommand extends Command
 
                         continue;
                     }
-                    $client->acknowledge($merge);
+                    $this->pace();
+                    try {
+                        $client->acknowledge($merge);
+                    } catch (ReconciliationFailure $failure) {
+                        // No longer assigned to this application: nothing is owed.
+                        if ($failure->status !== 404) {
+                            throw $failure;
+                        }
+                    }
                     $applied++;
                 }
-                if (! $read['has_more']) {
-                    break;
-                }
-            }
+            } while ($read['has_more']);
         } catch (ReconciliationFailure $failure) {
             // A provider from before merges has no such feed, and so nothing to apply.
             if ($failure->status === 404 && $applied === 0 && $after === null) {
@@ -65,5 +80,19 @@ class ConsumeIdentityMergesCommand extends Command
         $waiting > 0 ? $this->error($summary) : $this->info($summary);
 
         return $waiting > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /** Leave the rest of the provider's per-minute allowance to session checks, as the tombstone consumer does. */
+    private function pace(): void
+    {
+        $perMinute = (int) config('bherila-auth.identity_tombstones.requests_per_minute', 30);
+        if ($perMinute < 1) {
+            return;
+        }
+        $now = microtime(true);
+        if ($this->lastRequestAt !== null && ($wait = $this->lastRequestAt + 60 / $perMinute - $now) > 0) {
+            Sleep::for((int) ceil($wait * 1000))->milliseconds();
+        }
+        $this->lastRequestAt = microtime(true);
     }
 }

@@ -18,6 +18,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
 use ReflectionMethod;
 
 class IdentityMergeTest extends TestCase
@@ -36,6 +37,7 @@ class IdentityMergeTest extends TestCase
             'provider' => 'example', 'base_url' => 'https://identity.example.test', 'client_id' => 'client', 'client_secret' => 'secret',
         ]]);
         Http::preventStrayRequests();
+        Sleep::fake();
     }
 
     public function test_an_account_used_only_under_the_old_subject_moves_and_is_confirmed(): void
@@ -94,6 +96,67 @@ class IdentityMergeTest extends TestCase
 
         $this->assertNotSame('Changed', $kept->refresh()->name);
         $this->assertAcknowledged(false);
+    }
+
+    public function test_waiting_merges_never_hide_a_later_one_and_requests_are_spaced(): void
+    {
+        $this->account('old', 'old@example.test');
+        $this->account('new', 'new@example.test');
+        $later = $this->account('later', 'later@example.test');
+        $pages = 25;
+        Http::fake(function (Request $request) use ($pages) {
+            if ($request->method() === 'PUT') {
+                return Http::response(['contract_version' => 1, 'acknowledgement' => ['acknowledged_at' => '2027-01-02T00:00:00.000000Z']]);
+            }
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+            $page = isset($query['after']) ? (int) substr($query['after'], -4) + 1 : 1;
+
+            return Http::response(['contract_version' => 1, 'has_more' => $page < $pages, 'data' => [[
+                'id' => sprintf('648b1f85-9192-4eb2-943d-734c5f5f%04d', $page), 'subject' => $page < $pages ? 'old' : 'later',
+                'into_subject' => $page < $pages ? 'new' : 'latest', 'merged_at' => '2027-01-02T00:00:00.000000Z',
+            ]]]);
+        });
+
+        $this->artisan('bherila-auth:consume-identity-merges')->assertFailed();
+
+        $this->assertSame('latest', $later->refresh()->getAttribute('oauth_subject'));
+        Sleep::assertSleptTimes($pages);
+    }
+
+    public function test_a_cancelled_move_is_not_confirmed(): void
+    {
+        $account = $this->account('old', 'old@example.test');
+        $this->feed();
+        User::updating(static fn (): bool => false);
+        try {
+            $this->artisan('bherila-auth:consume-identity-merges')->assertFailed();
+        } finally {
+            User::flushEventListeners();
+        }
+        $this->assertSame('old', $account->refresh()->getAttribute('oauth_subject'));
+        $this->assertAcknowledged(false);
+    }
+
+    public function test_an_impossible_date_is_refused(): void
+    {
+        $this->account('old', 'old@example.test');
+        $this->feed(['merged_at' => '2027-02-30T00:00:00.000000Z']);
+        $this->artisan('bherila-auth:consume-identity-merges')->assertFailed();
+        $this->assertAcknowledged(false);
+    }
+
+    public function test_a_refused_sign_in_announces_no_move(): void
+    {
+        $this->account('old', 'old@example.test');
+        $this->account('someone-else', 'new@example.test');
+        Event::fake([IdentityRebound::class]);
+        try {
+            $this->signIn(['old']);
+            $this->fail('Expected a conflict.');
+        } catch (AccountConflict $conflict) {
+            $this->assertSame(AccountConflict::EMAIL_HELD_BY_ANOTHER_ACCOUNT, $conflict->reason);
+        }
+        Event::assertNotDispatched(IdentityRebound::class);
     }
 
     public function test_a_provider_without_the_feed_is_not_a_failure(): void
