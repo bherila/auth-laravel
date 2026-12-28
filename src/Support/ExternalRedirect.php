@@ -5,6 +5,7 @@ namespace BWH\Auth\Support;
 use BWH\Auth\OAuth\OAuthClient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\AcceptHeader;
 use Symfony\Component\HttpFoundation\Response;
 
 /** Navigate the browser when it cannot follow an external redirect directly. */
@@ -27,7 +28,7 @@ final class ExternalRedirect
     public static function finishSignOut(Request $request, RedirectResponse $redirect, Response $response, bool $impersonating = false): Response
     {
         if ($response !== $redirect || ! $request->isMethod('POST') || $request->ajax()
-            || ($request->getAcceptableContentTypes()[0] ?? null) !== 'text/html'
+            || ! self::acceptsSignOutPage($request)
             || ! OAuthClient::isConfigured()) {
             return $response;
         }
@@ -46,5 +47,23 @@ final class ExternalRedirect
         }
 
         return $page;
+    }
+
+    private static function acceptsSignOutPage(Request $request): bool
+    {
+        $accept = AcceptHeader::fromString($request->headers->get('Accept'));
+        $preferred = strtolower($accept->first()?->getValue() ?? '');
+        if (! in_array($preferred, ['text/html', 'application/xhtml+xml'], true)) {
+            return false;
+        }
+
+        // The page is HTML. An XHTML preference alone or a wildcard cannot opt in.
+        foreach ($accept->all() as $type) {
+            if (strtolower($type->getValue()) === 'text/html' && $type->getQuality() > 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
