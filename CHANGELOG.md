@@ -7,8 +7,9 @@ the first entry here is in the git history.
 ## v0.35.6 - 2026-12-28
 
 When an administrator merges two accounts of one person at the identity provider, applications keep
-that person's account and data. No migration or configuration change is needed; schedule one command
-to adopt it fully.
+that person's account and data. An application can also see which account accepted one of its
+invitations; this needs an identity provider that reports it. No migration or configuration change is
+needed; schedule one command to follow merged accounts fully.
 
 - `InvitationStatus::$acceptedBy` is the provider subject of the account that accepted an invitation,
   so an application can give something to exactly the person who accepted, without matching email
