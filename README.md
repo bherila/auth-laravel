@@ -4,8 +4,8 @@ Shared Laravel auth package for BWH applications.
 
 Release procedure and upgrade requirements: [RELEASING.md](RELEASING.md).
 
-The companion React component package is
-[`bwh-auth`](https://github.com/bherila/auth-react).
+The companion React components live in [`bherila/ui`](https://github.com/bherila/ui/tree/main/packages/auth).
+Install and import them as `bwh-auth`.
 
 Includes:
 
@@ -420,7 +420,7 @@ and points `password_resets.request_url` at the provider's recovery. A
 emailed code.
 
 Create pages such as `/forgot-password` and `/reset-password/{token}` and mount
-the shared `bwh-auth` components from the companion `auth-react` repository:
+the password reset forms from `bwh-auth` as shown below.
 
 ```tsx
 import { PasswordResetRequestForm, ResetPasswordForm } from 'bwh-auth';
