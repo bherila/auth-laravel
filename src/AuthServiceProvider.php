@@ -6,6 +6,7 @@ use BWH\Auth\Console\AnonymizeAuthAuditLogCommand;
 use BWH\Auth\Console\ApiCatalogCommand;
 use BWH\Auth\Console\BindOAuthSubjectCommand;
 use BWH\Auth\Console\CheckCloudflareRangesCommand;
+use BWH\Auth\Console\ConsumeIdentityMergesCommand;
 use BWH\Auth\Console\ConsumeIdentityTombstonesCommand;
 use BWH\Auth\Console\ForgetClientMetadataDocumentCommand;
 use BWH\Auth\Console\ProviderIdentityCutoverCommand;
@@ -305,7 +306,7 @@ class AuthServiceProvider extends ServiceProvider
         // Registered whether or not a handler is bound, so a scheduled run without one
         // reports the missing handler rather than an unknown command.
         if ($this->app->runningInConsole()) {
-            $this->commands([ConsumeIdentityTombstonesCommand::class, BindOAuthSubjectCommand::class, ProviderIdentityCutoverCommand::class, SignInLinkCommand::class, ProviderStatusCheckCommand::class, PublishIconCommand::class, ApiCatalogCommand::class, VerifyApiCatalogCommand::class]);
+            $this->commands([ConsumeIdentityTombstonesCommand::class, ConsumeIdentityMergesCommand::class, BindOAuthSubjectCommand::class, ProviderIdentityCutoverCommand::class, SignInLinkCommand::class, ProviderStatusCheckCommand::class, PublishIconCommand::class, ApiCatalogCommand::class, VerifyApiCatalogCommand::class]);
         }
 
         // Opt-in: an application that manages trusted proxies itself, or has no

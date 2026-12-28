@@ -10,6 +10,10 @@ the first entry here is in the git history.
   so an application can give something to exactly the person who accepted, without matching email
   addresses. It is null from an identity provider that does not report it yet: upgrade the provider
   first to use it. `FakeApplicationInvitations::accept()` takes the subject in tests. No migration.
+- Accounts merged at the identity provider are followed. Sign-in reaches the account a person had under
+  a former subject instead of creating an empty one, and `bherila-auth:consume-identity-merges` moves the
+  rest. Where a person used both accounts, bind an `IdentityMergeHandler`; until then nothing changes.
+  Schedule the command to adopt it. No migration. See [merged identities](docs/identity-merges.md).
 
 ## v0.35.5 - 2026-12-28
 

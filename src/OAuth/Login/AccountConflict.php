@@ -17,6 +17,8 @@ final class AccountConflict extends ConflictHttpException
 
     public const CONCURRENT_SIGN_IN_DISAGREES = 'concurrent_sign_in_disagrees';
 
+    public const SEVERAL_FORMER_ACCOUNTS = 'several_former_accounts';
+
     /**
      * @param  self::*  $reason
      */
@@ -39,6 +41,11 @@ final class AccountConflict extends ConflictHttpException
         return new self(self::CONCURRENT_SIGN_IN_DISAGREES, $provider, $subjectBoundTo, null);
     }
 
+    public static function severalFormerAccounts(string $provider): self
+    {
+        return new self(self::SEVERAL_FORMER_ACCOUNTS, $provider, null, null);
+    }
+
     /** What an operator needs to act on, by row id only. */
     public function explanation(): string
     {
@@ -46,6 +53,7 @@ final class AccountConflict extends ConflictHttpException
             self::EMAIL_HELD_BY_ANOTHER_ACCOUNT => $this->subjectBoundTo === null
                 ? 'A local account that is not linked to this identity already holds its address. If it belongs to the same person, link it with `php artisan oauth:bind-subject`; matching addresses are never adopted automatically.'
                 : 'The address the provider now reports already belongs to a different local account, so the linked account was not updated.',
+            self::SEVERAL_FORMER_ACCOUNTS => 'Several local accounts belong to identities that were merged into this one at the provider. Combine them, or run `php artisan bherila-auth:consume-identity-merges`.',
             default => 'A concurrent sign-in for the same identity committed a row with a different profile; neither was adopted.',
         };
     }
