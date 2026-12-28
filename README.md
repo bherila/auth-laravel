@@ -546,6 +546,17 @@ of the same account within the window (`AuthenticationContext`, recorded by
 only a random local password nobody knows. An account that may not use local credentials
 (`LocalCredentialPolicy`) is refused with `403` at the endpoint.
 
+A confirmation belongs to the account that made it. The session records that account under
+`RequirePasswordConfirmation::ACCOUNT_SESSION_KEY`, at every sign-in through a session guard
+(Laravel's `Login` event) and whenever the package records a confirmation. When a different account
+signs in to the same session, the confirmations it held are dropped, `auth.password_confirmed_at`
+included, so neither this middleware nor `password.confirm` accepts them for the new account;
+signing in again as the same account keeps them. The middleware also refuses a confirmation
+recorded for another account. An application that confirms a password itself keeps calling
+`$request->session()->passwordConfirmed()`, or `RequirePasswordConfirmation::recordPasswordConfirmation($request, $user)`
+to record the account as well. A session that began before the account was recorded keeps the
+confirmation it has until its next sign-in.
+
 So does a user-verified assertion of one of the account's own passkeys, so an account that only
 uses passkeys, whose local password is random or unknown, can still confirm:
 
@@ -647,6 +658,9 @@ code answers `422` "Too many incorrect codes" and the person signs in again for 
 is counted in `TwoFactorController::verify` itself, in Laravel's limiter cache store for the
 challenge's remaining lifetime, so it also holds on an application route that verifies through the
 package controller (an emergency sign-in, for example) without the package's route middleware.
+Each try is counted before its code is read, so tries sent together cannot have more than the cap
+compared; the right code still signs in on the last try, and a try past the cap is refused whatever
+its code. Use a limiter cache store whose increment is atomic (Redis, Memcached, database).
 A challenge is consumed with one conditional update, so two concurrent submissions of the same code
 cannot both sign in.
 

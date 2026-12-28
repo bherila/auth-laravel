@@ -41,14 +41,29 @@ class TwoFactorController extends Controller
             return $this->failure($request, $attempt, 'Invalid or expired verification attempt.');
         }
 
+        // Take a try before looking at the code, so tries arriving together are counted
+        // one by one and no more than the cap are ever compared.
+        $try = $this->takeTry($attempt);
+        $maximum = $this->maximumTries();
+
+        // Past the cap the code is not read. The try that reached the cap spends the
+        // challenge itself, so this one leaves it alone: it must not take the challenge
+        // from a right code on the last allowed try that is still on its way.
+        if ($try !== null && $try > $maximum) {
+            return $this->failure($request, $attempt, 'Too many incorrect codes. Please sign in again for a new code.');
+        }
+
         $isValidCode = hash_equals($attempt->code, $validated['code'])
             || ($this->allowTestCode($attempt) && hash_equals(config('bherila-auth.two_factor.test_code', '999999'), $validated['code']));
 
-        if (! $isValidCode) {
-            if ($this->spendAfterWrongCode($attempt)) {
-                return $this->failure($request, $attempt, 'Too many incorrect codes. Please sign in again for a new code.');
-            }
+        if (! $isValidCode && $try !== null && $try >= $maximum) {
+            // The last try the challenge had.
+            $this->consume($attempt);
 
+            return $this->failure($request, $attempt, 'Too many incorrect codes. Please sign in again for a new code.');
+        }
+
+        if (! $isValidCode) {
             return $this->failure($request, $attempt, 'The verification code is incorrect. Please try again.');
         }
 
@@ -275,32 +290,37 @@ class TwoFactorController extends Controller
         return is_string($secret) && $secret !== '' ? $secret : null;
     }
 
+    /** How many codes one challenge may have compared; 0 means no cap. */
+    private function maximumTries(): int
+    {
+        return max(0, (int) config('bherila-auth.two_factor.max_wrong_codes', 5));
+    }
+
     /**
-     * Count a wrong code against its challenge, and spend the challenge at the cap.
+     * Count this try against its challenge, before its code is compared: which try it is,
+     * starting at 1, or null when there is no cap.
+     *
+     * The count is one atomic increment in Laravel's limiter cache store, so of any number of
+     * tries arriving together exactly `max_wrong_codes` get a number within the cap. Tries
+     * past it are refused unread, and the last one within it still signs in when its code is
+     * right. The right code spends the challenge itself, so nothing is given back.
      *
      * Counted here rather than in route middleware so every route that verifies through
      * this controller (an application's own emergency sign-in, for one) has the same cap.
-     * The counter lives in Laravel's limiter cache store for the challenge's remaining
-     * lifetime, keyed by a hash of the token. Whether the challenge was spent.
+     * The counter is kept for the challenge's remaining lifetime under a hash of its token:
+     * each challenge has its own, and it is never cleared early, so a try that read the
+     * challenge before it was spent cannot start a new count.
      */
-    private function spendAfterWrongCode(TwoFactorAttempt $attempt): bool
+    private function takeTry(TwoFactorAttempt $attempt): ?int
     {
-        $maximum = (int) config('bherila-auth.two_factor.max_wrong_codes', 5);
-        if ($maximum < 1) {
-            return false;
+        if ($this->maximumTries() < 1) {
+            return null;
         }
 
-        $key = 'bherila-auth.two-factor-wrong-codes:'.hash('sha256', $attempt->token);
-        $misses = RateLimiter::increment($key, max(1, (int) ceil(now()->diffInSeconds($attempt->expires_at, true))));
-
-        if ($misses < $maximum) {
-            return false;
-        }
-
-        $this->consume($attempt);
-        RateLimiter::clear($key);
-
-        return true;
+        return RateLimiter::increment(
+            'bherila-auth.two-factor-wrong-codes:'.hash('sha256', $attempt->token),
+            max(1, (int) ceil(now()->diffInSeconds($attempt->expires_at, true))),
+        );
     }
 
     /** The audit log and the JSON answer keep the English message: programs read both. */
