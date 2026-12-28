@@ -1208,7 +1208,7 @@ By default a person approves everything an application asked for, or nothing. Se
 - The token response states `scope`, which RFC 6749 section 5.1 requires when it differs from the request. An application that sets its own `Passport::useAuthorizationServerResponseType()` has to add it.
 - A submission without one of the offered choices is refused (422) and leaves the request pending, and so is a choice that stopped being offered after the page was shown. An application with its own consent view must post the chosen `value` from `ConsentChoices::for()` as `access` before turning this on.
 
-The choice is part of the authorization code flow only: device approval has its own page, and Passport's implicit grant doesn't state the scopes it returns.
+The choice is part of the authorization code flow only: device approval has its own page, and Passport's implicit grant, which can't state a narrower scope in its answer, is approved whole as before. An application with its own consent view should offer no choice when `response_type` is `token`.
 
 Applications must cope with a narrower grant than they asked for. Those that don't read `scope` find out from the `insufficient_scope` challenge on the first refused call.
 

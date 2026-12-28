@@ -18,6 +18,7 @@ final class ConsentChoiceAuthorizationController extends AuthorizationController
     protected function canReuseConsent(ServerRequestInterface $psrRequest, AuthorizationRequestInterface $authRequest): bool
     {
         return parent::canReuseConsent($psrRequest, $authRequest)
-            && app(ConsentChoices::class)->for(array_column($this->parseScopes($authRequest), 'description', 'id')) === [];
+            && ($authRequest->getGrantTypeId() === 'implicit'
+                || app(ConsentChoices::class)->for(array_column($this->parseScopes($authRequest), 'description', 'id')) === []);
     }
 }

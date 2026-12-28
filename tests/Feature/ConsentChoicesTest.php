@@ -12,6 +12,7 @@ use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -84,6 +85,7 @@ final class ConsentChoicesTest extends TestCase
     {
         Passport::tokensCan([]);
         Passport::useAuthorizationServerResponseType(null);
+        Passport::$implicitGrantEnabled = false;
         parent::tearDown();
     }
 
@@ -119,6 +121,22 @@ final class ConsentChoicesTest extends TestCase
 
         // With nothing to choose, Passport reuses consent as before.
         $this->authorize($client, 'mcp:use time:read')->assertRedirectContains('code=');
+    }
+
+    public function test_the_implicit_grant_offers_no_choice_and_is_never_narrowed(): void
+    {
+        Passport::enableImplicitGrant();
+        $client = (string) $this->app->make(ClientRepository::class)->createImplicitGrantClient('Example page', [self::REDIRECT])->getKey();
+
+        $this->assertSame([], $this->offered($this->authorize($client, self::EVERYTHING, ['response_type' => 'token'])->assertOk()));
+        $this->post('/oauth/authorize', ['auth_token' => (string) session('authToken'), 'access' => 'mcp:use time:read'])->assertStatus(422);
+
+        $location = (string) $this->post('/oauth/authorize', ['auth_token' => (string) session('authToken')])->assertRedirect()->headers->get('Location');
+        parse_str((string) parse_url($location, PHP_URL_FRAGMENT), $answer);
+        $this->assertSame(explode(' ', self::EVERYTHING), $this->scopesOf((string) $answer['access_token']));
+
+        // Consent is reused as Passport does without the option.
+        $this->authorize($client, self::EVERYTHING, ['response_type' => 'token'])->assertRedirectContains('access_token=');
     }
 
     /** @return array<string, array{\Closure(self): mixed}> */

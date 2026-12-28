@@ -29,7 +29,8 @@
         $scopeGroups = $everyScopeHasId
             ? app(\BWH\Auth\OAuth\Credentials\ScopePresentationResolver::class)->groups($requested)
             : [];
-        $choices = $everyScopeHasId
+        // The implicit grant can't state a narrower scope in its answer, so it offers no choice.
+        $choices = $everyScopeHasId && request()->query('response_type') !== 'token'
             ? app(\BWH\Auth\OAuth\Server\ConsentChoices::class)->for($requested)
             : [];
     @endphp

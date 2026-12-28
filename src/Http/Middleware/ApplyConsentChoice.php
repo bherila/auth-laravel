@@ -42,7 +42,8 @@ final readonly class ApplyConsentChoice
         foreach (Passport::scopesFor(array_map(static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(), $authorization->getScopes())) as $scope) {
             $requested[$scope->id] = $scope->description;
         }
-        $choices = $this->choices->for($requested);
+        // The implicit grant can't state a narrower scope in its answer, so it offers no choice.
+        $choices = $authorization->getGrantTypeId() === 'implicit' ? [] : $this->choices->for($requested);
         $chosen = $request->input('access');
         // A choice that is no longer offered is refused, never read as consent to the whole request.
         if ($choices === [] && $chosen === null) {
