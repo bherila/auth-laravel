@@ -17,7 +17,7 @@ use RuntimeException;
  * session, which {@see RequirePasswordConfirmation} checks (passkey enrollment, by default).
  *
  * Writes Laravel's standard `auth.password_confirmed_at`, so `password.confirm` middleware on
- * the application's own routes accepts the same confirmation.
+ * the application's own routes accepts the same confirmation, and records the account it is for.
  */
 class PasswordConfirmationController extends Controller
 {
@@ -44,7 +44,7 @@ class PasswordConfirmationController extends Controller
             ]);
         }
 
-        $request->session()->passwordConfirmed();
+        RequirePasswordConfirmation::recordPasswordConfirmation($request, $user);
 
         return response()->json([
             'success' => true,

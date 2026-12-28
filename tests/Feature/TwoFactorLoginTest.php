@@ -96,6 +96,22 @@ class TwoFactorLoginTest extends TestCase
         $this->assertTrue($attempt->fresh()->is_used);
     }
 
+    public function test_a_code_sign_in_does_not_inherit_another_accounts_confirmation(): void
+    {
+        $first = $this->user(['email' => 'first@example.com']);
+        $second = $this->user(['email' => 'second@example.com']);
+        $attempt = TwoFactorAttempt::createForUser($second);
+
+        $this->actingAs($first)->postJson('/api/auth/confirm-password', ['password' => 'secret-password'])->assertOk();
+        $this->assertTrue(session()->has('auth.password_confirmed_at'));
+
+        $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $attempt->token, 'code' => $attempt->code])->assertOk();
+
+        $this->assertAuthenticatedAs($second);
+        $this->assertFalse(session()->has('auth.password_confirmed_at'));
+        $this->postJson('/api/passkeys/register/options')->assertStatus(423);
+    }
+
     public function test_verifying_a_code_announces_the_sign_in_and_a_wrong_code_does_not(): void
     {
         Event::fake([TwoFactorLoginSucceeded::class]);

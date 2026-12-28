@@ -35,6 +35,7 @@ use BWH\Auth\Http\Middleware\IgnoreTransientTokenCookies;
 use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\Http\Middleware\RefuseTransientTokens;
+use BWH\Auth\Http\Middleware\RequirePasswordConfirmation;
 use BWH\Auth\Http\Middleware\ResolveOAuthClientMetadataDocument;
 use BWH\Auth\Http\TrustedProxies;
 use BWH\Auth\OAuth\Api\ProviderApiGuard;
@@ -217,6 +218,16 @@ class AuthServiceProvider extends ServiceProvider
                 $guard = Auth::guard($event->guard);
                 if ($guard instanceof SessionGuard) {
                     SignInLinkSession::forget($guard->getSession());
+                }
+            });
+
+        // A password or passkey confirmation belongs to the account that made it: a sign-in as
+        // another account, or to a session that did not record whose they were, drops them.
+        Event::listen(Login::class,
+            static function (Login $event): void {
+                $guard = Auth::guard($event->guard);
+                if ($guard instanceof SessionGuard) {
+                    RequirePasswordConfirmation::adoptSignIn($guard->getSession(), $event->user);
                 }
             });
 
