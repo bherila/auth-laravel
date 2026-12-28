@@ -27,7 +27,7 @@ final readonly class ApplyConsentChoice
     {
         $token = $request->input('auth_token');
         // Passport refuses a missing or mismatched consent token itself.
-        if (! ConsentChoices::enabled() || ! is_string($token) || $token === '' || $request->session()->get('authToken') !== $token) {
+        if (! is_string($token) || $token === '' || $request->session()->get('authToken') !== $token) {
             return $next($request);
         }
         $pending = $request->session()->get('authRequest');
@@ -43,10 +43,11 @@ final readonly class ApplyConsentChoice
             $requested[$scope->id] = $scope->description;
         }
         $choices = $this->choices->for($requested);
-        if ($choices === []) {
+        $chosen = $request->input('access');
+        // A choice that is no longer offered is refused, never read as consent to the whole request.
+        if ($choices === [] && $chosen === null) {
             return $next($request);
         }
-        $chosen = $request->input('access');
         abort_unless(is_string($chosen) && in_array($chosen, array_column($choices, 'value'), true), 422, __('Choose what this application may do.'));
 
         $granted = explode(' ', $chosen);

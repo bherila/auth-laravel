@@ -1201,11 +1201,14 @@ Grouping is presentation only: grants store explicit scopes, and `POST /tokens` 
 
 By default a person approves everything an application asked for, or nothing. Set `oauth_server.consent.choose_access` to `true` to let them grant less. The consent page then offers, as radio buttons with none selected, each preset whose scopes were all requested, and last everything the application asked for (`consent.everything_label`, or the preset's own label when one covers the whole request). Each choice lists its permissions and carries the sensitive notice when it needs one.
 
-- The code, the tokens and every refresh carry only the chosen scopes. Asking for more later shows the consent page again.
+- The code, the tokens and every refresh carry only the chosen scopes.
+- Where there is a choice, the person always makes it. A new request shows the consent page even if the application already holds everything it asks for, and `prompt=none` answers `consent_required`. Clients that Passport is told to approve without asking (`skipsAuthorization`) still skip it.
 - Every choice keeps the requested connection scopes (`resource_required_scopes`, such as `mcp:use`).
 - There is no choice, and the page is as before, when no preset is narrower than the request or when the request includes `openid`: a sign-in is never narrowed.
 - The token response states `scope`, which RFC 6749 section 5.1 requires when it differs from the request. An application that sets its own `Passport::useAuthorizationServerResponseType()` has to add it.
-- A submission without one of the offered choices is refused (422) and leaves the request pending. An application with its own consent view must post the chosen `value` from `ConsentChoices::for()` as `access` before turning this on.
+- A submission without one of the offered choices is refused (422) and leaves the request pending, and so is a choice that stopped being offered after the page was shown. An application with its own consent view must post the chosen `value` from `ConsentChoices::for()` as `access` before turning this on.
+
+The choice is part of the authorization code flow only: device approval has its own page, and Passport's implicit grant doesn't state the scopes it returns.
 
 Applications must cope with a narrower grant than they asked for. Those that don't read `scope` find out from the `insufficient_scope` challenge on the first refused call.
 

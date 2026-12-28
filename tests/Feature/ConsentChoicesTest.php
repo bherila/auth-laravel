@@ -22,7 +22,7 @@ final class ConsentChoicesTest extends TestCase
 {
     private const APP = 'https://app.example.test';
 
-    private const REDIRECT = 'http://127.0.0.1:3210/callback';
+    private const REDIRECT = 'https://client.example.test/callback';
 
     private const VERIFIER = 'vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv';
 
@@ -103,8 +103,43 @@ final class ConsentChoicesTest extends TestCase
         $this->assertSame(['mcp:use', 'time:read'], $this->scopesOf($refreshed['access_token']));
         $this->post('/oauth/token', ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $refreshed['refresh_token'], 'scope' => self::EVERYTHING], ['Accept' => 'application/json'])->assertStatus(400);
 
-        // Asking for everything again asks the person again rather than approving by itself.
         $this->assertCount(3, $this->offered($this->authorize($client)->assertOk()));
+    }
+
+    public function test_a_wider_grant_or_several_narrow_ones_never_answer_for_the_person(): void
+    {
+        $client = $this->client();
+        $this->authorize($client);
+        $this->exchange($client, $this->approve(self::EVERYTHING));
+        $this->assertCount(3, $this->offered($this->authorize($client)->assertOk()), 'Everything is granted already, and is asked about again');
+        $this->exchange($client, $this->approve('mcp:use time:read'));
+        $this->assertCount(3, $this->offered($this->authorize($client)->assertOk()), 'The older, wider token does not undo the choice');
+
+        $this->authorize($client, self::EVERYTHING, ['prompt' => 'none'])->assertRedirectContains('error=consent_required');
+
+        // With nothing to choose, Passport reuses consent as before.
+        $this->authorize($client, 'mcp:use time:read')->assertRedirectContains('code=');
+    }
+
+    /** @return array<string, array{\Closure(self): mixed}> */
+    public static function withdrawals(): array
+    {
+        return [
+            'the option was turned off' => [static fn (self $test): mixed => config(['bherila-auth.oauth_server.consent.choose_access' => false])],
+            'the presets were removed' => [static fn (self $test): mixed => $test->bind([])],
+        ];
+    }
+
+    /** @param  \Closure(self): mixed  $withdraw */
+    #[DataProvider('withdrawals')]
+    public function test_a_choice_no_longer_offered_is_refused_rather_than_read_as_everything(\Closure $withdraw): void
+    {
+        $this->authorize($this->client())->assertOk();
+        $token = (string) session('authToken');
+        $withdraw($this);
+
+        $this->post('/oauth/authorize', ['auth_token' => $token, 'access' => 'mcp:use time:read'])->assertStatus(422);
+        $this->assertSame(0, Passport::authCode()->newQuery()->count());
     }
 
     public function test_everything_is_the_last_choice_and_grants_the_request(): void
@@ -223,13 +258,16 @@ final class ConsentChoicesTest extends TestCase
         ])->assertCreated()->json('client_id');
     }
 
-    /** @return TestResponse<Response> the consent page */
-    private function authorize(string $client, string $scope = self::EVERYTHING): TestResponse
+    /**
+     * @param  array<string, string>  $with
+     * @return TestResponse<Response> the consent page
+     */
+    private function authorize(string $client, string $scope = self::EVERYTHING, array $with = []): TestResponse
     {
         return $this->actingAs($this->user, 'web')->get('/oauth/authorize?'.http_build_query([
             'response_type' => 'code', 'client_id' => $client, 'redirect_uri' => self::REDIRECT, 'scope' => $scope, 'state' => 'example-state',
             'resource' => OAuthResourceIndicator::resource(),
-            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', self::VERIFIER, true)), '+/', '-_'), '='), 'code_challenge_method' => 'S256',
+            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', self::VERIFIER, true)), '+/', '-_'), '='), 'code_challenge_method' => 'S256', ...$with,
         ]));
     }
 
