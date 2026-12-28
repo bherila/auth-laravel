@@ -4,6 +4,12 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- Browser sign-out now uses the same uncached page when XHTML is preferred and
+  HTML is explicitly accepted. Clients that refuse HTML keep the redirect.
+  No migration or configuration change is needed.
+
 ## v0.35.3 - 2026-12-26
 
 Browser sign-out now reaches the identity provider under a same-origin form policy.

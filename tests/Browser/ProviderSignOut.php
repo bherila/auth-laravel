@@ -23,7 +23,7 @@ final class ProviderSignOut extends TestCase
         ]]);
         Route::middleware('web')->post('/logout', [BrowserLoginController::class, 'logout']);
         $user = User::query()->create(['name' => 'Example', 'email' => 'user@example.test', 'password' => 'unused']);
-        $response = $this->actingAs($user)->post('https://app.example.test/logout', [], ['Accept' => 'text/html']);
+        $response = $this->actingAs($user)->post('https://app.example.test/logout', [], ['Accept' => 'application/xhtml+xml,text/html;q=0.9']);
 
         $this->assertGuest();
         $response->assertOk()->assertHeader('Referrer-Policy', 'no-referrer');

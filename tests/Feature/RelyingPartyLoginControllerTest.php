@@ -664,13 +664,25 @@ class RelyingPartyLoginControllerTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_an_html_form_ends_locally_before_a_fresh_provider_navigation(): void
+    public static function browserDocuments(): array
+    {
+        return [
+            'ordinary browser' => ['text/html,application/xhtml+xml,*/*;q=0.8'],
+            'prefers XHTML' => ['application/xhtml+xml,text/html;q=0.9'],
+            'mixed case and parameters' => ['Application/XHTML+XML,Text/HTML;charset=utf-8;q=0.8'],
+        ];
+    }
+
+    #[DataProvider('browserDocuments')]
+    public function test_an_html_form_ends_locally_before_a_fresh_provider_navigation(string $accept): void
     {
         $user = $this->account('Person', 'person@example.test', 'subject-browser');
         $destination = 'https://identity.example.test/oauth/end-session?client_id=test-client&post_logout_redirect_uri=http%3A%2F%2Flocalhost';
 
         $response = $this->actingAs($user)->withSession(['private' => 'old'])
-            ->post('/logout', ['next' => 'https://other.example.test'], ['Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8']);
+            ->post('/logout', ['next' => 'https://other.example.test'], [
+                'Accept' => $accept, 'Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Dest' => 'document',
+            ]);
 
         $this->assertGuest();
         $response->assertSessionMissing('private')->assertOk()
@@ -680,6 +692,26 @@ class RelyingPartyLoginControllerTest extends TestCase
             ->assertSee('<a href="'.e($destination).'" rel="nofollow noreferrer">', false)
             ->assertDontSee('other.example.test');
         $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
+    }
+
+    public static function redirectClients(): array
+    {
+        return [
+            'only XHTML' => ['application/xhtml+xml'],
+            'HTML refused' => ['text/html;q=0'],
+            'HTML refused with wildcard' => ['application/xhtml+xml,text/html;q=0,*/*;q=0.1'],
+            'XHTML with wildcard only' => ['application/xhtml+xml,*/*;q=0.8'],
+            'JSON preferred by quality' => ['text/html;q=0.8,application/json'],
+            'JSON preferred on tie' => ['application/json,text/html'],
+            'wildcard client' => ['*/*,text/html;q=0.1'],
+        ];
+    }
+
+    #[DataProvider('redirectClients')]
+    public function test_non_document_clients_and_html_refusals_keep_the_redirect(string $accept): void
+    {
+        $this->post('/logout', [], ['Accept' => $accept])
+            ->assertRedirectContains('https://identity.example.test/oauth/end-session');
     }
 
     public function test_an_html_sign_out_after_session_expiry_still_reaches_the_provider(): void
@@ -694,9 +726,10 @@ class RelyingPartyLoginControllerTest extends TestCase
         $this->post('/logout', [], ['Accept' => 'text/html'])->assertRedirect('http://localhost');
     }
 
-    public function test_an_ajax_client_accepting_html_keeps_the_redirect(): void
+    #[DataProvider('browserDocuments')]
+    public function test_an_ajax_client_accepting_html_keeps_the_redirect(string $accept): void
     {
-        $this->post('/logout', [], ['Accept' => 'text/html', 'X-Requested-With' => 'XMLHttpRequest'])
+        $this->post('/logout', [], ['Accept' => $accept, 'X-Requested-With' => 'XMLHttpRequest'])
             ->assertRedirectContains('https://identity.example.test/oauth/end-session');
     }
 
