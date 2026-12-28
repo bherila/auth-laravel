@@ -8,7 +8,11 @@ use DateTimeImmutable;
  * One of this application's invitations as the provider holds it now. It carries no link: only a
  * create or resend returns one.
  *
- * `delivery` is null when the provider recorded no email for the invitation.
+ * `delivery` is null when the provider recorded no email for the invitation. `acceptedBy` is the
+ * provider subject of the account that accepted it, to compare exactly with the subject a person
+ * signed in with. It is null unless `status` is `accepted`, and also when that account is deleted
+ * or the provider is too old to say: treat null on an accepted invitation as not known, and never
+ * fall back to the invited address.
  */
 final readonly class InvitationStatus
 {
@@ -23,5 +27,6 @@ final readonly class InvitationStatus
         public string $status,
         public DateTimeImmutable $expiresAt,
         public ?InvitationDelivery $delivery = null,
+        public ?string $acceptedBy = null,
     ) {}
 }

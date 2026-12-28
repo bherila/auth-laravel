@@ -6,6 +6,10 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- `InvitationStatus::$acceptedBy` is the provider subject of the account that accepted an invitation,
+  so an application can give something to exactly the person who accepted, without matching email
+  addresses. It is null from an identity provider that does not report it yet: upgrade the provider
+  first to use it. `FakeApplicationInvitations::accept()` takes the subject in tests. No migration.
 - Accounts merged at the identity provider are followed. Sign-in reaches the account a person had under
   a former subject instead of creating an empty one, and `bherila-auth:consume-identity-merges` moves the
   rest. Where a person used both accounts, bind an `IdentityMergeHandler`; until then nothing changes.

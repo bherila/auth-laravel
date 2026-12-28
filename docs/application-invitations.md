@@ -87,6 +87,7 @@ $revoked = app(ApplicationInvitations::class)->revoke($manager->oauth_subject, $
 $status = app(ApplicationInvitations::class)->status($manager->oauth_subject, $issued->id);
 $status->status;     // 'pending', 'expired', 'revoked' (a superseded one too) or 'accepted'
 $status->expiresAt;  // DateTimeImmutable, UTC
+$status->acceptedBy; // the subject of the account that accepted; null until then, or when not known
 $status->delivery;   // InvitationDelivery, or null when the provider recorded no email
 $status->delivery?->state;         // 'sent_to_provider', 'delivered', 'bounced' or 'complained'
 $status->delivery?->bounceType;    // 'hard' or 'soft' for a bounce, otherwise null
@@ -104,6 +105,12 @@ $status->delivery?->at;            // DateTimeImmutable, UTC, when it reached th
   A state only ever moves to a stronger claim, so a late `delivered` never hides a bounce. A `hard`
   bounce means the address needs correcting; a resend starts a new email with nothing known about
   it. Needs auth-manager with the status endpoint; an older provider answers `unavailable` (404).
+
+To give something to whoever accepts an invitation, record it with the invitation's id and apply it
+only to the account whose provider subject equals `acceptedBy`. Never match on the address: the
+account's address can change after it accepts, and someone else can take the old one. `acceptedBy` is
+null when the account was deleted, and from a provider that does not report it, so an accepted
+invitation without a subject gives nothing.
 
 The mail service's own bounce text is not returned: it can name the mailbox or its domain in ways
 no sanitizer reliably recognises. Provider administrators see it on the application's access page.
@@ -325,7 +332,8 @@ the `id` an integer (the same id for resend, revoke and status), `status` exactl
 `expires_at` a UTC `Y-m-d\TH:i:s\Z` instant, `link` an absolute HTTPS URL without credentials (loopback HTTP in `local` and `testing`), and
 `email_sent` a boolean. A status answer's `delivery` may be absent or null; otherwise its `state`
 must be one of the four, `bounce_type` present, and `hard` or `soft` exactly when `state` is `bounced` (null otherwise),
-and `at` a UTC instant.
+and `at` a UTC instant. Its `accepted_by` may be absent or null; otherwise it must be a provider
+subject, on an accepted invitation.
 
 ## Testing an application
 
@@ -351,6 +359,7 @@ $invitations->refuseNext('resend', ApplicationInvitationError::InvitationNotPend
 $invitations->respondNext('create', $issuedInvitation);
 
 $invitations->accept(1);            // the recipient accepted: revoke and resend now refuse
+$invitations->accept(1, 'person1'); // the same, and status() names the subject that accepted
 
 // What the provider's mail service says about invitation 1's newest email, as status() answers it.
 $invitations->withDelivery(1, new InvitationDelivery('bounced', 'hard', new DateTimeImmutable('2026-10-12T12:03:00Z')));

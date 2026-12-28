@@ -50,7 +50,7 @@ final class FakeApplicationInvitations implements ApplicationInvitations
      */
     private array $calls = [];
 
-    /** @var array<int, array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string, delivery?: InvitationDelivery|null}> */
+    /** @var array<int, array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string, delivery?: InvitationDelivery|null, accepted_by?: string|null}> */
     private array $invitations = [];
 
     /** @var array<'create'|'resend'|'revoke'|'status', list<IssuedInvitation|RevokedInvitation|InvitationStatus|ApplicationInvitationException>> */
@@ -151,7 +151,8 @@ final class FakeApplicationInvitations implements ApplicationInvitations
         return $this->run('status', $actorSubject, null, $invitationId, function () use ($invitationId): InvitationStatus {
             $invitation = $this->find($invitationId);
 
-            return new InvitationStatus($invitationId, self::currentStatus($invitation), $invitation['expires_at'], $invitation['delivery'] ?? null);
+            return new InvitationStatus($invitationId, self::currentStatus($invitation), $invitation['expires_at'], $invitation['delivery'] ?? null,
+                $invitation['accepted_by'] ?? null);
         });
     }
 
@@ -206,11 +207,19 @@ final class FakeApplicationInvitations implements ApplicationInvitations
             : ApplicationInvitationException::for($error, retryAfter: $retryAfter, limit: $limit, errors: $errors));
     }
 
-    /** The recipient accepted: resend and revoke now refuse it, as the provider does. */
-    public function accept(int $invitationId): self
+    /**
+     * The recipient accepted: resend and revoke now refuse it, as the provider does. Give the
+     * subject of the account that accepted for {@see status()} to report; without one it answers
+     * as an older provider does, which does not say.
+     */
+    public function accept(int $invitationId, ?string $subject = null): self
     {
+        if ($subject !== null) {
+            InvitationArguments::subject($subject);
+        }
         $this->find($invitationId);
         $this->invitations[$invitationId]['status'] = 'accepted';
+        $this->invitations[$invitationId]['accepted_by'] = $subject;
 
         return $this;
     }
@@ -338,7 +347,7 @@ final class FakeApplicationInvitations implements ApplicationInvitations
         return $this;
     }
 
-    /** @return array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string, delivery?: InvitationDelivery|null} */
+    /** @return array{email: string, status: 'pending'|'revoked'|'accepted', expires_at: DateTimeImmutable, link: string, delivery?: InvitationDelivery|null, accepted_by?: string|null} */
     private function find(int $id): array
     {
         return $this->invitations[$id] ?? throw ApplicationInvitationException::for(ApplicationInvitationError::InvitationNotFound);
