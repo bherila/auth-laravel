@@ -11,9 +11,11 @@ configuration change is needed to upgrade.
 
 - With `oauth_server.consent.choose_access` on, the consent page offers the bound scope presets the
   request covers, then everything it asked for, with nothing selected. The code, the tokens and every
-  refresh carry only the choice, and the token response states it.
+  refresh carry only the choice, and the token response states it. An application that sets its own
+  token response type has to add `scope` to it.
 - Where there is a choice, the person makes it each time an application connects: an earlier approval
-  is not reused, and `prompt=none` answers `consent_required`.
+  is not reused, and `prompt=none` answers `consent_required`. Clients that Passport is told to approve
+  without asking (`skipsAuthorization`) still skip it.
 - A sign-in (`openid`), device approval and the implicit grant are never narrowed.
 - An application with its own consent view must post the choice before turning this on. See "Choosing
   access at consent" in the README.
