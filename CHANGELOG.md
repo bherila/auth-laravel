@@ -4,6 +4,13 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- Accounts merged at the identity provider are followed. Sign-in reaches the account a person had under
+  a former subject instead of creating an empty one, and `bherila-auth:consume-identity-merges` moves the
+  rest. Where a person used both accounts, bind an `IdentityMergeHandler`; until then nothing changes.
+  Schedule the command to adopt it. No migration. See [merged identities](docs/identity-merges.md).
+
 ## v0.35.5 - 2026-12-28
 
 A person can grant an application less than it asked for (off by default). Confirmations belong to

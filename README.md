@@ -19,6 +19,8 @@ Includes:
   and [status-check retries and outage diagnostics](docs/provider-status-outages.md)
 - Opt-in [provider profile refresh](docs/provider-profile-refresh.md): a central name or email change reaches a
   signed-in session before the next sign-in, read with a credential bound to that person's own sign-in
+- [Merged identities](docs/identity-merges.md): keep a person's account when their two accounts at the identity
+  provider become one, at sign-in and through a scheduled command
 - Opt-in [identity tombstone consumption](docs/identity-tombstones.md): apply the identity provider's deletions
   through an application-bound handler and acknowledge each one after local deletion commits
 - [Application admissions](docs/application-admissions.md): read how each person first gained access
