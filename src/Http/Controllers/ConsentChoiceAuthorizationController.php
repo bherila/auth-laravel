@@ -3,9 +3,9 @@
 namespace BWH\Auth\Http\Controllers;
 
 use BWH\Auth\OAuth\Server\ConsentChoices;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Laravel\Passport\Client;
 use Laravel\Passport\Http\Controllers\AuthorizationController;
-use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
-use Psr\Http\Message\ServerRequestInterface;
 
 /**
  * Passport's authorization page while a person may grant less than was asked for
@@ -15,10 +15,10 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class ConsentChoiceAuthorizationController extends AuthorizationController
 {
-    protected function canReuseConsent(ServerRequestInterface $psrRequest, AuthorizationRequestInterface $authRequest): bool
+    protected function hasGrantedScopes(Authenticatable $user, Client $client, array $scopes): bool
     {
-        return parent::canReuseConsent($psrRequest, $authRequest)
-            && ($authRequest->getGrantTypeId() === 'implicit'
-                || app(ConsentChoices::class)->for(array_column($this->parseScopes($authRequest), 'description', 'id')) === []);
+        // The implicit grant offers no choice.
+        return (request()->query('response_type') === 'token' || app(ConsentChoices::class)->for(array_column($scopes, 'description', 'id')) === [])
+            && parent::hasGrantedScopes($user, $client, $scopes);
     }
 }

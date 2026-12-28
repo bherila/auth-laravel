@@ -31,10 +31,18 @@ final readonly class ApplyConsentChoice
             return $next($request);
         }
         $pending = $request->session()->get('authRequest');
+        // Passport refuses an approval with no pending request itself.
+        if ($pending === null) {
+            return $next($request);
+        }
+        // Recent Passport versions keep it serialized, older ones as the object.
         $authorization = is_string($pending)
             ? unserialize($pending, ['allowed_classes' => [AuthorizationRequest::class, Client::class, Scope::class, User::class]])
-            : null;
+            : $pending;
         if (! $authorization instanceof AuthorizationRequest) {
+            // It can't be narrowed, so where a choice may have been made it must not be approved.
+            abort_if(ConsentChoices::enabled() || $request->has('access'), 422, __('Choose what this application may do.'));
+
             return $next($request);
         }
 
@@ -56,7 +64,7 @@ final readonly class ApplyConsentChoice
             $authorization->getScopes(),
             static fn (ScopeEntityInterface $scope): bool => in_array($scope->getIdentifier(), $granted, true),
         )));
-        $request->session()->put('authRequest', serialize($authorization));
+        $request->session()->put('authRequest', is_string($pending) ? serialize($authorization) : $authorization);
 
         return $next($request);
     }

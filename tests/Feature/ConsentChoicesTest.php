@@ -160,6 +160,15 @@ final class ConsentChoicesTest extends TestCase
         $this->assertSame(0, Passport::authCode()->newQuery()->count());
     }
 
+    public function test_a_pending_request_that_cannot_be_read_is_refused_rather_than_approved_whole(): void
+    {
+        $this->authorize($this->client())->assertOk();
+        session()->put('authRequest', serialize(new \stdClass));
+
+        $this->post('/oauth/authorize', ['auth_token' => (string) session('authToken'), 'access' => 'mcp:use time:read'])->assertStatus(422);
+        $this->assertSame(0, Passport::authCode()->newQuery()->count());
+    }
+
     public function test_everything_is_the_last_choice_and_grants_the_request(): void
     {
         $client = $this->client();
