@@ -132,6 +132,24 @@ class FakeApplicationInvitationsTest extends TestCase
         $this->assertSame('accepted', $this->fake->invitation($accepted->id)['status']);
     }
 
+    public function test_status_names_the_subject_given_when_the_recipient_accepted(): void
+    {
+        $issued = $this->invitations()->create('42', 'person@example.test');
+        $this->assertNull($this->invitations()->status('42', $issued->id)->acceptedBy);
+
+        $this->fake->accept($issued->id, 'person1');
+        $this->assertSame('person1', $this->invitations()->status('42', $issued->id)->acceptedBy);
+
+        // Without a subject, as a provider that does not say who accepted.
+        $older = $this->invitations()->create('42', 'other@example.test');
+        $this->fake->accept($older->id);
+        $this->assertSame('accepted', $this->invitations()->status('42', $older->id)->status);
+        $this->assertNull($this->invitations()->status('42', $older->id)->acceptedBy);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->fake->accept($older->id, 'not-a-subject');
+    }
+
     public function test_status_answers_the_invitation_as_it_stands_with_the_delivery_given_to_it(): void
     {
         $issued = $this->invitations()->create('42', 'person@example.test');

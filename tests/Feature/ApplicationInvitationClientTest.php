@@ -334,6 +334,22 @@ class ApplicationInvitationClientTest extends TestCase
         }
     }
 
+    public function test_status_names_the_subject_that_accepted(): void
+    {
+        // Null: nobody, or a deleted account. Absent: a provider that does not say.
+        $answers = [['accepted', ['accepted_by' => 'Abc123']], ['accepted', ['accepted_by' => null]], ['accepted', []], ['pending', ['accepted_by' => null]]];
+        $this->provider(function () use (&$answers) {
+            [$status, $member] = array_shift($answers);
+
+            return Http::response(['invitation' => ['id' => 42, 'status' => $status, 'expires_at' => '2026-10-19T12:00:00Z', 'delivery' => null, ...$member]], 200);
+        });
+
+        $this->assertSame('Abc123', $this->invitations()->status('42', 42)->acceptedBy);
+        foreach ([1, 2, 3] as $_) {
+            $this->assertNull($this->invitations()->status('42', 42)->acceptedBy);
+        }
+    }
+
     public function test_status_of_an_invitation_this_client_did_not_request_is_not_found(): void
     {
         $this->provider(['error' => 'invitation_not_found', 'message' => 'No such invitation for this client.'], 404);
@@ -356,6 +372,11 @@ class ApplicationInvitationClientTest extends TestCase
             'a string id' => [['invitation' => [...$ok, 'id' => '42']]],
             'an unknown status' => [['invitation' => [...$ok, 'status' => 'superseded']]],
             'no expiry' => [['invitation' => [...$ok, 'expires_at' => null]]],
+            'a subject on a pending invitation' => [['invitation' => [...$ok, 'accepted_by' => 'Abc123']]],
+            'a subject on a revoked invitation' => [['invitation' => [...$ok, 'status' => 'revoked', 'accepted_by' => 'Abc123']]],
+            'a numeric accepting subject' => [['invitation' => [...$ok, 'status' => 'accepted', 'accepted_by' => 42]]],
+            'an empty accepting subject' => [['invitation' => [...$ok, 'status' => 'accepted', 'accepted_by' => '']]],
+            'an accepting subject in another form' => [['invitation' => [...$ok, 'status' => 'accepted', 'accepted_by' => 'person@example.test']]],
             'a delivery list' => [['invitation' => [...$ok, 'delivery' => [$delivery]]]],
             'an unknown state' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'state' => 'opened']]]],
             'an unknown bounce type' => [['invitation' => [...$ok, 'delivery' => [...$delivery, 'bounce_type' => 'permanent']]]],
