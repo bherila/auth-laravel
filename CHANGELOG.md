@@ -10,6 +10,21 @@ the first entry here is in the git history.
   on, the consent page offers the bound scope presets the request covers, then everything it asked for,
   with nothing selected, each time an application connects. The tokens carry only the choice and the token response states it. Off by
   default; no migration. See "Choosing access at consent" in the README.
+- A password or passkey confirmation belongs to the account that made it. The session records which
+  account its confirmations are for; when a different account signs in to the same session (passkey,
+  emailed code, password reset, provider callback, or the application's own `Auth::login`), they are
+  dropped, Laravel's `auth.password_confirmed_at` included, and `RequirePasswordConfirmation` refuses
+  one recorded for another account. Signing in again as the same account keeps them, and an
+  application's `passwordConfirmed()` or Fortify confirmation works as before. Sessions open at the
+  upgrade keep the confirmation they hold until it expires or the session's next sign-in, which
+  asks for it once more. No migration or configuration change. See "Password confirmation" in the README.
+- Pending passkey ceremony options are kept in the session as the WebAuthn serializer's JSON and
+  restored only as the options class the ceremony expects. A ceremony whose options were issued by
+  an earlier release answers the usual `422`; the person's next attempt, which asks for options
+  again, works. Finish a rolling deploy before expecting passkey prompts opened across it to complete.
+- At most `two_factor.max_wrong_codes` codes are compared for one emailed challenge, however the
+  tries arrive: each try is counted before its code is read. The right code still signs in on the
+  last try. Responses and messages are unchanged.
 
 ## v0.35.4 - 2026-12-28
 
