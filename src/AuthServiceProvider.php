@@ -21,7 +21,9 @@ use BWH\Auth\Contracts\AuthAuditLogger;
 use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
 use BWH\Auth\Contracts\LoginThrottle;
+use BWH\Auth\Http\Controllers\ConsentChoiceAuthorizationController;
 use BWH\Auth\Http\Middleware\AppendOAuthAuthorizationResponseIssuer;
+use BWH\Auth\Http\Middleware\ApplyConsentChoice;
 use BWH\Auth\Http\Middleware\CaptureOAuthRevocationContext;
 use BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions;
 use BWH\Auth\Http\Middleware\EnforceImpersonation;
@@ -66,7 +68,9 @@ use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentTransport;
 use BWH\Auth\OAuth\Server\ClientMetadata\CurlClientMetadataDocumentTransport;
 use BWH\Auth\OAuth\Server\ClientMetadata\DnsHostResolver;
 use BWH\Auth\OAuth\Server\ClientMetadata\HostResolver;
+use BWH\Auth\OAuth\Server\ConsentChoices;
 use BWH\Auth\OAuth\Server\CredentialLineages;
+use BWH\Auth\OAuth\Server\GrantedScopeTokenResponse;
 use BWH\Auth\OAuth\Server\RefreshTokenFamilies;
 use BWH\Auth\OAuth\Server\ResourceAccessToken;
 use BWH\Auth\OAuth\Server\ResourceAccessTokenRepository;
@@ -90,6 +94,7 @@ use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
@@ -102,6 +107,7 @@ use Laravel\Passport\Bridge\AccessTokenRepository as PassportAccessTokenReposito
 use Laravel\Passport\Bridge\AuthCodeRepository as PassportAuthCodeRepository;
 use Laravel\Passport\Bridge\RefreshTokenRepository as PassportRefreshTokenRepository;
 use Laravel\Passport\Client as PassportClient;
+use Laravel\Passport\Http\Controllers\AuthorizationController;
 use Laravel\Passport\Passport;
 
 class AuthServiceProvider extends ServiceProvider
@@ -352,6 +358,23 @@ class AuthServiceProvider extends ServiceProvider
                         ]));
                     }
                 }
+            });
+        }
+
+        // The middleware is there while `consent.choose_access` is off too, so that a choice made on a
+        // page shown before it was turned off is refused rather than ignored.
+        if ($this->oauthServerEnabled() && class_exists(Passport::class)) {
+            if (ConsentChoices::enabled()) {
+                if (Passport::$authorizationServerResponseType === null) {
+                    Passport::useAuthorizationServerResponseType(new GrantedScopeTokenResponse);
+                }
+                $this->app->bindIf(AuthorizationController::class, ConsentChoiceAuthorizationController::class);
+                // As Passport does for its own controller.
+                $this->app->when(ConsentChoiceAuthorizationController::class)->needs(StatefulGuard::class)
+                    ->give(static fn (): Guard => Auth::guard(config('passport.guard')));
+            }
+            $this->app->booted(function (): void {
+                Route::getRoutes()->getByName('passport.authorizations.approve')?->middleware(ApplyConsentChoice::class);
             });
         }
 

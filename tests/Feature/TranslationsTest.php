@@ -155,7 +155,7 @@ class TranslationsTest extends TestCase
         }
 
         $config = require __DIR__.'/../../config/bherila-auth.php';
-        $consent = array_diff_key($config['oauth_server']['consent'], ['app_name' => true, 'identity' => true]);
+        $consent = array_diff_key($config['oauth_server']['consent'], ['app_name' => true, 'identity' => true, 'choose_access' => true]);
 
         return array_values(array_unique([...$found, ...array_values($consent),
             $config['two_factor']['mail_subject'], $config['password_resets']['mail_subject'], $config['password_resets']['notice_subject']]));

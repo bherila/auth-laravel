@@ -4,6 +4,13 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- A person can grant an application less than it asked for. With `oauth_server.consent.choose_access`
+  on, the consent page offers the bound scope presets the request covers, then everything it asked for,
+  with nothing selected, each time an application connects. The tokens carry only the choice and the token response states it. Off by
+  default; no migration. See "Choosing access at consent" in the README.
+
 ## v0.35.4 - 2026-12-28
 
 - Browser sign-out now uses the same uncached page when XHTML is preferred and

@@ -384,6 +384,12 @@ return [
             'policy_notice' => 'Your current permissions still apply to every request.',
             'approve_label' => 'Authorize',
             'deny_label' => 'Cancel',
+            // Opt-in: when the application binds a ScopePresentation with presets, the person chooses
+            // between the presets the request covers and everything it asked for, and the grant
+            // carries only that. See "Choosing access at consent" in the README.
+            'choose_access' => false,
+            'choose_access_heading' => 'What may :client do?',
+            'everything_label' => 'Everything it asked for',
             // Only used when the application binds a ScopePresentation with groups.
             'ungrouped_label' => 'Other permissions',
             'sensitive_notice' => 'These permissions allow sensitive actions. Only approve them if you need them.',

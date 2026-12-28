@@ -1195,7 +1195,22 @@ Validation (first use; `LogicException` naming the id or scope): every scope is 
 
 Per surface, groups keep only offered scopes in declared order, drop empty groups, and add a final `other` group (`consent.ungrouped_label`) for offered scopes in no group. A preset appears only where every one of its scopes is offered. The index adds `scope_groups` and `scope_presets`, plus `token_scope_groups` and `token_scope_presets` beside `token_scopes`, only when groups or presets are bound; `token_connection_scopes` stays ungrouped. A group is `{id, label, description, sensitive, scopes}`, a preset `{id, label, description, scopes}`; `scopes` are ids from the sibling list.
 
-Grouping is presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent.
+Grouping is presentation only: grants store explicit scopes, and `POST /tokens` and `POST /apps` still accept only offered scope ids (a group or preset id gets 422). When groups are bound, the consent screen lists requested scopes in `<section class="scope-group">` sections (`scope-group sensitive` with a `consent.sensitive_notice` warning), ungrouped ones under "Other permissions"; all text is escaped. Nothing is narrowed on consent unless the application turns on the choice below.
+
+##### Choosing access at consent
+
+By default a person approves everything an application asked for, or nothing. Set `oauth_server.consent.choose_access` to `true` to let them grant less. The consent page then offers, as radio buttons with none selected, each preset whose scopes were all requested, and last everything the application asked for (`consent.everything_label`, or the preset's own label when one covers the whole request). Each choice lists its permissions and carries the sensitive notice when it needs one.
+
+- The code, the tokens and every refresh carry only the chosen scopes.
+- Where there is a choice, the person always makes it. A new request shows the consent page even if the application already holds everything it asks for, and `prompt=none` answers `consent_required`. Clients that Passport is told to approve without asking (`skipsAuthorization`) still skip it.
+- Every choice keeps the requested connection scopes (`resource_required_scopes`, such as `mcp:use`).
+- There is no choice, and the page is as before, when no preset is narrower than the request or when the request includes `openid`: a sign-in is never narrowed.
+- The token response states `scope`, which RFC 6749 section 5.1 requires when it differs from the request. An application that sets its own `Passport::useAuthorizationServerResponseType()` has to add it.
+- A submission without one of the offered choices is refused (422) and leaves the request pending, and so is a choice that stopped being offered after the page was shown. An application with its own consent view must post the chosen `value` from `ConsentChoices::for()` as `access` before turning this on.
+
+The choice is part of the authorization code flow only: device approval has its own page, and Passport's implicit grant, which can't state a narrower scope in its answer, is approved whole as before. An application with its own consent view should offer no choice when `response_type` is `token`.
+
+Applications must cope with a narrower grant than they asked for. Those that don't read `scope` find out from the `insufficient_scope` challenge on the first refused call.
 
 `sensitive` does more than mark the group where the application accepts provider tokens (`provider_api.enabled`): `RequireScopes` then checks a provider token's current status before any operation that requires one of the group's scopes. Set up the introspection credential first, or those operations answer 503 to provider tokens; see [the `provider-api` guard](#the-provider-api-guard).
 
