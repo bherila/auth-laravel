@@ -3,9 +3,11 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Console\CheckCloudflareRangesCommand;
+use BWH\Auth\Http\Middleware\TrustConnectingEdge;
 use BWH\Auth\Http\TrustedProxies;
 use BWH\Auth\Support\ClientIp;
 use BWH\Auth\Tests\TestCase;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -166,6 +168,29 @@ class TrustedProxiesTest extends TestCase
 
         config(['bherila-auth.trusted_proxies.trusted' => '']);
         $this->assertNull(TrustedProxies::forRequest($request('172.64.9.9', '198.51.100.7')));
+    }
+
+    /** A request remembers the address it first worked out, so nothing may ask between the two. */
+    public function test_the_edge_is_settled_directly_after_laravels_own_proxy_middleware(): void
+    {
+        $global = $this->app->make(Kernel::class)->getGlobalMiddleware();
+        $position = array_search(TrustProxies::class, $global, true);
+        $this->assertIsInt($position);
+        $this->assertSame(TrustConnectingEdge::class, $global[$position + 1]);
+        $this->assertCount(1, array_keys($global, TrustConnectingEdge::class, true));
+
+        $own = new class(app()) extends TrustProxies {};
+        $this->assertSame(['First', $own::class, TrustConnectingEdge::class, 'Last'], TrustConnectingEdge::placedIn(['First', $own::class, 'Last', TrustConnectingEdge::class]));
+        $this->assertSame(['First', TrustConnectingEdge::class], TrustConnectingEdge::placedIn(['First']));
+    }
+
+    public function test_a_repeated_forwarded_header_is_read_as_one_list(): void
+    {
+        $request = Request::create('/whoami', server: ['REMOTE_ADDR' => '127.0.0.1']);
+        $request->headers->set('X-Forwarded-For', ['104.16.5.5', '198.51.100.7, 172.64.9.9']);
+        config(['bherila-auth.trusted_proxies.trusted' => '127.0.0.1,cloudflare']);
+
+        $this->assertSame(['127.0.0.1', '172.64.9.9'], TrustedProxies::forRequest($request));
     }
 
     public function test_a_direct_connection_cannot_spoof_its_address_or_scheme(): void

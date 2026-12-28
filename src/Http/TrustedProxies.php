@@ -154,14 +154,15 @@ final class TrustedProxies
     }
 
     /**
-     * The addresses in X-Forwarded-For, in the order written, without ports or brackets.
+     * The addresses in X-Forwarded-For, in the order written, without ports or brackets. The
+     * lines of a repeated header make one list, as Symfony reads them.
      *
      * @return list<string>
      */
     private static function forwardedFor(Request $request): array
     {
         $addresses = [];
-        foreach (explode(',', (string) $request->headers->get('X-Forwarded-For', '')) as $entry) {
+        foreach (explode(',', implode(',', $request->headers->all('X-Forwarded-For'))) as $entry) {
             $entry = trim($entry);
             if ($entry === '') {
                 continue;

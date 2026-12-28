@@ -17,8 +17,8 @@ the first entry here is in the git history.
   network) is the client and nothing written further left in `X-Forwarded-For` is read. Explicit
   lists, `*`, an empty setting, `X-Forwarded-Proto` handling and the drift check are unchanged, and
   rate limits and audit rows keep using the same resolved address. No configuration change is
-  needed; applications that opted in get a global middleware, `TrustConnectingEdge`, after Laravel's
-  `TrustProxies`. See "Trusted proxies" in the README.
+  needed; applications that opted in get a global middleware, `TrustConnectingEdge`, directly after
+  Laravel's `TrustProxies`. See "Trusted proxies" in the README.
 
 ## v0.35.4 - 2026-12-28
 

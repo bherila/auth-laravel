@@ -302,11 +302,12 @@ class AuthServiceProvider extends ServiceProvider
         if ((bool) config('bherila-auth.trusted_proxies.apply', false)) {
             TrustedProxies::apply();
 
-            // After Laravel's TrustProxies in the global stack: per request, only the
-            // Cloudflare edge that connected is a proxy, not every address in its ranges.
+            // Directly after Laravel's TrustProxies: per request, only the Cloudflare edge that
+            // connected is a proxy, not every address in its ranges. Nothing may run between the
+            // two, because a request remembers the client address it first worked out.
             $kernel = $this->app->make(Kernel::class);
-            if (method_exists($kernel, 'pushMiddleware')) {
-                $kernel->pushMiddleware(TrustConnectingEdge::class);
+            if (method_exists($kernel, 'getGlobalMiddleware') && method_exists($kernel, 'setGlobalMiddleware')) {
+                $kernel->setGlobalMiddleware(TrustConnectingEdge::placedIn($kernel->getGlobalMiddleware()));
             }
         }
 
