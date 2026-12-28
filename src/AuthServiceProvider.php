@@ -22,6 +22,7 @@ use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Contracts\LocalCredentialPolicy;
 use BWH\Auth\Contracts\LoginThrottle;
 use BWH\Auth\Http\Middleware\AppendOAuthAuthorizationResponseIssuer;
+use BWH\Auth\Http\Middleware\ApplyConsentChoice;
 use BWH\Auth\Http\Middleware\CaptureOAuthRevocationContext;
 use BWH\Auth\Http\Middleware\EndExpiredSignInLinkSessions;
 use BWH\Auth\Http\Middleware\EnforceImpersonation;
@@ -66,7 +67,9 @@ use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentTransport;
 use BWH\Auth\OAuth\Server\ClientMetadata\CurlClientMetadataDocumentTransport;
 use BWH\Auth\OAuth\Server\ClientMetadata\DnsHostResolver;
 use BWH\Auth\OAuth\Server\ClientMetadata\HostResolver;
+use BWH\Auth\OAuth\Server\ConsentChoices;
 use BWH\Auth\OAuth\Server\CredentialLineages;
+use BWH\Auth\OAuth\Server\GrantedScopeTokenResponse;
 use BWH\Auth\OAuth\Server\RefreshTokenFamilies;
 use BWH\Auth\OAuth\Server\ResourceAccessToken;
 use BWH\Auth\OAuth\Server\ResourceAccessTokenRepository;
@@ -352,6 +355,16 @@ class AuthServiceProvider extends ServiceProvider
                         ]));
                     }
                 }
+            });
+        }
+
+        // The middleware reads `consent.choose_access` itself and passes requests through while it is off.
+        if ($this->oauthServerEnabled() && class_exists(Passport::class)) {
+            if (ConsentChoices::enabled() && Passport::$authorizationServerResponseType === null) {
+                Passport::useAuthorizationServerResponseType(new GrantedScopeTokenResponse);
+            }
+            $this->app->booted(function (): void {
+                Route::getRoutes()->getByName('passport.authorizations.approve')?->middleware(ApplyConsentChoice::class);
             });
         }
 

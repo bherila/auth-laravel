@@ -29,6 +29,9 @@
         $scopeGroups = $everyScopeHasId
             ? app(\BWH\Auth\OAuth\Credentials\ScopePresentationResolver::class)->groups($requested)
             : [];
+        $choices = $everyScopeHasId
+            ? app(\BWH\Auth\OAuth\Server\ConsentChoices::class)->for($requested)
+            : [];
     @endphp
     <title>{{ $copy('heading', 'Connect :client to :app?') }}</title>
     <style>
@@ -66,7 +69,24 @@
         .client-metadata .client-id { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; padding-top: .35rem; }
     </style>
 @endif
-@if ($scopeGroups !== [])
+@if ($choices !== [])
+    <style>
+        .choices { border: 0; margin: 1.5rem 0 0; padding: 0; }
+        .choices legend { font-weight: 700; margin-bottom: .5rem; padding: 0; }
+        .choice { border: 1px solid #a8a29e; border-radius: .75rem; margin-top: .5rem; padding: .9rem 1rem; }
+        .choice:has(input:checked) { border-color: #0f766e; box-shadow: 0 0 0 1px #0f766e; }
+        .choice label { align-items: baseline; cursor: pointer; display: flex; font-weight: 650; gap: .6rem; }
+        .choice input { accent-color: #0f766e; flex: none; height: 1.1rem; margin: 0; transform: translateY(.15rem); width: 1.1rem; }
+        .choice input:focus-visible { outline: 3px solid #38bdf8; outline-offset: 2px; }
+        .choice ul { margin: .5rem 0 0; padding-bottom: .75rem; padding-top: .75rem; }
+        .choice p { margin: .35rem 0 0; }
+        @media (prefers-color-scheme: dark) {
+            .choice { border-color: #6b7280; }
+            .choice:has(input:checked) { border-color: #5eead4; box-shadow: 0 0 0 1px #5eead4; }
+            .choice input { accent-color: #5eead4; }
+        }
+    </style>
+@elseif ($scopeGroups !== [])
     <style>
         .scope-group h3 { font-size: .95rem; margin: 1rem 0 .25rem; }
         .scope-group.sensitive ul { border-left: 4px solid #c99700; }
@@ -113,6 +133,32 @@
             @endif
         </p>
     @endif
+@if ($choices !== [])
+    <fieldset class="choices">
+        <legend>{{ $copy('choose_access_heading', 'What may :client do?') }}</legend>
+        @foreach ($choices as $index => $choice)
+            <div class="choice">
+                <label for="access-{{ $index }}">
+                    <input type="radio" name="access" id="access-{{ $index }}" value="{{ $choice['value'] }}" form="approve" required aria-describedby="access-{{ $index }}-about">
+                    {{ $choice['label'] ?? $copy('everything_label', 'Everything it asked for') }}
+                </label>
+                <div id="access-{{ $index }}-about">
+                    @if (is_string($choice['description']) && $choice['description'] !== '')
+                        <p>{{ $choice['description'] }}</p>
+                    @endif
+                    @if ($choice['sensitive'])
+                        <p class="warning">{{ $copy('sensitive_notice', 'These permissions allow sensitive actions. Only approve them if you need them.') }}</p>
+                    @endif
+                    <ul>
+                        @foreach ($choice['scopes'] as $scopeId)
+                            <li>{{ $requested[$scopeId] }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+            </div>
+        @endforeach
+    </fieldset>
+@else
     <h2>{{ __('Requested permissions') }}</h2>
 @if ($scopeGroups !== [])
         @foreach ($scopeGroups as $group)
@@ -140,6 +186,7 @@
         @endforelse
     </ul>
 @endif
+@endif
     @if (is_string($consentConfig['policy_notice'] ?? null) && $consentConfig['policy_notice'] !== '')
         <p class="policy">{{ $copy('policy_notice', '') }}</p>
     @endif
@@ -150,7 +197,7 @@
             <input type="hidden" name="auth_token" value="{{ $authToken }}">
             <button class="deny" type="submit">{{ $copy('deny_label', 'Cancel') }}</button>
         </form>
-        <form method="post" action="{{ route('passport.authorizations.approve') }}">
+        <form method="post" action="{{ route('passport.authorizations.approve') }}"@if ($choices !== []) id="approve"@endif>
             @csrf
             <input type="hidden" name="auth_token" value="{{ $authToken }}">
             <button class="approve" type="submit">{{ $copy('approve_label', 'Authorize') }}</button>
