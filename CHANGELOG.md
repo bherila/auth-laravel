@@ -4,6 +4,14 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
+## Unreleased
+
+- With `passkeys.offer_after_password_reset` on (off by default), someone who has just replaced a
+  forgotten password and has no passkey is offered one before going on. Where the reset signs nobody
+  in, the offer follows the emailed second factor instead. The reset page must open the answer's
+  `redirect` with a full page load. No migration is needed. See "Offering a passkey after a reset" in
+  the README.
+
 ## v0.35.6 - 2026-12-28
 
 When an administrator merges two accounts of one person at the identity provider, applications keep

@@ -278,6 +278,7 @@ Published config lives at `config/bherila-auth.php`. Important settings:
 - `rate_limits`: the named limiters on the package's own routes (see "Route rate limits"). On by default; `BHERILA_AUTH_RATE_LIMITS_ENABLED=false` turns them all off.
 - `two_factor.max_wrong_codes`: wrong codes one emailed challenge absorbs before it is spent. Defaults to `5`; `0` disables the cap.
 - `passkeys.require_password_confirmation`: passkey enrollment and removal need recent confirmation. Defaults to `true` (see "Password confirmation").
+- `passkeys.offer_after_password_reset` (`BHERILA_AUTH_PASSKEYS_OFFER_AFTER_PASSWORD_RESET`): offer a first passkey to someone who has just replaced a forgotten password. Defaults to `false` (see "Offering a passkey after a reset").
 - `password_confirmation.timeout`: seconds a confirmation lasts. Defaults to `null`, which uses `auth.password_timeout` (Laravel's default, three hours).
 - `sessions.end_other_sessions_on_password_change`: the package's password change and reset end the account's other sessions. Defaults to `true` (see "Ending other sessions"). Enable Laravel's `authenticateSessions()` too.
 - `oauth_login.refuse_unverified_email`: refuse a provider sign-in whose `email_verified` claim is present and not true. Defaults to `true` (see [relying-party login](docs/relying-party-login.md#unverified-provider-addresses)).
@@ -355,6 +356,9 @@ With the default prefix, the package registers:
 - `POST /api/passkeys/auth/options`
 - `POST /api/passkeys/auth`
 
+When `passkeys.offer_after_password_reset` is true (off by default), it also registers `GET /api/passkeys/offer`
+and its script, `GET /api/passkeys/offer.js` (see [offering a passkey after a reset](#offering-a-passkey-after-a-reset)).
+
 When `sign_in_links.enabled` is true (off by default), it also registers `GET /api/auth/sign-in-link/{token}`
 and `POST /api/auth/sign-in-link/{token}` (see [break-glass sign-in over SSH](#break-glass-sign-in-over-ssh)).
 
@@ -406,7 +410,7 @@ limit them in the application.
 
 This package owns Laravel services, API routes, database migrations, controllers, and auth mailables. It intentionally does not ship application page Blade wrappers or Vite entrypoints. Each consuming app should create its own Blade pages and Vite entrypoints, then mount the shared `bwh-auth` React components where useful.
 
-The package does include Markdown Blade templates for its mailables under `bherila-auth::emails.*`, and the few pages its own emailed or printed links open (`two-factor-confirm`, `two-factor-report`, `two-factor-reported`, `sign-in-link-confirm`, `sign-in-link-unavailable`), the OAuth consent screen (`oauth.authorize`) and the view-as banner partial (`view-as-banner`). Those are not page wrappers, and can be published/overridden with `php artisan vendor:publish --tag=bherila-auth-views`.
+The package does include Markdown Blade templates for its mailables under `bherila-auth::emails.*`, and the few pages its own emailed or printed links open (`two-factor-confirm`, `two-factor-report`, `two-factor-reported`, `sign-in-link-confirm`, `sign-in-link-unavailable`), the optional passkey offer after a reset (`passkey-offer`), the OAuth consent screen (`oauth.authorize`) and the view-as banner partial (`view-as-banner`). Those are not page wrappers, and can be published/overridden with `php artisan vendor:publish --tag=bherila-auth-views`.
 
 ## Password reset integration
 
@@ -463,6 +467,40 @@ link proves only access to the mailbox. Set `password_resets.sign_in_after_reset
   database failure there is reported, not returned: the password has already changed. With that
   setting off, sessions are left as they are; the remember token is rotated either way, as every
   reset does.
+
+### Offering a passkey after a reset
+
+A passkey saves someone who has just replaced a forgotten password from doing it again. Set
+`passkeys.offer_after_password_reset` to `true` (`BHERILA_AUTH_PASSKEYS_OFFER_AFTER_PASSWORD_RESET=true`)
+and an account without one is shown a page of the package, `GET /api/passkeys/offer`, between
+signing in and where the sign-in leads. Skipping it is one click, and it is not shown again until the
+next reset. The application needs `routes.passkeys` on, the passkey table migrated, and
+`WEBAUTHN_RP_ID` set as for any passkey.
+
+The page is reached through the `redirect` the package already answers with, so the application's
+reset page must open that with a full page load, not a client-side router:
+
+```tsx
+<ResetPasswordForm token={token} email={email} onSuccess={({ redirect }) => window.location.assign(redirect ?? '/')} />
+```
+
+- With `sign_in_after_reset` on, the answer to `POST /api/auth/reset-password` leads to the offer.
+- With it off, the reset signs nobody in and offers nothing. The offer follows the next sign-in in
+  the same browser session, once `POST /api/auth/two-factor/verify` (or the emailed link) has
+  accepted the second factor. An application that finishes sign-ins itself asks for the same after
+  its last factor: `$redirect = app(PasskeyOffer::class)->afterSignIn($request, $user, $redirect);`
+  (`BWH\Auth\Services\PasskeyOffer`). It returns `$redirect` unchanged when there is nothing to offer.
+- The new password counts as the recent confirmation enrollment asks for, since this session has just
+  chosen it; that is the same confirmation `password.confirm` reads. A reset older than
+  `password_confirmation.timeout` offers nothing.
+- Nothing is offered to an account that already has a passkey, or that `canPasskeyLogin()` or
+  `LocalCredentialPolicy` refuses.
+- Without JavaScript the page only confirms the reset and leads on, and a browser without passkeys
+  goes on by itself. Under a Content-Security-Policy the page needs `script-src 'self'` (or Laravel's
+  `Vite::useCspNonce()`), `connect-src 'self'` and, like the package's other pages, inline styles.
+
+`PasskeyRegistered` is dispatched as for any new passkey. The package sends no email about it; an
+application that wants to tell the account's owner listens for that event.
 
 ## Authenticated password change
 

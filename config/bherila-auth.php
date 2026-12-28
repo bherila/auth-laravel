@@ -688,6 +688,11 @@ return [
         // `password_confirmation_required`, and the client confirms at
         // POST {prefix}/auth/confirm-password. A recent provider sign-in also counts.
         'require_password_confirmation' => (bool) env('BHERILA_AUTH_PASSKEYS_REQUIRE_PASSWORD_CONFIRMATION', true),
+        // Offer a first passkey to someone who has just replaced a forgotten password, on a page
+        // of the package (GET {prefix}/passkeys/offer), then go on to where the sign-in leads.
+        // The reset's JSON `redirect` is then that page, so the reset page must open `redirect`
+        // with a full page load. Uses `routes.passkeys`.
+        'offer_after_password_reset' => (bool) env('BHERILA_AUTH_PASSKEYS_OFFER_AFTER_PASSWORD_RESET', false),
     ],
 
     'users' => [
