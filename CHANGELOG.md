@@ -4,7 +4,12 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.35.6 - 2026-12-28
+
+When an administrator merges two accounts of one person at the identity provider, applications keep
+that person's account and data. An application can also see which account accepted one of its
+invitations; this needs an identity provider that reports it. No migration or configuration change is
+needed; schedule one command to follow merged accounts fully.
 
 - `InvitationStatus::$acceptedBy` is the provider subject of the account that accepted an invitation,
   so an application can give something to exactly the person who accepted, without matching email
@@ -13,7 +18,8 @@ the first entry here is in the git history.
 - Accounts merged at the identity provider are followed. Sign-in reaches the account a person had under
   a former subject instead of creating an empty one, and `bherila-auth:consume-identity-merges` moves the
   rest. Where a person used both accounts, bind an `IdentityMergeHandler`; until then nothing changes.
-  Schedule the command to adopt it. No migration. See [merged identities](docs/identity-merges.md).
+  Schedule the command to adopt it; a provider that does not report merges is not an error. Upgrade every
+  application a person uses before merging their accounts. See [merged identities](docs/identity-merges.md).
 
 ## v0.35.5 - 2026-12-28
 
