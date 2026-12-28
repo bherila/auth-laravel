@@ -1821,13 +1821,15 @@ TRUSTED_PROXIES=cloudflare   # or a comma-separated list, or * behind a firewall
 
 | `TRUSTED_PROXIES` | Trusts |
 |---|---|
-| `cloudflare` (default) | Cloudflare's published IPv4/IPv6 ranges, shipped with the package (`TrustedProxies::CLOUDFLARE`), or `bherila-auth.trusted_proxies.cloudflare` if you pin your own list |
-| `10.0.0.1, 192.0.2.0/24` | exactly those addresses and ranges; `cloudflare` can appear in the list too |
+| `cloudflare` (default) | the one Cloudflare edge each request came through: a peer inside Cloudflare's published IPv4/IPv6 ranges, shipped with the package (`TrustedProxies::CLOUDFLARE`), or `bherila-auth.trusted_proxies.cloudflare` if you pin your own list |
+| `10.0.0.1, 192.0.2.0/24` | exactly those addresses and ranges, each of them a proxy wherever it appears in the chain; `cloudflare` can appear in the list too, for a proxy of your own between Cloudflare and the application |
 | `*` | every peer; only safe when a firewall admits nothing but the proxy |
 | empty | nothing; right when no proxy is in front |
 
 - **Headers honoured:** only `X-Forwarded-For` and `-Proto`. Never `X-Forwarded-Port` (Cloudflare passes a client-supplied one through) or `X-Forwarded-Host`.
 - **The client address** is the rightmost one that isn't a trusted proxy, i.e. the address the edge appended. Anything the client wrote further left is ignored.
+- **Cloudflare is one hop.** Its ranges decide which peer may be an edge; they do not make every address inside them a proxy. With `cloudflare` in the setting, the package trusts, per request, your other listed entries plus the single edge that connected (to the application, or to your listed proxies in front of it). The address that edge appended is the client even when it is itself a Cloudflare address, as it is for a request made from Cloudflare's own network (a Worker on another zone arrives as `2a06:98c0:3600::103`), so such requests share that address's limits. A global middleware (`TrustConnectingEdge`, placed directly after Laravel's `TrustProxies` when the setting is applied) does this; an application that replaces the HTTP kernel's global middleware keeps it directly after `TrustProxies`.
+- **Authenticate the edge.** Any Cloudflare customer's traffic comes from the same ranges. Admit only your own zone at the origin (Authenticated Origin Pulls with your zone's certificate, or a tunnel), as Cloudflare's own guidance for address-based limits says.
 - **Drift check:** run `php artisan bherila-auth:check-cloudflare-ranges` from a scheduled CI job. It exits `1` with an add/remove list when Cloudflare revises its ranges, and `2` if they can't be fetched.
 
 ## Login throttling

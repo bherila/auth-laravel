@@ -10,6 +10,15 @@ the first entry here is in the git history.
   on, the consent page offers the bound scope presets the request covers, then everything it asked for,
   with nothing selected, each time an application connects. The tokens carry only the choice and the token response states it. Off by
   default; no migration. See "Choosing access at consent" in the README.
+- With `TRUSTED_PROXIES=cloudflare` (alone or in a list), the client address is always the one the
+  connecting Cloudflare edge appended. Cloudflare's ranges now decide only which peer may be an edge:
+  per request the package trusts that one edge and your other listed proxies, not every address in
+  the ranges, so an appended address that is itself Cloudflare's (a request made from Cloudflare's
+  network) is the client and nothing written further left in `X-Forwarded-For` is read. Explicit
+  lists, `*`, an empty setting, `X-Forwarded-Proto` handling and the drift check are unchanged, and
+  rate limits and audit rows keep using the same resolved address. No configuration change is
+  needed; applications that opted in get a global middleware, `TrustConnectingEdge`, directly after
+  Laravel's `TrustProxies`. See "Trusted proxies" in the README.
 - A password or passkey confirmation belongs to the account that made it. The session records which
   account its confirmations are for; when a different account signs in to the same session (passkey,
   emailed code, password reset, provider callback, or the application's own `Auth::login`), they are
