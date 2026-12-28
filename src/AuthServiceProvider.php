@@ -36,6 +36,7 @@ use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\Http\Middleware\RefuseTransientTokens;
 use BWH\Auth\Http\Middleware\ResolveOAuthClientMetadataDocument;
+use BWH\Auth\Http\Middleware\TrustConnectingEdge;
 use BWH\Auth\Http\TrustedProxies;
 use BWH\Auth\OAuth\Api\ProviderApiGuard;
 use BWH\Auth\OAuth\ConfiguredIdentityNamespaceResolver;
@@ -300,6 +301,13 @@ class AuthServiceProvider extends ServiceProvider
         // proxy in front, leaves this off and nothing changes.
         if ((bool) config('bherila-auth.trusted_proxies.apply', false)) {
             TrustedProxies::apply();
+
+            // After Laravel's TrustProxies in the global stack: per request, only the
+            // Cloudflare edge that connected is a proxy, not every address in its ranges.
+            $kernel = $this->app->make(Kernel::class);
+            if (method_exists($kernel, 'pushMiddleware')) {
+                $kernel->pushMiddleware(TrustConnectingEdge::class);
+            }
         }
 
         // Testbench and applications with deferred configuration can apply the

@@ -4,6 +4,7 @@ namespace BWH\Auth\Http;
 
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
  * Which proxies may tell the application who its client is.
@@ -18,6 +19,13 @@ use Illuminate\Http\Request;
  * and its scheme - never the forwarded port or host. Symfony then takes the
  * rightmost address that is not a trusted proxy, which is the one the edge
  * appended; anything a client wrote further left is ignored.
+ *
+ * Cloudflare is one hop, not a chain. Its ranges say which peers may be an
+ * edge; they do not make every address inside them a proxy. For each request
+ * ({@see self::forRequest()}) only the one edge that connected - to the
+ * application, or to the application's own listed proxies - is trusted, so
+ * the address that edge appended is the client even when that address is
+ * itself Cloudflare's, as it is for a request made from Cloudflare's network.
  *
  * Opt in with `bherila-auth.trusted_proxies.apply`. `trusted` accepts
  * `cloudflare` (the default), an explicit comma-separated list of addresses or
@@ -94,6 +102,79 @@ final class TrustedProxies
         return is_array($configured)
             ? array_values(array_map('strval', $configured))
             : self::CLOUDFLARE;
+    }
+
+    /**
+     * The proxies to trust for this one request, or null to leave what
+     * {@see self::apply()} gave Laravel's middleware (a setting without
+     * `cloudflare`: an explicit list, `*`, or nothing).
+     *
+     * With `cloudflare` in the setting the result is every other listed entry,
+     * plus the single address of the Cloudflare edge this request came through:
+     * the connecting peer, or the hop the listed proxies in front of the
+     * application report having received it from. Nothing else in Cloudflare's
+     * ranges is a proxy for this request, and a peer that is neither listed
+     * nor Cloudflare's gains no trust.
+     *
+     * @return list<string>|null
+     */
+    public static function forRequest(Request $request): ?array
+    {
+        $setting = config('bherila-auth.trusted_proxies.trusted');
+        if (! is_string($setting) || ! in_array('cloudflare', array_map(trim(...), explode(',', $setting)), true)) {
+            return null;
+        }
+
+        $cloudflare = self::cloudflareRanges();
+        $others = self::resolve($setting, []) ?? [];
+        $others = is_array($others) ? $others : [];
+
+        // The connecting peer, then what each hop reported, nearest first.
+        $hops = [(string) $request->server->get('REMOTE_ADDR'), ...array_reverse(self::forwardedFor($request))];
+        $edge = null;
+        foreach ($hops as $index => $hop) {
+            if ($hop === '' || ! filter_var($hop, FILTER_VALIDATE_IP)) {
+                break;
+            }
+            if ($others !== [] && IpUtils::checkIp($hop, $others)) {
+                continue;
+            }
+            // The first hop that is not one of our own proxies is the edge or it is the
+            // client. An edge reporting its own address as its client is trusted for
+            // nothing: the client is then that address, not whatever stands further left.
+            if ($cloudflare !== [] && IpUtils::checkIp($hop, $cloudflare) && ($hops[$index + 1] ?? null) !== $hop) {
+                $edge = $hop;
+            }
+            break;
+        }
+
+        $trusted = $edge === null ? $others : [...$others, $edge];
+
+        return $trusted === [] ? self::NOTHING : $trusted;
+    }
+
+    /**
+     * The addresses in X-Forwarded-For, in the order written, without ports or brackets.
+     *
+     * @return list<string>
+     */
+    private static function forwardedFor(Request $request): array
+    {
+        $addresses = [];
+        foreach (explode(',', (string) $request->headers->get('X-Forwarded-For', '')) as $entry) {
+            $entry = trim($entry);
+            if ($entry === '') {
+                continue;
+            }
+            if (preg_match('/^\[([^\]]+)\](?::\d+)?$/', $entry, $bracketed) === 1) {
+                $entry = $bracketed[1];
+            } elseif (substr_count($entry, ':') === 1) {
+                $entry = explode(':', $entry)[0];
+            }
+            $addresses[] = $entry;
+        }
+
+        return $addresses;
     }
 
     /** Apply the configured setting to Laravel's TrustProxies middleware. */

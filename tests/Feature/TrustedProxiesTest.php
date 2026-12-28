@@ -4,6 +4,7 @@ namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\Console\CheckCloudflareRangesCommand;
 use BWH\Auth\Http\TrustedProxies;
+use BWH\Auth\Support\ClientIp;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
@@ -31,6 +32,7 @@ class TrustedProxiesTest extends TestCase
         parent::setUp();
         Route::get('/whoami', fn (Request $request) => response()->json([
             'ip' => $request->ip(),
+            'audit_ip' => ClientIp::resolve($request),
             'secure' => $request->isSecure(),
             'host' => $request->getHost(),
             'port' => $request->getPort(),
@@ -68,6 +70,102 @@ class TrustedProxiesTest extends TestCase
     {
         $this->withServerVariables(['REMOTE_ADDR' => '172.64.9.9', 'HTTP_X_FORWARDED_FOR' => '192.0.2.1, 192.0.2.2, 198.51.100.7'])
             ->getJson('/whoami')->assertOk()->assertJsonPath('ip', '198.51.100.7');
+    }
+
+    /**
+     * Cloudflare's ranges say who may be an edge, not that every address in them is a
+     * proxy: the address the connecting edge appended is the client, whatever it is.
+     */
+    public function test_the_address_the_edge_appended_is_the_client_even_when_it_is_cloudflares_own(): void
+    {
+        $this->withServerVariables(['REMOTE_ADDR' => '172.64.9.9', 'HTTP_X_FORWARDED_FOR' => '203.0.113.5, 198.51.100.9'])
+            ->getJson('/whoami')->assertOk()->assertJsonPath('ip', '198.51.100.9')->assertJsonPath('audit_ip', '198.51.100.9');
+
+        foreach ([['172.64.9.9', '2a06:98c0:3600::103'], ['2606:4700::1234', '2a06:98c0:3600::103'], ['172.64.9.9', '104.16.5.5'], ['2606:4700::1234', '[2a06:98c0:3600::103]:443']] as [$edge, $appended]) {
+            $this->withServerVariables(['REMOTE_ADDR' => $edge, 'HTTP_X_FORWARDED_FOR' => "203.0.113.5, 192.0.2.44, {$appended}", 'HTTP_X_FORWARDED_PROTO' => 'https'])
+                ->getJson('/whoami')->assertOk()
+                ->assertJsonPath('ip', trim(explode(']', $appended)[0], '['))
+                ->assertJsonPath('audit_ip', trim(explode(']', $appended)[0], '['))
+                ->assertJsonPath('secure', true);
+        }
+
+        // An edge naming itself as its client is believed about nothing further left.
+        $this->withServerVariables(['REMOTE_ADDR' => '172.64.9.9', 'HTTP_X_FORWARDED_FOR' => '203.0.113.5, 172.64.9.9'])
+            ->getJson('/whoami')->assertJsonPath('ip', '172.64.9.9');
+    }
+
+    public function test_requests_through_one_appended_address_share_a_throttle_whatever_else_the_header_says(): void
+    {
+        foreach (['192.0.2.10', '192.0.2.11'] as $written) {
+            $this->withServerVariables(['REMOTE_ADDR' => '172.64.9.9', 'HTTP_X_FORWARDED_FOR' => "{$written}, 2a06:98c0:3600::103"])->postJson('/limited')->assertOk();
+        }
+        $this->withServerVariables(['REMOTE_ADDR' => '172.64.9.9', 'HTTP_X_FORWARDED_FOR' => '192.0.2.12, 2a06:98c0:3600::103'])->postJson('/limited')->assertTooManyRequests();
+    }
+
+    /** A reverse proxy of the application's own, listed beside `cloudflare`, forwards what the edge told it. */
+    public function test_a_listed_local_proxy_in_front_of_the_application_relays_the_edge(): void
+    {
+        config(['bherila-auth.trusted_proxies.trusted' => '127.0.0.1, 10.0.0.0/8, ::1, cloudflare']);
+        TrustProxies::flushState();
+        TrustedProxies::apply();
+
+        foreach (['127.0.0.1', '::1'] as $local) {
+            $this->withServerVariables(['REMOTE_ADDR' => $local, 'HTTP_X_FORWARDED_FOR' => '192.0.2.1, 198.51.100.7, 172.64.9.9', 'HTTP_X_FORWARDED_PROTO' => 'https'])
+                ->getJson('/whoami')->assertJsonPath('ip', '198.51.100.7')->assertJsonPath('secure', true);
+            $this->withServerVariables(['REMOTE_ADDR' => $local, 'HTTP_X_FORWARDED_FOR' => '192.0.2.1, 2a06:98c0:3600::103, 2606:4700::1234'])
+                ->getJson('/whoami')->assertJsonPath('ip', '2a06:98c0:3600::103');
+        }
+
+        // Two proxies of our own between the edge and the application.
+        $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_FOR' => '192.0.2.1, 104.16.5.5, 172.64.9.9, 10.1.2.3'])
+            ->getJson('/whoami')->assertJsonPath('ip', '104.16.5.5');
+        // Reached without Cloudflare: the address the local proxy saw.
+        $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_FOR' => '192.0.2.1, 203.0.113.50'])
+            ->getJson('/whoami')->assertJsonPath('ip', '203.0.113.50');
+        // A peer that is neither listed nor Cloudflare's is believed about nothing.
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7, 172.64.9.9', 'HTTP_X_FORWARDED_PROTO' => 'https'])
+            ->getJson('http://localhost/whoami')->assertJsonPath('ip', '203.0.113.5')->assertJsonPath('secure', false);
+    }
+
+    public function test_an_explicit_list_and_the_wildcard_keep_their_meaning(): void
+    {
+        config(['bherila-auth.trusted_proxies.trusted' => '10.0.0.0/8, 2001:db8:ffff::/48']);
+        TrustProxies::flushState();
+        TrustedProxies::apply();
+        $this->assertNull(TrustedProxies::forRequest(Request::create('/whoami')));
+
+        // Every listed address is a proxy, however many of them the request passed.
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.2', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7, 10.0.0.1', 'HTTP_X_FORWARDED_PROTO' => 'https'])
+            ->getJson('/whoami')->assertJsonPath('ip', '198.51.100.7')->assertJsonPath('secure', true);
+        $this->withServerVariables(['REMOTE_ADDR' => '2001:db8:ffff::2', 'HTTP_X_FORWARDED_FOR' => '2001:db8::9'])
+            ->getJson('/whoami')->assertJsonPath('ip', '2001:db8::9');
+        $this->withServerVariables(['REMOTE_ADDR' => '104.16.1.2', 'HTTP_X_FORWARDED_FOR' => '198.51.100.7'])
+            ->getJson('/whoami')->assertJsonPath('ip', '104.16.1.2');
+
+        config(['bherila-auth.trusted_proxies.trusted' => '*']);
+        TrustProxies::flushState();
+        TrustedProxies::apply();
+        $this->assertNull(TrustedProxies::forRequest(Request::create('/whoami')));
+
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.200', 'HTTP_X_FORWARDED_FOR' => '192.0.2.1, 198.51.100.7', 'HTTP_X_FORWARDED_PROTO' => 'https'])
+            ->getJson('/whoami')->assertJsonPath('ip', '198.51.100.7')->assertJsonPath('secure', true);
+    }
+
+    public function test_the_proxies_trusted_for_a_request_are_the_listed_ones_and_the_one_edge_it_came_through(): void
+    {
+        $request = fn (string $peer, ?string $forwarded = null): Request => Request::create('/whoami', server: array_filter(['REMOTE_ADDR' => $peer, 'HTTP_X_FORWARDED_FOR' => $forwarded]));
+
+        $this->assertSame(['172.64.9.9'], TrustedProxies::forRequest($request('172.64.9.9', '198.51.100.7')));
+        $this->assertSame(['172.64.9.9'], TrustedProxies::forRequest($request('172.64.9.9')));
+        $this->assertSame(TrustedProxies::NOTHING, TrustedProxies::forRequest($request('203.0.113.5', '198.51.100.7')));
+
+        config(['bherila-auth.trusted_proxies.trusted' => '127.0.0.1,cloudflare']);
+        $this->assertSame(['127.0.0.1', '172.64.9.9'], TrustedProxies::forRequest($request('127.0.0.1', '198.51.100.7, 172.64.9.9')));
+        $this->assertSame(['127.0.0.1'], TrustedProxies::forRequest($request('127.0.0.1', '198.51.100.7, not-an-address')));
+        $this->assertSame(['127.0.0.1'], TrustedProxies::forRequest($request('203.0.113.5', '198.51.100.7, 172.64.9.9')));
+
+        config(['bherila-auth.trusted_proxies.trusted' => '']);
+        $this->assertNull(TrustedProxies::forRequest($request('172.64.9.9', '198.51.100.7')));
     }
 
     public function test_a_direct_connection_cannot_spoof_its_address_or_scheme(): void

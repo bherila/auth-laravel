@@ -65,8 +65,8 @@ return [
     ],
 
     // Which proxies may report the client's address (BWH\Auth\Http\TrustedProxies).
-    // Off by default. When applied, `trusted` is `cloudflare` (Cloudflare's
-    // published ranges), an explicit comma-separated list of addresses or CIDR
+    // Off by default. When applied, `trusted` is `cloudflare` (the one edge in
+    // Cloudflare's published ranges that each request came through), an explicit comma-separated list of addresses or CIDR
     // ranges, `*` only where a firewall admits the proxy alone, or empty to
     // trust nothing - right for a deployment with no proxy in front. Only
     // X-Forwarded-For and -Proto are honoured, never the forwarded port or host.
