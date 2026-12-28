@@ -2,6 +2,7 @@
 
 namespace BWH\Auth\OAuth\Login;
 
+use BWH\Auth\OAuth\Lifecycle\MergedIdentities;
 use BWH\Auth\OAuth\OAuthIdentity;
 use BWH\Auth\OAuth\PendingAccount;
 use BWH\Auth\OAuth\Session\ProviderSession;
@@ -17,6 +18,9 @@ use Illuminate\Support\Facades\DB;
  *  - An account is found by (provider, subject) and nothing else. A matching address is never
  *    a reason to adopt an account: whoever controls an address at the provider would otherwise
  *    take over the local account that happens to share it.
+ *  - A person whose accounts were merged at the provider reaches the account bound to their
+ *    former subject, which the provider itself names, rather than a new empty one. With several
+ *    such accounts and none bound to the current subject, the sign-in is refused.
  *  - Before any write sets an address, the row that already holds it is read under lock. If it
  *    is another account, the sign-in is refused rather than letting a unique index decide, or
  *    letting a case-insensitive collation quietly match a different person. An operator who
@@ -125,7 +129,7 @@ final class SubjectBoundAccounts
 
     private function resolveLocked(OAuthIdentity $identity, RelyingPartyAccounts $accounts): Model
     {
-        $account = $this->bound($identity, $accounts, lock: true);
+        $account = $this->bound($identity, $accounts, lock: true) ?? $this->formerlyBound($identity, $accounts);
 
         if ($account === null && ! $accounts->provisionsNewAccounts()) {
             throw new AccountNotProvisioned($identity->provider);
@@ -206,6 +210,26 @@ final class SubjectBoundAccounts
             ->where($accounts->subjectColumn(), $identity->subject);
 
         return ($lock ? $accounts->lockForUpdate($query) : $query)->first();
+    }
+
+    /** The account of a subject merged into this one, moved to it, before a sign-in would create another. */
+    private function formerlyBound(OAuthIdentity $identity, RelyingPartyAccounts $accounts): ?Model
+    {
+        if ($identity->formerSubjects === []) {
+            return null;
+        }
+        $former = $accounts->lockForUpdate($accounts->query()
+            ->where($accounts->providerColumn(), $identity->provider)
+            ->whereIn($accounts->subjectColumn(), $identity->formerSubjects))->limit(2)->get();
+        if ($former->count() > 1) {
+            throw AccountConflict::severalFormerAccounts($identity->provider);
+        }
+        $account = $former->first();
+        if ($account !== null) {
+            MergedIdentities::rebind($accounts, $account, $identity->provider, $identity->subject);
+        }
+
+        return $account;
     }
 
     private function connection(RelyingPartyAccounts $accounts): ?string

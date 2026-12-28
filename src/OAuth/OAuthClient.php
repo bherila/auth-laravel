@@ -845,7 +845,7 @@ final class OAuthClient
         }
 
         if (! $extensions) {
-            $identity = array_diff_key($identity, array_flip(['credential_version', 'recovery_epoch', 'apps', 'profile_refresh']));
+            $identity = array_diff_key($identity, array_flip(['credential_version', 'recovery_epoch', 'apps', 'profile_refresh', 'former_subjects']));
         }
 
         $generation = $identity['credential_version'] ?? null;
@@ -885,7 +885,23 @@ final class OAuthClient
             profileRefreshToken: $refresh['profileRefreshToken'] ?? null,
             profileRefreshExpiresAt: $refresh['profileRefreshExpiresAt'] ?? null,
             idTokenClaims: $idTokenClaims,
+            formerSubjects: self::formerSubjects($identity),
         );
+    }
+
+    /**
+     * Read only from the identity provider's own endpoint, since an account can move on the
+     * strength of it: `$extensions` drops the claim for every other server.
+     *
+     * @param  array<array-key, mixed>  $identity
+     * @return list<string>
+     */
+    private static function formerSubjects(array $identity): array
+    {
+        $subjects = $identity['former_subjects'] ?? [];
+
+        return is_array($subjects) ? array_values(array_unique(array_filter($subjects, static fn (mixed $subject): bool => is_string($subject)
+            && $subject !== '' && strlen($subject) <= 191 && $subject !== $identity['sub']))) : [];
     }
 
     /**

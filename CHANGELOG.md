@@ -6,6 +6,10 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- Accounts merged at the identity provider are followed. Sign-in reaches the account a person had under
+  a former subject instead of creating an empty one, and `bherila-auth:consume-identity-merges` moves the
+  rest. Where a person used both accounts, bind an `IdentityMergeHandler`; until then nothing changes.
+  Schedule the command to adopt it. No migration. See [merged identities](docs/identity-merges.md).
 - A person can grant an application less than it asked for. With `oauth_server.consent.choose_access`
   on, the consent page offers the bound scope presets the request covers, then everything it asked for,
   with nothing selected, each time an application connects. The tokens carry only the choice and the token response states it. Off by

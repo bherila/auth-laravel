@@ -30,6 +30,8 @@ final readonly class OAuthIdentity
      *                                               Only what that token signed: nothing `merge_userinfo` added. Their types are the
      *                                               provider's, so check each one. Empty for a server whose identity comes from an
      *                                               identity endpoint, and never stored by {@see Session\ProviderSession}.
+     * @param  list<string>  $formerSubjects  subjects of this person's accounts that were merged into
+     *                                        this one at the identity provider. An account still bound to one of them is theirs.
      */
     public function __construct(
         public string $provider,
@@ -47,6 +49,7 @@ final readonly class OAuthIdentity
         #[\SensitiveParameter] public ?string $profileRefreshToken = null,
         public ?int $profileRefreshExpiresAt = null,
         public array $idTokenClaims = [],
+        public array $formerSubjects = [],
     ) {}
 
     /** @return array<string, mixed> */
