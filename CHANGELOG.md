@@ -4,12 +4,22 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.35.5 - 2026-12-28
 
-- A person can grant an application less than it asked for. With `oauth_server.consent.choose_access`
-  on, the consent page offers the bound scope presets the request covers, then everything it asked for,
-  with nothing selected, each time an application connects. The tokens carry only the choice and the token response states it. Off by
-  default; no migration. See "Choosing access at consent" in the README.
+A person can grant an application less than it asked for (off by default). Confirmations belong to
+the account that made them, emailed codes are counted before they are read, and the client address
+behind Cloudflare is the one its edge appended. No migration or configuration change is needed.
+
+- With `oauth_server.consent.choose_access` on, the consent page offers the bound scope presets the
+  request covers, then everything it asked for, with nothing selected. The code, the tokens and every
+  refresh carry only the choice, and the token response states it. An application that sets its own
+  token response type has to add `scope` to it.
+- Where there is a choice, the person makes it each time an application connects: an earlier approval
+  is not reused, and `prompt=none` answers `consent_required`. Clients that Passport is told to approve
+  without asking (`skipsAuthorization`) still skip it.
+- A sign-in (`openid`), device approval and the implicit grant are never narrowed.
+- An application with its own consent view must post the choice before turning this on. See "Choosing
+  access at consent" in the README.
 - With `TRUSTED_PROXIES=cloudflare` (alone or in a list), the client address is always the one the
   connecting Cloudflare edge appended. Cloudflare's ranges now decide only which peer may be an edge:
   per request the package trusts that one edge and your other listed proxies, not every address in
