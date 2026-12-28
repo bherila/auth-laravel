@@ -218,6 +218,47 @@ class PasskeyConfirmationTest extends TestCase
         $this->assertEnrollmentLocked();
     }
 
+    public function test_a_password_confirmation_stays_with_its_account_when_another_signs_in_with_a_passkey(): void
+    {
+        $first = User::create(['name' => 'First Person', 'email' => 'first@example.test', 'password' => bcrypt('secret-password')]);
+        $second = $this->passkeyOnlyUser('second@example.test');
+        $passkey = $this->passkey($second);
+
+        $this->actingAs($first)->postJson(self::ORIGIN.'/api/auth/confirm-password', ['password' => 'secret-password'])->assertOk();
+        $this->postJson(self::ORIGIN.'/api/passkeys/register/options')->assertOk();
+
+        // The same browser session, now signed in as the second account by presence alone.
+        $options = $this->postJson(self::ORIGIN.'/api/passkeys/auth/options')->assertOk();
+        $this->postJson(self::ORIGIN.'/api/passkeys/auth', [
+            'credential' => $this->assertion($passkey, $second, $options->json('challenge'), self::PRESENT),
+        ])->assertOk();
+
+        $this->assertAuthenticatedAs($second);
+        $this->assertEnrollmentLocked();
+        $this->deleteJson(self::ORIGIN.'/api/passkeys/'.PasskeyCredential::query()->where('user_id', $second->id)->value('id'))->assertStatus(423);
+        $this->assertFalse(session()->has('auth.password_confirmed_at'));
+        $this->assertSame((string) $second->id, session(RequirePasswordConfirmation::ACCOUNT_SESSION_KEY));
+    }
+
+    public function test_a_passkey_confirmation_stays_with_its_account_when_another_signs_in(): void
+    {
+        $first = $this->passkeyOnlyUser('first@example.test');
+        $second = $this->passkeyOnlyUser('second@example.test');
+        $passkey = $this->passkey($second);
+
+        $this->actingAs($first);
+        $this->confirmWith($this->passkey($first), $first)->assertOk();
+        $this->postJson(self::ORIGIN.'/api/passkeys/register/options')->assertOk();
+
+        $options = $this->postJson(self::ORIGIN.'/api/passkeys/auth/options')->assertOk();
+        $this->postJson(self::ORIGIN.'/api/passkeys/auth', [
+            'credential' => $this->assertion($passkey, $second, $options->json('challenge'), self::PRESENT),
+        ])->assertOk();
+
+        $this->assertEnrollmentLocked();
+        $this->assertFalse(session()->has(RequirePasswordConfirmation::PASSKEY_SESSION_KEY));
+    }
+
     private function base64Url(string $value): string
     {
         return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');

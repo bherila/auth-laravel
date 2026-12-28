@@ -6,14 +6,51 @@ the first entry here is in the git history.
 
 ## Unreleased
 
-- A person can grant an application less than it asked for. With `oauth_server.consent.choose_access`
-  on, the consent page offers the bound scope presets the request covers, then everything it asked for,
-  with nothing selected, each time an application connects. The tokens carry only the choice and the token response states it. Off by
-  default; no migration. See "Choosing access at consent" in the README.
 - `InvitationStatus::$acceptedBy` is the provider subject of the account that accepted an invitation,
   so an application can give something to exactly the person who accepted, without matching email
   addresses. It is null from an identity provider that does not report it yet: upgrade the provider
   first to use it. `FakeApplicationInvitations::accept()` takes the subject in tests. No migration.
+
+## v0.35.5 - 2026-12-28
+
+A person can grant an application less than it asked for (off by default). Confirmations belong to
+the account that made them, emailed codes are counted before they are read, and the client address
+behind Cloudflare is the one its edge appended. No migration or configuration change is needed.
+
+- With `oauth_server.consent.choose_access` on, the consent page offers the bound scope presets the
+  request covers, then everything it asked for, with nothing selected. The code, the tokens and every
+  refresh carry only the choice, and the token response states it. An application that sets its own
+  token response type has to add `scope` to it.
+- Where there is a choice, the person makes it each time an application connects: an earlier approval
+  is not reused, and `prompt=none` answers `consent_required`. Clients that Passport is told to approve
+  without asking (`skipsAuthorization`) still skip it.
+- A sign-in (`openid`), device approval and the implicit grant are never narrowed.
+- An application with its own consent view must post the choice before turning this on. See "Choosing
+  access at consent" in the README.
+- With `TRUSTED_PROXIES=cloudflare` (alone or in a list), the client address is always the one the
+  connecting Cloudflare edge appended. Cloudflare's ranges now decide only which peer may be an edge:
+  per request the package trusts that one edge and your other listed proxies, not every address in
+  the ranges, so an appended address that is itself Cloudflare's (a request made from Cloudflare's
+  network) is the client and nothing written further left in `X-Forwarded-For` is read. Explicit
+  lists, `*`, an empty setting, `X-Forwarded-Proto` handling and the drift check are unchanged, and
+  rate limits and audit rows keep using the same resolved address. No configuration change is
+  needed; applications that opted in get a global middleware, `TrustConnectingEdge`, directly after
+  Laravel's `TrustProxies`. See "Trusted proxies" in the README.
+- A password or passkey confirmation belongs to the account that made it. The session records which
+  account its confirmations are for; when a different account signs in to the same session (passkey,
+  emailed code, password reset, provider callback, or the application's own `Auth::login`), they are
+  dropped, Laravel's `auth.password_confirmed_at` included, and `RequirePasswordConfirmation` refuses
+  one recorded for another account. Signing in again as the same account keeps them, and an
+  application's `passwordConfirmed()` or Fortify confirmation works as before. Sessions open at the
+  upgrade keep the confirmation they hold until it expires or the session's next sign-in, which
+  asks for it once more. No migration or configuration change. See "Password confirmation" in the README.
+- Pending passkey ceremony options are kept in the session as the WebAuthn serializer's JSON and
+  restored only as the options class the ceremony expects. A ceremony whose options were issued by
+  an earlier release answers the usual `422`; the person's next attempt, which asks for options
+  again, works. Finish a rolling deploy before expecting passkey prompts opened across it to complete.
+- At most `two_factor.max_wrong_codes` codes are compared for one emailed challenge, however the
+  tries arrive: each try is counted before its code is read. The right code still signs in on the
+  last try. Responses and messages are unchanged.
 
 ## v0.35.4 - 2026-12-28
 

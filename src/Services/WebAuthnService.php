@@ -14,6 +14,7 @@ use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Symfony\Component\Serializer\SerializerInterface;
 use Symfony\Component\Uid\Uuid;
+use Throwable;
 use Webauthn\AttestationStatement\AttestationStatementSupportManager;
 use Webauthn\AttestationStatement\NoneAttestationStatementSupport;
 use Webauthn\AuthenticatorAssertionResponse;
@@ -95,7 +96,7 @@ class WebAuthnService
             throw new RuntimeException('No pending registration options found.');
         }
 
-        $options = $this->decodeOptions($serializedOptions);
+        $options = $this->decodeOptions($serializedOptions, PublicKeyCredentialCreationOptions::class);
         $credential = $this->deserializeCredential($credentialData);
 
         /** @var AuthenticatorAttestationResponse $response */
@@ -201,7 +202,7 @@ class WebAuthnService
             throw new RuntimeException('No pending authentication options found.');
         }
 
-        $options = $this->decodeOptions($serializedOptions);
+        $options = $this->decodeOptions($serializedOptions, PublicKeyCredentialRequestOptions::class);
         $rpId = $this->assertionRpId($request, $options->rpId);
         $credential = $this->deserializeCredential($credentialData);
         $storedCredential = $this->findStoredCredential($this->encodeCredentialId($credential->rawId));
@@ -292,30 +293,44 @@ class WebAuthnService
     }
 
     /**
-     * Encode pending ceremony options for storage in the session.
-     *
-     * The options carry a raw 32-byte random challenge, so their serialized form is
-     * binary and is not valid UTF-8. Sessions are stored as JSON, and json_encode()
-     * returns false on invalid UTF-8 — which does not fail loudly: the whole session
-     * is written as the encoding of `false`, discarding every other key it held,
-     * including the CSRF token and the authenticated user. The next request then
-     * reports that no ceremony is pending, naming the wrong culprit entirely.
-     *
-     * Base64 keeps the value inside the character set JSON can carry.
+     * Encode pending ceremony options for storage in the session: the JSON the WebAuthn
+     * serializer writes for them, which is text (the challenge and every identifier are
+     * base64url inside it), so the JSON-encoded session can carry it.
      */
-    private function encodeOptions(object $options): string
+    private function encodeOptions(PublicKeyCredentialCreationOptions|PublicKeyCredentialRequestOptions $options): string
     {
-        return base64_encode(serialize($options));
+        return $this->createSerializer()->serialize($options, 'json');
     }
 
-    private function decodeOptions(string $stored): mixed
+    /**
+     * Restore pending ceremony options as `$class` and nothing else. The stored value is read
+     * as data by the WebAuthn serializer; no class named inside it is ever instantiated.
+     *
+     * Anything that is not such a document (a value written by an earlier release, which
+     * stored PHP-serialized options, or one damaged in the session store) means no ceremony
+     * is pending: the caller answers as for a missing or spent challenge, and asking for
+     * options again starts a new one.
+     *
+     * @template T of PublicKeyCredentialCreationOptions|PublicKeyCredentialRequestOptions
+     *
+     * @param  class-string<T>  $class
+     * @return T
+     */
+    private function decodeOptions(mixed $stored, string $class): PublicKeyCredentialCreationOptions|PublicKeyCredentialRequestOptions
     {
-        // Values written before this was encoded are raw serialized data. In practice
-        // storing one destroyed the session, so none survive to be read — but decoding
-        // defensively costs nothing and keeps a rolling deploy from erroring.
-        $decoded = base64_decode($stored, true);
+        try {
+            $options = is_string($stored) && json_validate($stored)
+                ? $this->createSerializer()->deserialize($stored, $class, 'json')
+                : null;
+        } catch (Throwable) {
+            $options = null;
+        }
 
-        return unserialize($decoded === false ? $stored : $decoded);
+        if (! $options instanceof $class) {
+            throw new RuntimeException('No pending ceremony options found.');
+        }
+
+        return $options;
     }
 
     private function deserializeCredential(array $credentialData): PublicKeyCredential

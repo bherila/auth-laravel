@@ -546,6 +546,17 @@ of the same account within the window (`AuthenticationContext`, recorded by
 only a random local password nobody knows. An account that may not use local credentials
 (`LocalCredentialPolicy`) is refused with `403` at the endpoint.
 
+A confirmation belongs to the account that made it. The session records that account under
+`RequirePasswordConfirmation::ACCOUNT_SESSION_KEY`, at every sign-in through a session guard
+(Laravel's `Login` event) and whenever the package records a confirmation. When a different account
+signs in to the same session, the confirmations it held are dropped, `auth.password_confirmed_at`
+included, so neither this middleware nor `password.confirm` accepts them for the new account;
+signing in again as the same account keeps them. The middleware also refuses a confirmation
+recorded for another account. An application that confirms a password itself keeps calling
+`$request->session()->passwordConfirmed()`, or `RequirePasswordConfirmation::recordPasswordConfirmation($request, $user)`
+to record the account as well. A session that began before the account was recorded keeps the
+confirmation it has until its next sign-in.
+
 So does a user-verified assertion of one of the account's own passkeys, so an account that only
 uses passkeys, whose local password is random or unknown, can still confirm:
 
@@ -647,6 +658,9 @@ code answers `422` "Too many incorrect codes" and the person signs in again for 
 is counted in `TwoFactorController::verify` itself, in Laravel's limiter cache store for the
 challenge's remaining lifetime, so it also holds on an application route that verifies through the
 package controller (an emergency sign-in, for example) without the package's route middleware.
+Each try is counted before its code is read, so tries sent together cannot have more than the cap
+compared; the right code still signs in on the last try, and a try past the cap is refused whatever
+its code. Use a limiter cache store whose increment is atomic (Redis, Memcached, database).
 A challenge is consumed with one conditional update, so two concurrent submissions of the same code
 cannot both sign in.
 
@@ -1807,13 +1821,15 @@ TRUSTED_PROXIES=cloudflare   # or a comma-separated list, or * behind a firewall
 
 | `TRUSTED_PROXIES` | Trusts |
 |---|---|
-| `cloudflare` (default) | Cloudflare's published IPv4/IPv6 ranges, shipped with the package (`TrustedProxies::CLOUDFLARE`), or `bherila-auth.trusted_proxies.cloudflare` if you pin your own list |
-| `10.0.0.1, 192.0.2.0/24` | exactly those addresses and ranges; `cloudflare` can appear in the list too |
+| `cloudflare` (default) | the one Cloudflare edge each request came through: a peer inside Cloudflare's published IPv4/IPv6 ranges, shipped with the package (`TrustedProxies::CLOUDFLARE`), or `bherila-auth.trusted_proxies.cloudflare` if you pin your own list |
+| `10.0.0.1, 192.0.2.0/24` | exactly those addresses and ranges, each of them a proxy wherever it appears in the chain; `cloudflare` can appear in the list too, for a proxy of your own between Cloudflare and the application |
 | `*` | every peer; only safe when a firewall admits nothing but the proxy |
 | empty | nothing; right when no proxy is in front |
 
 - **Headers honoured:** only `X-Forwarded-For` and `-Proto`. Never `X-Forwarded-Port` (Cloudflare passes a client-supplied one through) or `X-Forwarded-Host`.
 - **The client address** is the rightmost one that isn't a trusted proxy, i.e. the address the edge appended. Anything the client wrote further left is ignored.
+- **Cloudflare is one hop.** Its ranges decide which peer may be an edge; they do not make every address inside them a proxy. With `cloudflare` in the setting, the package trusts, per request, your other listed entries plus the single edge that connected (to the application, or to your listed proxies in front of it). The address that edge appended is the client even when it is itself a Cloudflare address, as it is for a request made from Cloudflare's own network (a Worker on another zone arrives as `2a06:98c0:3600::103`), so such requests share that address's limits. A global middleware (`TrustConnectingEdge`, placed directly after Laravel's `TrustProxies` when the setting is applied) does this; an application that replaces the HTTP kernel's global middleware keeps it directly after `TrustProxies`.
+- **Authenticate the edge.** Any Cloudflare customer's traffic comes from the same ranges. Admit only your own zone at the origin (Authenticated Origin Pulls with your zone's certificate, or a tunnel), as Cloudflare's own guidance for address-based limits says.
 - **Drift check:** run `php artisan bherila-auth:check-cloudflare-ranges` from a scheduled CI job. It exits `1` with an add/remove list when Cloudflare revises its ranges, and `2` if they can't be fetched.
 
 ## Login throttling

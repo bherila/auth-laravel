@@ -8,6 +8,7 @@ use BWH\Auth\Tests\Fixtures\User;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
 
@@ -149,5 +150,89 @@ class PasswordConfirmationTest extends TestCase
 
         $this->travel(301)->seconds();
         $this->actingAs($user)->post('/account/danger')->assertStatus(423);
+    }
+
+    /** An application's own sign-in and confirmation endpoints, and a route behind Laravel's `password.confirm`. */
+    private function applicationRoutes(): void
+    {
+        Route::middleware('web')->post('/my/sign-in/{id}', function (Request $request, int $id) {
+            Auth::loginUsingId($id);
+            $request->session()->regenerate();
+
+            return 'ok';
+        });
+        Route::middleware(['web', 'auth'])->post('/my/confirm', function (Request $request) {
+            $request->session()->passwordConfirmed();
+
+            return 'ok';
+        });
+        Route::middleware(['web', 'auth', 'password.confirm'])->post('/my/danger', fn () => 'done');
+    }
+
+    public function test_a_confirmation_the_application_recorded_is_dropped_when_another_account_signs_in(): void
+    {
+        $this->applicationRoutes();
+        $first = $this->user();
+        $second = User::create(['name' => 'Other', 'email' => 'other@example.com', 'password' => bcrypt('other-password')]);
+
+        $this->post("/my/sign-in/{$first->id}")->assertOk();
+        $this->post('/my/confirm')->assertOk();
+        $this->postJson('/api/passkeys/register/options')->assertOk();
+        $this->postJson('/my/danger')->assertOk();
+
+        $this->post("/my/sign-in/{$second->id}")->assertOk();
+        $this->assertAuthenticatedAs($second);
+        $this->postJson('/api/passkeys/register/options')->assertStatus(423)->assertJsonPath('error', RequirePasswordConfirmation::ERROR);
+        // Laravel's own middleware asks again too.
+        $this->postJson('/my/danger')->assertStatus(423);
+
+        // The second account's own confirmation works as before.
+        $this->post('/my/confirm')->assertOk();
+        $this->postJson('/api/passkeys/register/options')->assertOk();
+        $this->postJson('/my/danger')->assertOk();
+    }
+
+    public function test_signing_in_again_as_the_same_account_keeps_its_confirmation(): void
+    {
+        $this->applicationRoutes();
+        $user = $this->user();
+
+        $this->post("/my/sign-in/{$user->id}")->assertOk();
+        $this->postJson('/api/auth/confirm-password', ['password' => 'secret-password'])->assertOk();
+        $this->post("/my/sign-in/{$user->id}")->assertOk();
+
+        $this->postJson('/api/passkeys/register/options')->assertOk();
+        $this->postJson('/my/danger')->assertOk();
+    }
+
+    public function test_a_confirmation_recorded_for_another_account_is_not_accepted(): void
+    {
+        $user = $this->user();
+        $this->withSession([
+            RequirePasswordConfirmation::ACCOUNT_SESSION_KEY => (string) ($user->id + 1),
+            'auth.password_confirmed_at' => now()->getTimestamp(),
+        ]);
+
+        $this->actingAs($user)->postJson('/api/passkeys/register/options')->assertStatus(423);
+
+        // Confirming as the signed-in account makes the session's confirmation its own.
+        $this->actingAs($user)->postJson('/api/auth/confirm-password', ['password' => 'secret-password'])->assertOk();
+        $this->actingAs($user)->postJson('/api/passkeys/register/options')->assertOk();
+        $this->assertSame((string) $user->id, session(RequirePasswordConfirmation::ACCOUNT_SESSION_KEY));
+    }
+
+    public function test_a_session_that_recorded_no_account_keeps_its_confirmation_until_an_account_signs_in(): void
+    {
+        $this->applicationRoutes();
+        $user = $this->user();
+        // A session from before the account was recorded: the timestamp alone.
+        $this->withSession(['auth.password_confirmed_at' => now()->getTimestamp()]);
+
+        $this->actingAs($user)->postJson('/api/passkeys/register/options')->assertOk();
+        $this->actingAs($user)->postJson('/my/danger')->assertOk();
+
+        // Whose it was is unknown, so no sign-in inherits it.
+        $this->post("/my/sign-in/{$user->id}")->assertOk();
+        $this->postJson('/api/passkeys/register/options')->assertStatus(423);
     }
 }
