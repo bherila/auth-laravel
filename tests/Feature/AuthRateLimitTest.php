@@ -78,6 +78,57 @@ class AuthRateLimitTest extends TestCase
         $this->assertAuthenticatedAs($user);
     }
 
+    /** Take `$tries` of a challenge's tries, as requests still being answered would have. */
+    private function takeTries(TwoFactorAttempt $attempt, int $tries): void
+    {
+        foreach (range(1, $tries) as $ignored) {
+            RateLimiter::increment('bherila-auth.two-factor-wrong-codes:'.hash('sha256', $attempt->token), 600);
+        }
+    }
+
+    public function test_the_right_code_signs_in_on_the_last_try_the_challenge_has(): void
+    {
+        $user = $this->user();
+        $attempt = $this->challenge($user);
+        $this->takeTries($attempt, 4);
+
+        $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $attempt->token, 'code' => '123456'])->assertOk();
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_a_try_past_the_cap_is_refused_whatever_its_code_and_leaves_the_challenge_to_the_tries_before_it(): void
+    {
+        $attempt = $this->challenge($this->user());
+        // Five tries are already being answered: this one is the sixth, and it holds the right code.
+        $this->takeTries($attempt, 5);
+
+        $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $attempt->token, 'code' => '123456'])
+            ->assertStatus(422)->assertJsonPath('message', 'Too many incorrect codes. Please sign in again for a new code.');
+        $this->assertGuest();
+        // Spending the challenge belongs to the try that reached the cap, which may be the right code.
+        $this->assertFalse($attempt->fresh()->is_used);
+    }
+
+    public function test_each_challenge_has_its_own_tries(): void
+    {
+        $user = $this->user();
+        $spent = $this->challenge($user);
+        foreach (range(1, 5) as $ignored) {
+            $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $spent->token, 'code' => '000000'])->assertStatus(422);
+        }
+        $this->assertTrue($spent->fresh()->is_used);
+
+        $other = $this->challenge($this->user('other@example.com'));
+        $next = $this->challenge($user);
+        $this->takeTries($other, 4);
+
+        $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $next->token, 'code' => '123456'])->assertOk();
+        $this->assertAuthenticatedAs($user);
+
+        // That sign-in took nothing from the other challenge: its last try is still there.
+        $this->postJson('/api/auth/two-factor/verify', ['attempt_token' => $other->token, 'code' => '123456'])->assertOk();
+    }
+
     public function test_the_cap_holds_on_an_application_route_that_verifies_through_the_package(): void
     {
         // An application's own emergency sign-in, say: none of the package's route middleware.

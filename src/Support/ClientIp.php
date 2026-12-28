@@ -8,7 +8,8 @@ use Illuminate\Http\Request;
 /**
  * Resolves the originating client IP for audit records.
  *
- * Uses the framework's {@see Request::ip()}, which only honours X-Forwarded-*
+ * Uses the framework's {@see Request::ip()}, as the package's rate limits do, so a limit
+ * and the audit row for the same request name the same address. It only honours X-Forwarded-*
  * headers when the request originates from a configured trusted proxy
  * (Laravel's TrustProxies middleware). Apps behind Cloudflare or a load
  * balancer should configure trusted proxies so the real client IP is recorded;

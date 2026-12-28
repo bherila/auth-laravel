@@ -35,7 +35,9 @@ use BWH\Auth\Http\Middleware\IgnoreTransientTokenCookies;
 use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\OAuthEndpointCors;
 use BWH\Auth\Http\Middleware\RefuseTransientTokens;
+use BWH\Auth\Http\Middleware\RequirePasswordConfirmation;
 use BWH\Auth\Http\Middleware\ResolveOAuthClientMetadataDocument;
+use BWH\Auth\Http\Middleware\TrustConnectingEdge;
 use BWH\Auth\Http\TrustedProxies;
 use BWH\Auth\OAuth\Api\ProviderApiGuard;
 use BWH\Auth\OAuth\ConfiguredIdentityNamespaceResolver;
@@ -220,6 +222,16 @@ class AuthServiceProvider extends ServiceProvider
                 }
             });
 
+        // A password or passkey confirmation belongs to the account that made it: a sign-in as
+        // another account, or to a session that did not record whose they were, drops them.
+        Event::listen(Login::class,
+            static function (Login $event): void {
+                $guard = Auth::guard($event->guard);
+                if ($guard instanceof SessionGuard) {
+                    RequirePasswordConfirmation::adoptSignIn($guard->getSession(), $event->user);
+                }
+            });
+
         $this->publishes([
             __DIR__.'/../config/bherila-auth.php' => config_path('bherila-auth.php'),
         ], 'bherila-auth-config');
@@ -300,6 +312,14 @@ class AuthServiceProvider extends ServiceProvider
         // proxy in front, leaves this off and nothing changes.
         if ((bool) config('bherila-auth.trusted_proxies.apply', false)) {
             TrustedProxies::apply();
+
+            // Directly after Laravel's TrustProxies: per request, only the Cloudflare edge that
+            // connected is a proxy, not every address in its ranges. Nothing may run between the
+            // two, because a request remembers the client address it first worked out.
+            $kernel = $this->app->make(Kernel::class);
+            if (method_exists($kernel, 'getGlobalMiddleware') && method_exists($kernel, 'setGlobalMiddleware')) {
+                $kernel->setGlobalMiddleware(TrustConnectingEdge::placedIn($kernel->getGlobalMiddleware()));
+            }
         }
 
         // Testbench and applications with deferred configuration can apply the

@@ -6,6 +6,7 @@ use BWH\Auth\OAuth\AuthenticationRequirement;
 use BWH\Auth\OAuth\Session\AuthenticationContext;
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -35,6 +36,11 @@ use Symfony\Component\HttpFoundation\Response;
  * local password is random or unknown, can still confirm. The window is
  * `bherila-auth.password_confirmation.timeout` seconds, or `auth.password_timeout` (Laravel's
  * default, three hours) when that is null.
+ *
+ * A confirmation belongs to the account that made it. The session records which account its
+ * confirmations are for ({@see self::ACCOUNT_SESSION_KEY}); a sign-in as any other account
+ * drops them ({@see self::adoptSignIn()}), and a confirmation recorded for another account is
+ * not accepted here.
  */
 final class RequirePasswordConfirmation
 {
@@ -46,6 +52,15 @@ final class RequirePasswordConfirmation
      * not by Laravel's `password.confirm`.
      */
     public const string PASSKEY_SESSION_KEY = 'bherila_auth.passkey_confirmed';
+
+    /**
+     * The account this session's confirmations belong to, as a string: written at every
+     * sign-in through a session guard and whenever the package records a confirmation.
+     */
+    public const string ACCOUNT_SESSION_KEY = 'bherila_auth.confirmed_account';
+
+    /** Laravel's own confirmation timestamp, which `password.confirm` reads. */
+    private const string LARAVEL_SESSION_KEY = 'auth.password_confirmed_at';
 
     public function handle(Request $request, Closure $next, ?string $seconds = null): Response
     {
@@ -62,8 +77,14 @@ final class RequirePasswordConfirmation
             return false;
         }
 
-        $confirmedAt = $request->session()->get('auth.password_confirmed_at');
-        if (is_numeric($confirmedAt) && Carbon::now()->getTimestamp() - (int) $confirmedAt < $timeout) {
+        // A session that recorded no account (one that began before the package recorded
+        // it) keeps the confirmation it has: it has seen no sign-in since, which would have
+        // recorded one.
+        $account = $request->session()->get(self::ACCOUNT_SESSION_KEY);
+        $confirmedAt = $request->session()->get(self::LARAVEL_SESSION_KEY);
+        if (($account === null || $account === (string) $user->getAuthIdentifier())
+            && is_numeric($confirmedAt)
+            && Carbon::now()->getTimestamp() - (int) $confirmedAt < $timeout) {
             return true;
         }
 
@@ -79,6 +100,45 @@ final class RequirePasswordConfirmation
     }
 
     /**
+     * Record that this session just proved `$user` with that account's password. Writes
+     * Laravel's standard timestamp, so `password.confirm` accepts it too, and the account it
+     * is for. Call only after the password has been checked.
+     */
+    public static function recordPasswordConfirmation(Request $request, Authenticatable $user): void
+    {
+        self::bind($request->session(), $user, keepUnrecorded: true);
+        $request->session()->passwordConfirmed();
+    }
+
+    /**
+     * `$user` is now the account signed in to this session: confirmations made for any other
+     * account, or for an account the session did not record, are dropped, Laravel's
+     * `auth.password_confirmed_at` included. Confirmations of the same account are kept.
+     * The package calls this on every `Login` event of a session guard.
+     */
+    public static function adoptSignIn(Session $session, Authenticatable $user): void
+    {
+        self::bind($session, $user, keepUnrecorded: false);
+    }
+
+    /**
+     * Make `$user` the account this session's confirmations are for, dropping another
+     * account's. `$keepUnrecorded` keeps what a session with no recorded account holds: right
+     * when the signed-in account has just proved itself, wrong when an account signs in.
+     */
+    private static function bind(Session $session, Authenticatable $user, bool $keepUnrecorded): void
+    {
+        $account = (string) $user->getAuthIdentifier();
+        $recorded = $session->get(self::ACCOUNT_SESSION_KEY);
+
+        if ($recorded !== $account && ! ($recorded === null && $keepUnrecorded)) {
+            $session->forget([self::LARAVEL_SESSION_KEY, self::PASSKEY_SESSION_KEY]);
+        }
+
+        $session->put(self::ACCOUNT_SESSION_KEY, $account);
+    }
+
+    /**
      * Record that this session just proved `$user` with a user-verified assertion of one of
      * that account's own passkeys. Call only after the assertion has been verified, and only
      * when the authenticator reported user verification: presence alone proves possession of
@@ -86,6 +146,7 @@ final class RequirePasswordConfirmation
      */
     public static function recordPasskeyConfirmation(Request $request, Authenticatable $user): void
     {
+        self::bind($request->session(), $user, keepUnrecorded: true);
         $request->session()->put(self::PASSKEY_SESSION_KEY, [
             'account' => (string) $user->getAuthIdentifier(),
             'at' => Carbon::now()->getTimestamp(),
