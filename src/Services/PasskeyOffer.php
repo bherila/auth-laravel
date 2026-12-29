@@ -105,7 +105,8 @@ final readonly class PasskeyOffer
     }
 
     // A guest visit can leave the offer itself in url.intended. Neither a query string
-    // nor a trailing slash changes which page Laravel serves.
+    // nor a trailing slash changes which page Laravel serves. A forced HTTPS scheme
+    // can also differ from the one recorded before sign-in.
     private function continuation(?string $destination = null): string
     {
         $offer = new Url(route(self::ROUTE));
@@ -117,8 +118,7 @@ final readonly class PasskeyOffer
 
             $url = url($path);
             $target = Url::parse($url, $offer);
-            if ($target !== null && ($target->getScheme() !== $offer->getScheme()
-                || $target->getAsciiHost() !== $offer->getAsciiHost()
+            if ($target !== null && ($target->getAsciiHost() !== $offer->getAsciiHost()
                 || $target->getPort() !== $offer->getPort()
                 || rtrim(rawurldecode($target->getPath()), '/') !== rawurldecode($offer->getPath()))) {
                 return $url;

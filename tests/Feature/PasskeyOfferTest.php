@@ -95,6 +95,27 @@ class PasskeyOfferTest extends TestCase
         $this->get(self::PAGE)->assertRedirect('/home');
     }
 
+    public function test_registration_stays_under_the_application_mount_path(): void
+    {
+        $this->resetPassword($this->user());
+
+        $this->withServerVariables([
+            'SCRIPT_NAME' => '/portal/index.php',
+            'SCRIPT_FILENAME' => '/var/www/portal/index.php',
+        ])->get('http://localhost/portal/api/passkeys/offer')->assertOk()
+            ->assertSee('data-options-url="/portal/api/passkeys/register/options"', false)
+            ->assertSee('data-register-url="/portal/api/passkeys/register"', false);
+    }
+
+    public function test_forcing_https_does_not_make_the_http_offer_a_valid_continuation(): void
+    {
+        config(['bherila-auth.password_resets.redirect_after_reset' => self::PAGE]);
+        url()->forceScheme('https');
+
+        $this->resetPassword($this->user())->assertJsonPath('redirect', 'https://localhost/api/passkeys/offer');
+        $this->get(self::PAGE)->assertOk()->assertSee('data-continue="https://localhost"', false);
+    }
+
     public function test_a_relative_destination_leads_to_the_same_page_before_and_after_the_offer_closes(): void
     {
         config(['bherila-auth.password_resets.redirect_after_reset' => 'dashboard']);

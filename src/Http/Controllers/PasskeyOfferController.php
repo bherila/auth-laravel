@@ -24,8 +24,9 @@ final class PasskeyOfferController extends Controller
         return response()->view('bherila-auth::passkey-offer', [
             'appName' => config('app.name', 'Application'),
             'continueUrl' => $destination,
-            'optionsUrl' => action([PasskeyController::class, 'registrationOptions'], absolute: false),
-            'registerUrl' => action([PasskeyController::class, 'register'], absolute: false),
+            // Laravel removes the application's mount path from relative action URLs.
+            'optionsUrl' => $request->getBaseUrl().action([PasskeyController::class, 'registrationOptions'], absolute: false),
+            'registerUrl' => $request->getBaseUrl().action([PasskeyController::class, 'register'], absolute: false),
             'scriptUrl' => route(PasskeyOffer::ROUTE.'.script', ['v' => substr((string) hash_file('sha256', self::SCRIPT), 0, 12)]),
         ])->header('Cache-Control', 'no-store, private');
     }
