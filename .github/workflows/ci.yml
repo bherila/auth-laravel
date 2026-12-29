@@ -74,9 +74,10 @@ jobs:
         with:
           node-version: 24
 
-      - name: Verify browser sign-out in Chromium and WebKit
+      - name: Verify browser sign-out in Chromium and WebKit, and the passkey offer in Chromium
         if: matrix.dependencies == ''
         run: |
           npm ci --prefix tests/Browser --ignore-scripts --no-audit --no-fund
           tests/Browser/node_modules/.bin/playwright-core install --with-deps --only-shell chromium webkit
           vendor/bin/phpunit tests/Browser/ProviderSignOut.php
+          vendor/bin/phpunit tests/Browser/PasskeyOffer.php

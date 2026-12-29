@@ -10,6 +10,7 @@ use BWH\Auth\Mail\AuthMailer;
 use BWH\Auth\Mail\PasswordResetConfirmationMail;
 use BWH\Auth\Mail\PasswordResetNoticeMail;
 use BWH\Auth\OAuth\Impersonation\ImpersonationContext;
+use BWH\Auth\Services\PasskeyOffer;
 use BWH\Auth\Services\UserSessions;
 use BWH\Auth\Support\PasswordChangeSessions;
 use Illuminate\Auth\Events\PasswordReset;
@@ -163,6 +164,7 @@ class PasswordResetController extends Controller
             AuthMailer::send(AuthMailSent::PASSWORD_RESET_NOTICE, data_get($resetUser, $emailAttribute), new PasswordResetNoticeMail($resetUser, $appName), $resetUser);
             $this->auditLogger->passwordResetCompleted($request, $resetUser);
             event(new PasswordReset($resetUser));
+            app(PasskeyOffer::class)->passwordWasReset($request, $resetUser);
 
             // The reset itself is allowed to finish — a disabled account should still be
             // able to take its password back — but completing one is not a way around
@@ -177,6 +179,7 @@ class PasswordResetController extends Controller
                 // The other sessions ended at the save; this device keeps a remember-me
                 // cookie it already held, now carrying the rotated token.
                 PasswordChangeSessions::reissueRememberCookie($request, $resetUser, $newPassword);
+                $redirect = app(PasskeyOffer::class)->afterSignIn($request, $resetUser, (string) $redirect);
             } else {
                 $redirect = config('bherila-auth.two_factor.login_url', '/login');
             }

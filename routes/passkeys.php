@@ -1,8 +1,10 @@
 <?php
 
 use BWH\Auth\Http\Controllers\PasskeyController;
+use BWH\Auth\Http\Controllers\PasskeyOfferController;
 use BWH\Auth\Http\Middleware\NotImpersonating;
 use BWH\Auth\Http\Middleware\RequireActiveUser;
+use BWH\Auth\Services\PasskeyOffer;
 use BWH\Auth\Support\RateLimits;
 use Illuminate\Support\Facades\Route;
 
@@ -30,3 +32,10 @@ Route::middleware(RateLimits::middleware(RateLimits::PASSKEY_SIGN_IN))->group(fu
     Route::post('/passkeys/auth/options', [PasskeyController::class, 'authOptions']);
     Route::post('/passkeys/auth', [PasskeyController::class, 'authenticate']);
 });
+
+// The page that offers a first passkey after a password reset, and its script.
+if (PasskeyOffer::enabled()) {
+    Route::middleware(['auth', RequireActiveUser::class, NotImpersonating::class])
+        ->get('/passkeys/offer', [PasskeyOfferController::class, 'show'])->name(PasskeyOffer::ROUTE);
+    Route::get('/passkeys/offer.js', [PasskeyOfferController::class, 'script'])->name(PasskeyOffer::ROUTE.'.script');
+}

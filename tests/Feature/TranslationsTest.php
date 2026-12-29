@@ -60,6 +60,7 @@ class TranslationsTest extends TestCase
             view('bherila-auth::two-factor-confirm', ['userEmail' => 'm***@example.test', 'submitRoute' => '/x', 'loginUrl' => '/login'])->render(),
             view('bherila-auth::two-factor-report', ['attempt' => null, 'submitRoute' => '/x', 'loginUrl' => '/login'])->render(),
             view('bherila-auth::two-factor-reported', ['passwordResetUrl' => '/reset', 'loginUrl' => '/login'])->render(),
+            view('bherila-auth::passkey-offer', ['appName' => 'Example', 'continueUrl' => '/x', 'scriptUrl' => '/x.js', 'optionsUrl' => '/options', 'registerUrl' => '/register'])->render(),
         ];
 
         foreach ($pages as $page) {
