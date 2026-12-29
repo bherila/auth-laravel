@@ -13,6 +13,8 @@
              it, the page only confirms the reset and leads on. --}}
         <section id="passkey-offer" style="box-sizing: border-box; width: min(100%, 486px); background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 32px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); text-align: center;"
             data-csrf="{{ csrf_token() }}"
+            data-options-url="{{ $optionsUrl }}"
+            data-register-url="{{ $registerUrl }}"
             data-continue="{{ $continueUrl }}"
             data-name="{{ __(':browser on :system') }}"
             data-waiting="{{ __('Waiting for your passkey…') }}"

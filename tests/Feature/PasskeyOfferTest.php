@@ -74,8 +74,8 @@ class PasskeyOfferTest extends TestCase
 
         $page = $this->get(self::PAGE)->assertOk()
             ->assertSee('Sign in without a password next time')
-            ->assertSee('data-continue="/home"', false)
-            ->assertSee('<a href="/home"', false);
+            ->assertSee('data-continue="http://localhost/home"', false)
+            ->assertSee('<a href="http://localhost/home"', false);
         $this->assertTrue($page->headers->hasCacheControlDirective('no-store'));
         // The person has just chosen the password, so it is not asked for again.
         $this->postJson('/api/passkeys/register/options')->assertOk();
@@ -93,6 +93,57 @@ class PasskeyOfferTest extends TestCase
 
         $this->addPasskey($user);
         $this->get(self::PAGE)->assertRedirect('/home');
+    }
+
+    public function test_a_relative_destination_leads_to_the_same_page_before_and_after_the_offer_closes(): void
+    {
+        config(['bherila-auth.password_resets.redirect_after_reset' => 'dashboard']);
+        $user = $this->user();
+        $this->resetPassword($user);
+
+        $this->get(self::PAGE)->assertOk()
+            ->assertSee('data-continue="http://localhost/dashboard"', false)
+            ->assertSee('<a href="http://localhost/dashboard"', false);
+        $this->addPasskey($user);
+        $this->get(self::PAGE)->assertRedirect('/dashboard');
+    }
+
+    public function test_the_offer_cannot_be_its_own_intended_destination(): void
+    {
+        config(['bherila-auth.password_resets.sign_in_after_reset' => false]);
+        $user = $this->user();
+        $this->resetPassword($user);
+        session(['url.intended' => self::PAGE.'/?from=login']);
+
+        $this->signInWithACode($user)->assertJsonPath('redirect', self::PAGE);
+        $this->get(self::PAGE)->assertOk()->assertSee('data-continue="http://localhost/home"', false);
+        $this->addPasskey($user);
+        $this->get(self::PAGE)->assertRedirect('/home');
+    }
+
+    public function test_even_the_configured_fallback_cannot_redirect_back_to_the_offer(): void
+    {
+        config(['bherila-auth.password_resets.redirect_after_reset' => '/api/passkeys/offer']);
+        $this->resetPassword($this->user());
+        $this->get(self::PAGE)->assertOk()->assertSee('<a href="http://localhost"', false);
+        $this->travel(RequirePasswordConfirmation::timeout())->seconds();
+        $this->get(self::PAGE)->assertRedirect('/');
+    }
+
+    public function test_the_reset_deadline_still_applies_with_a_fresh_or_optional_confirmation(): void
+    {
+        config(['bherila-auth.password_resets.sign_in_after_reset' => false]);
+        $user = $this->user();
+        $this->resetPassword($user);
+        session(['url.intended' => '/reports/7']);
+        $this->signInWithACode($user)->assertJsonPath('redirect', self::PAGE);
+
+        $this->travel(RequirePasswordConfirmation::timeout())->seconds();
+        session(['auth.password_confirmed_at' => now()->getTimestamp()]);
+        $this->get(self::PAGE)->assertRedirect('/reports/7');
+
+        config(['bherila-auth.passkeys.require_password_confirmation' => false]);
+        $this->get(self::PAGE)->assertRedirect('/reports/7');
     }
 
     public function test_someone_with_a_passkey_goes_straight_on(): void

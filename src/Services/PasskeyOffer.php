@@ -10,6 +10,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Uri\WhatWg\Url;
 
 /**
  * Offers a first passkey to someone who has just replaced a forgotten password, on their way to
@@ -67,7 +68,7 @@ final readonly class PasskeyOffer
             return $destination;
         }
 
-        if (Carbon::now()->getTimestamp() - $reset['at'] >= RequirePasswordConfirmation::timeout() || ! $this->eligible($request, $user)) {
+        if (! $this->recent($reset['at']) || ! $this->eligible($request, $user)) {
             $request->session()->forget(self::SESSION_KEY);
 
             return $destination;
@@ -76,7 +77,7 @@ final readonly class PasskeyOffer
         // This session chose the account's password itself, within the time a confirmation lasts,
         // so asking for it again would prove nothing more.
         RequirePasswordConfirmation::recordPasswordConfirmation($request, $user);
-        $request->session()->put(self::SESSION_KEY, [...$reset, 'continue' => $destination]);
+        $request->session()->put(self::SESSION_KEY, [...$reset, 'continue' => $this->continuation($destination)]);
 
         return route(self::ROUTE);
     }
@@ -84,7 +85,10 @@ final readonly class PasskeyOffer
     /** Whether the page has something to offer: this account may add a first passkey now. */
     public function open(Request $request, Authenticatable $user): bool
     {
-        return isset($this->reset($request, $user)['continue'])
+        $reset = $this->reset($request, $user);
+
+        return isset($reset['continue'])
+            && $this->recent($reset['at'])
             && $this->eligible($request, $user)
             && (! (bool) config('bherila-auth.passkeys.require_password_confirmation', true) || RequirePasswordConfirmation::confirmed($request));
     }
@@ -92,7 +96,36 @@ final readonly class PasskeyOffer
     /** Where the person was going when they were sent to the page. */
     public function destination(Request $request, Authenticatable $user): string
     {
-        return $this->reset($request, $user)['continue'] ?? (string) config('bherila-auth.password_resets.redirect_after_reset', '/');
+        return $this->reset($request, $user)['continue'] ?? $this->continuation();
+    }
+
+    private function recent(int $resetAt): bool
+    {
+        return Carbon::now()->getTimestamp() - $resetAt < RequirePasswordConfirmation::timeout();
+    }
+
+    // A guest visit can leave the offer itself in url.intended. Neither a query string
+    // nor a trailing slash changes which page Laravel serves.
+    private function continuation(?string $destination = null): string
+    {
+        $offer = new Url(route(self::ROUTE));
+        $fallback = (string) config('bherila-auth.password_resets.redirect_after_reset', '/');
+        foreach ([$destination, $fallback] as $path) {
+            if ($path === null) {
+                continue;
+            }
+
+            $url = url($path);
+            $target = Url::parse($url, $offer);
+            if ($target !== null && ($target->getScheme() !== $offer->getScheme()
+                || $target->getAsciiHost() !== $offer->getAsciiHost()
+                || $target->getPort() !== $offer->getPort()
+                || rtrim(rawurldecode($target->getPath()), '/') !== rawurldecode($offer->getPath()))) {
+                return $url;
+            }
+        }
+
+        return url('/');
     }
 
     private function eligible(Request $request, Authenticatable $user): bool

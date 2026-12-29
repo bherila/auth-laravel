@@ -23,7 +23,6 @@
     const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
         .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-    // Relative to this page, so the routes' prefix and host are always this page's own.
     async function post(path, body = {}) {
         const response = await fetch(path, {
             method: 'POST',
@@ -44,7 +43,7 @@
     }
 
     async function register() {
-        const options = await post('register/options');
+        const options = await post(text.optionsUrl);
         const credential = await navigator.credentials.create({
             publicKey: {
                 ...options,
@@ -53,7 +52,7 @@
                 excludeCredentials: (options.excludeCredentials ?? []).map((item) => ({ ...item, id: decode(item.id) })),
             },
         });
-        await post('register', {
+        await post(text.registerUrl, {
             name: name(),
             credential: {
                 id: credential.id,

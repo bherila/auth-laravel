@@ -18,7 +18,7 @@ async function open({ statuses = [], ...context } = {}) {
         const request = route.request();
         const { pathname: path, origin: host } = new URL(request.url());
         if (host !== origin) return route.abort();
-        if (path === pathname) return route.fulfill({ headers, contentType: 'text/html; charset=utf-8', body: html });
+        if (path === pathname || path === pathname + '/') return route.fulfill({ headers, contentType: 'text/html; charset=utf-8', body: html });
         if (path === pathname + '.js') return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: script });
         if (path === '/api/passkeys/register/options') {
             assert.ok(request.headers()['x-csrf-token']);
@@ -42,7 +42,7 @@ try {
     const { authenticatorId } = await authenticator.send('WebAuthn.addVirtualAuthenticator', {
         options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
     });
-    await page.goto(offerUrl);
+    await page.goto(offerUrl + '/');
     assert.equal(await page.getByRole('heading').count(), 1);
     await page.getByRole('button', { name: 'Add a passkey' }).click();
     await page.getByRole('alert').filter({ hasText: "We couldn't add a passkey." }).waitFor();
