@@ -86,7 +86,7 @@ final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, R
         return $this->issueCode($actorSubject, $maxUses, $code, $label, $expiresAt, $payload, false);
     }
 
-    public function reserveCode(string $actorSubject, int $maxUses, string $label, DateTimeInterface $expiresAt): CreatedInviteCode
+    public function reserveCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] string $label, DateTimeInterface $expiresAt): CreatedInviteCode
     {
         if (trim($label) === '' || $maxUses > 500) {
             throw new \InvalidArgumentException('Group links require a label and at most 500 places.');
@@ -96,8 +96,8 @@ final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, R
     }
 
     /** @param array<string, mixed>|null $payload */
-    private function issueCode(string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code, ?string $label,
-        ?DateTimeInterface $expiresAt, ?array $payload, bool $reserved): CreatedInviteCode
+    private function issueCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $label,
+        ?DateTimeInterface $expiresAt, #[SensitiveParameter] ?array $payload, bool $reserved): CreatedInviteCode
     {
         InvitationArguments::subject($actorSubject);
         InvitationArguments::code($code, $label, $maxUses, $payload);
@@ -135,7 +135,7 @@ final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, R
         });
     }
 
-    public function reservedCodes(string $actorSubject): array
+    public function reservedCodes(#[SensitiveParameter] string $actorSubject): array
     {
         InvitationArguments::subject($actorSubject);
 

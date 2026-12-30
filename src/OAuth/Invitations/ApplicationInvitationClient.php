@@ -176,7 +176,7 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         return $this->issueCode($actorSubject, $maxUses, $code, $label, $expiresAt, $payload, false);
     }
 
-    public function reserveCode(string $actorSubject, int $maxUses, string $label, DateTimeInterface $expiresAt): CreatedInviteCode
+    public function reserveCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] string $label, DateTimeInterface $expiresAt): CreatedInviteCode
     {
         if (trim($label) === '' || $maxUses > 500) {
             throw new \InvalidArgumentException('Group links require a label and at most 500 places.');
@@ -186,8 +186,8 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
     }
 
     /** @param array<string, mixed>|null $payload */
-    private function issueCode(string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code, ?string $label,
-        ?DateTimeInterface $expiresAt, ?array $payload, bool $reserved): CreatedInviteCode
+    private function issueCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $label,
+        ?DateTimeInterface $expiresAt, #[SensitiveParameter] ?array $payload, bool $reserved): CreatedInviteCode
     {
         InvitationArguments::subject($actorSubject);
         InvitationArguments::code($code, $label, $maxUses, $payload);
@@ -214,13 +214,13 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
         return $this->listCodes($actorSubject, '{}');
     }
 
-    public function reservedCodes(string $actorSubject): array
+    public function reservedCodes(#[SensitiveParameter] string $actorSubject): array
     {
         return $this->listCodes($actorSubject, '{"reserve_invites":true}');
     }
 
     /** @return list<InviteCode> */
-    private function listCodes(string $actorSubject, string $body): array
+    private function listCodes(#[SensitiveParameter] string $actorSubject, #[SensitiveParameter] string $body): array
     {
         InvitationArguments::subject($actorSubject);
         $codes = $this->call(self::CODES_PATH.'/list', $body, $actorSubject, 200, self::LIST_RESPONSE_BYTES)['codes'] ?? null;
