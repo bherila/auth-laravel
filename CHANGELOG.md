@@ -6,6 +6,11 @@ the first entry here is in the git history.
 
 ## Unreleased
 
+- Inject `ReservedInviteCodes` to reserve one personal invitation per group link place,
+  list group links and revoke them. Enable administration and invite rules at a provider
+  supporting `reserve_invites` before use. Never retry a failed reservation as an ordinary
+  application code. Existing code and personal link interfaces are unchanged. No migration.
+
 - With `passkeys.offer_after_password_reset` on (off by default), someone who has just replaced a
   forgotten password and has no passkey is offered one before going on. Where the reset signs nobody
   in, the offer follows the emailed second factor instead. The reset page must open the answer's

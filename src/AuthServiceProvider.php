@@ -64,6 +64,7 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitations;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteAllowances;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteCodes;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteLinks;
+use BWH\Auth\OAuth\Invitations\ReservedInviteCodes;
 use BWH\Auth\OAuth\Login\SubjectBoundAccounts;
 use BWH\Auth\OAuth\Server\AgentOAuthServer;
 use BWH\Auth\OAuth\Server\ClientMetadata\ClientMetadataDocumentClients;
@@ -172,6 +173,7 @@ class AuthServiceProvider extends ServiceProvider
         // One client class for invitations, invite codes, links and allowances; the token is shared through the cache.
         $this->app->singletonIf(ApplicationInvitations::class, ApplicationInvitationClient::class);
         $this->app->singletonIf(ApplicationInviteCodes::class, ApplicationInvitationClient::class);
+        $this->app->singletonIf(ReservedInviteCodes::class, ApplicationInvitationClient::class);
         $this->app->singletonIf(ApplicationInviteLinks::class, ApplicationInvitationClient::class);
         $this->app->singletonIf(ApplicationInviteAllowances::class, ApplicationInvitationClient::class);
 

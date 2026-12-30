@@ -3,16 +3,33 @@
 namespace BWH\Auth\Tests\Feature;
 
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationError;
+use BWH\Auth\OAuth\Invitations\ApplicationInvitationException;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationMisconfigured;
 use BWH\Auth\OAuth\Invitations\ApplicationInvitationNotFound;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteAllowances;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteCodeInvalid;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteCodes;
+use BWH\Auth\OAuth\Invitations\ReservedInviteCodes;
 use BWH\Auth\Testing\FakeApplicationInviteCodes;
 use BWH\Auth\Tests\TestCase;
 
 class FakeApplicationInviteCodesTest extends TestCase
 {
+    public function test_reservation_charges_only_the_sender_and_refunds_once(): void
+    {
+        $fake = FakeApplicationInviteCodes::swap($this->app, defaultAllowance: 5);
+        $this->assertSame($fake, app(ReservedInviteCodes::class));
+        $fake->createCode('42', 100);
+        $made = $fake->reserveCode('42', 4, 'Group', now()->addDay());
+        $this->assertCount(1, $fake->reservedCodes('53'));
+        $this->assertSame(1, $fake->allowances('53')->allowances[0]->remaining);
+        $fake->revokeCode('53', $made->code->id);
+        $fake->revokeCode('53', $made->code->id);
+        $this->assertSame(5, $fake->allowances('53')->allowances[0]->remaining);
+        $this->expectException(ApplicationInvitationException::class);
+        $fake->reserveCode('42', 6, 'Group', now()->addDay());
+    }
+
     public function test_swap_binds_both_interfaces(): void
     {
         $fake = FakeApplicationInviteCodes::swap($this->app);

@@ -11,6 +11,7 @@ use BWH\Auth\OAuth\Invitations\ApplicationInvitationUnavailable;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteAllowances;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteCodeInvalid;
 use BWH\Auth\OAuth\Invitations\ApplicationInviteCodes;
+use BWH\Auth\OAuth\Invitations\ReservedInviteCodes;
 use BWH\Auth\Tests\Fixtures\ConfiguresApplicationInvitations;
 use BWH\Auth\Tests\TestCase;
 use Illuminate\Support\Facades\Http;
@@ -39,6 +40,22 @@ class ApplicationInviteCodesClientTest extends TestCase
     {
         $this->sent = [];
         $this->answer = [$body, $status];
+    }
+
+    public function test_group_reservation_and_list_explicitly_request_the_metered_contract(): void
+    {
+        $codes = app(ReservedInviteCodes::class);
+        $deadline = now()->addDays(30)->utc();
+        $row = self::code(['expires_at' => $deadline->format('Y-m-d\TH:i:s\Z')]);
+        $this->answer(['code' => $row, 'plaintext' => 'SEASON-2027'], 201);
+        $created = $codes->reserveCode('42', 5, 'Season 2027', $deadline);
+        [$request] = $this->invitationRequests();
+        $this->assertSame(self::ISSUER.'/api/application-invite-codes', $request->url());
+        $this->assertEquals(['reserve_invites' => true, 'max_uses' => 5, 'label' => 'Season 2027', 'expires_at' => $row['expires_at']], $request->data());
+        $this->assertSame('SEASON-2027', $created->plaintext);
+        $this->answer(['codes' => [$row]]);
+        $this->assertSame(7, $codes->reservedCodes('42')[0]->id);
+        $this->assertSame('{"reserve_invites":true}', $this->invitationRequests()[0]->body());
     }
 
     public function test_the_container_resolves_the_provider_client_for_codes_and_allowances(): void
