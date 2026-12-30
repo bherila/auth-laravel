@@ -37,7 +37,7 @@ use SensitiveParameter;
  *
  * The contract is docs/application-invitations.md.
  */
-final class ApplicationInvitationClient implements ApplicationInvitations, ApplicationInviteAllowances, ApplicationInviteCodes, ApplicationInviteLinks
+final class ApplicationInvitationClient implements ApplicationInvitations, ApplicationInviteAllowances, ApplicationInviteLinks, ReservedInviteCodes
 {
     /** The only scope the token is requested with, and the only one the provider accepts here. */
     public const SCOPE = 'invitations:admit';
@@ -173,9 +173,26 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
     public function createCode(string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code = null, ?string $label = null,
         ?DateTimeInterface $expiresAt = null, ?array $payload = null): CreatedInviteCode
     {
+        return $this->issueCode($actorSubject, $maxUses, $code, $label, $expiresAt, $payload, false);
+    }
+
+    public function reserveCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] string $label, DateTimeInterface $expiresAt): CreatedInviteCode
+    {
+        if (trim($label) === '' || $maxUses > 500) {
+            throw new \InvalidArgumentException('Group links require a label and at most 500 places.');
+        }
+
+        return $this->issueCode($actorSubject, $maxUses, null, $label, $expiresAt, null, true);
+    }
+
+    /** @param array<string, mixed>|null $payload */
+    private function issueCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $label,
+        ?DateTimeInterface $expiresAt, #[SensitiveParameter] ?array $payload, bool $reserved): CreatedInviteCode
+    {
         InvitationArguments::subject($actorSubject);
         InvitationArguments::code($code, $label, $maxUses, $payload);
         $body = json_encode(array_filter([
+            'reserve_invites' => $reserved ? true : null,
             'code' => $code,
             'label' => $label,
             'max_uses' => $maxUses,
@@ -194,8 +211,19 @@ final class ApplicationInvitationClient implements ApplicationInvitations, Appli
 
     public function codes(string $actorSubject): array
     {
+        return $this->listCodes($actorSubject, '{}');
+    }
+
+    public function reservedCodes(#[SensitiveParameter] string $actorSubject): array
+    {
+        return $this->listCodes($actorSubject, '{"reserve_invites":true}');
+    }
+
+    /** @return list<InviteCode> */
+    private function listCodes(#[SensitiveParameter] string $actorSubject, #[SensitiveParameter] string $body): array
+    {
         InvitationArguments::subject($actorSubject);
-        $codes = $this->call(self::CODES_PATH.'/list', '{}', $actorSubject, 200, self::LIST_RESPONSE_BYTES)['codes'] ?? null;
+        $codes = $this->call(self::CODES_PATH.'/list', $body, $actorSubject, 200, self::LIST_RESPONSE_BYTES)['codes'] ?? null;
         if (! is_array($codes) || ! array_is_list($codes)) {
             throw self::invalidResponse();
         }

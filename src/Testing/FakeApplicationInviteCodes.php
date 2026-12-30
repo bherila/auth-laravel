@@ -12,6 +12,7 @@ use BWH\Auth\OAuth\Invitations\InvitationArguments;
 use BWH\Auth\OAuth\Invitations\InviteAllowance;
 use BWH\Auth\OAuth\Invitations\InviteAllowanceList;
 use BWH\Auth\OAuth\Invitations\InviteCode;
+use BWH\Auth\OAuth\Invitations\ReservedInviteCodes;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
@@ -35,10 +36,13 @@ use SensitiveParameter;
  * provider adds them. Every call is recorded, refused or not; refuse the next one with
  * {@see refuseNext()}. It shares nothing with {@see FakeApplicationInvitations}.
  */
-final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, ApplicationInviteCodes
+final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, ReservedInviteCodes
 {
     /** @var array<int, array{text: string, label: ?string, max_uses: int, uses: int, expires_at: ?DateTimeImmutable, revoked_at: ?DateTimeImmutable, payload: ?array<string, mixed>, created_at: DateTimeImmutable, redeemers: array<string, true>}> */
     private array $codes = [];
+
+    /** @var array<int, array{sender:string,paid:bool,expiry:?DateTimeImmutable}> */
+    private array $reservations = [];
 
     /** @var array<string, array{remaining: int, expires_at: ?DateTimeImmutable}> */
     private array $allowances = [];
@@ -62,6 +66,7 @@ final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, A
         $fake = new self($inForce, $defaultAllowance);
         $container ??= Container::getInstance();
         $container->instance(ApplicationInviteCodes::class, $fake);
+        $container->instance(ReservedInviteCodes::class, $fake);
         $container->instance(ApplicationInviteAllowances::class, $fake);
 
         return $fake;
@@ -78,22 +83,63 @@ final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, A
     public function createCode(string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code = null, ?string $label = null,
         ?DateTimeInterface $expiresAt = null, ?array $payload = null): CreatedInviteCode
     {
+        return $this->issueCode($actorSubject, $maxUses, $code, $label, $expiresAt, $payload, false);
+    }
+
+    public function reserveCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] string $label, DateTimeInterface $expiresAt): CreatedInviteCode
+    {
+        if (trim($label) === '' || $maxUses > 500) {
+            throw new \InvalidArgumentException('Group links require a label and at most 500 places.');
+        }
+
+        return $this->issueCode($actorSubject, $maxUses, null, $label, $expiresAt, null, true);
+    }
+
+    /** @param array<string, mixed>|null $payload */
+    private function issueCode(#[SensitiveParameter] string $actorSubject, int $maxUses, #[SensitiveParameter] ?string $code, #[SensitiveParameter] ?string $label,
+        ?DateTimeInterface $expiresAt, #[SensitiveParameter] ?array $payload, bool $reserved): CreatedInviteCode
+    {
         InvitationArguments::subject($actorSubject);
         InvitationArguments::code($code, $label, $maxUses, $payload);
 
-        return $this->run('createCode', $actorSubject, function () use ($code, $label, $maxUses, $expiresAt, $payload): CreatedInviteCode {
+        return $this->run($reserved ? 'reserveCode' : 'createCode', $actorSubject, function () use ($reserved, $actorSubject, $code, $label, $maxUses, $expiresAt, $payload): CreatedInviteCode {
             $plaintext = $code ?? sprintf('FAKE-%04d-CODE', ++$this->generated);
             $text = self::normalize($plaintext);
             if (preg_match('/^[A-Z0-9]{6,32}$/D', $text) !== 1 || $this->find($text) !== null) {
                 throw ApplicationInvitationException::for(ApplicationInvitationError::InvalidCode);
             }
             $id = count($this->codes) + 1;
+            if ($reserved) {
+                if (! $this->inForce) {
+                    throw ApplicationInvitationException::for(ApplicationInvitationError::InviteNotPermitted);
+                }
+                $balance = $this->allowances[$actorSubject] ?? null;
+                $expiry = $balance['expires_at'] ?? null;
+                $remaining = $balance['remaining'] ?? $this->defaultAllowance;
+                if ($expiry !== null && $expiry <= self::now()) {
+                    throw ApplicationInvitationException::for(ApplicationInvitationError::InviteAllowanceExpired);
+                }
+                if ($remaining !== null) {
+                    if ($remaining < $maxUses) {
+                        throw ApplicationInvitationException::for(ApplicationInvitationError::InviteAllowanceSpent);
+                    }
+                    $this->allowances[$actorSubject] = ['remaining' => $remaining - $maxUses, 'expires_at' => $expiry];
+                }
+                $this->reservations[$id] = ['sender' => $actorSubject, 'paid' => $remaining !== null, 'expiry' => $expiry];
+            }
             $this->codes[$id] = ['text' => $text, 'label' => $label, 'max_uses' => $maxUses, 'uses' => 0,
                 'expires_at' => $expiresAt === null ? null : DateTimeImmutable::createFromInterface($expiresAt)->setTimezone(new DateTimeZone('UTC')),
                 'revoked_at' => null, 'payload' => $payload, 'created_at' => self::now(), 'redeemers' => []];
 
             return new CreatedInviteCode($this->code($id), $plaintext);
         });
+    }
+
+    public function reservedCodes(#[SensitiveParameter] string $actorSubject): array
+    {
+        InvitationArguments::subject($actorSubject);
+
+        return $this->run('reservedCodes', $actorSubject, fn (): array => array_map($this->code(...), array_reverse(array_keys($this->reservations))));
     }
 
     public function codes(string $actorSubject): array
@@ -111,6 +157,12 @@ final class FakeApplicationInviteCodes implements ApplicationInviteAllowances, A
         return $this->run('revokeCode', $actorSubject, function () use ($codeId): InviteCode {
             if (! isset($this->codes[$codeId])) {
                 throw ApplicationInvitationException::for(ApplicationInvitationError::CodeNotFound);
+            }
+            $entry = $this->reservations[$codeId] ?? null;
+            if ($entry !== null && $entry['paid'] && $this->codes[$codeId]['revoked_at'] === null
+                && ($entry['expiry'] === null || $entry['expiry'] > self::now())
+                && isset($this->allowances[$entry['sender']]) && ! $this->allowance($entry['sender'])->expired) {
+                $this->allowances[$entry['sender']]['remaining'] += $this->codes[$codeId]['max_uses'] - $this->codes[$codeId]['uses'];
             }
             $this->codes[$codeId]['revoked_at'] ??= self::now();
 
