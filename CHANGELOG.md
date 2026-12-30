@@ -4,7 +4,7 @@ Notable changes per release. Versions follow the tags published to
 [Packagist](https://packagist.org/packages/bherila/auth-laravel); anything older than
 the first entry here is in the git history.
 
-## Unreleased
+## v0.35.7 - 2026-12-30
 
 - Inject `ReservedInviteCodes` to reserve one personal invitation per group link place,
   list group links and revoke them. Enable administration and invite rules at a provider
