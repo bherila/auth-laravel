@@ -171,11 +171,15 @@ class OAuthOpenIdConnectTest extends TestCase
 
     public function test_an_expired_or_future_id_token_is_refused_beyond_the_leeway(): void
     {
+        $this->freezeTime();
         $browser = $this->browser();
         $now = now()->timestamp;
 
         $url = $this->start($browser);
         $this->assertRejected(OAuthCallbackFailure::IdTokenInvalid, fn () => $this->complete($browser, $this->issuer->authorize($url, ['exp' => $now - 61])));
+
+        $url = $this->start($browser);
+        $this->assertRejected(OAuthCallbackFailure::IdTokenInvalid, fn () => $this->complete($browser, $this->issuer->authorize($url, ['exp' => $now - 60])));
 
         $url = $this->start($browser);
         $this->assertRejected(OAuthCallbackFailure::IdTokenInvalid, fn () => $this->complete($browser, $this->issuer->authorize($url, ['iat' => $now + 61])));
@@ -186,6 +190,9 @@ class OAuthOpenIdConnectTest extends TestCase
         // Within the default 60 seconds of leeway.
         $url = $this->start($browser);
         $this->assertSame('openid-subject-1', $this->complete($browser, $this->issuer->authorize($url, ['exp' => $now - 30]))->identity->subject);
+
+        $url = $this->start($browser);
+        $this->assertSame('openid-subject-1', $this->complete($browser, $this->issuer->authorize($url, ['exp' => $now - 59, 'iat' => $now + 60]))->identity->subject);
     }
 
     public function test_alg_none_and_hmac_tokens_are_refused(): void
