@@ -23,7 +23,7 @@
     "illuminate/validation": "^13.0",
     "lcobucci/jwt": "^5.7.0",
     "symfony/uid": "^7.4 || ^8.0",
-    "web-auth/webauthn-lib": "^5.3.19"
+    "web-auth/webauthn-lib": "^5.3.19 || ^6.0.0"
   },
   "require-dev": {
     "laravel/passport": "^13.0",
