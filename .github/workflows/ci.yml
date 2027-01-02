@@ -69,7 +69,7 @@ jobs:
       - name: Run PHPUnit
         run: composer test
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         if: matrix.dependencies == ''
         with:
           node-version: 24
